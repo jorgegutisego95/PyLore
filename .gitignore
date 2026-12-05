@@ -266,3 +266,6 @@ pruebas/capturas/antes_p*.png
 pruebas/capturas/next_p*.png
 pruebas/capturas/original_p*.png
 empaquetado/linux-lib/
+
+# La receta de PyInstaller del proyecto sí se versiona (la plantilla ignora *.spec)
+!empaquetado/PyLore.spec
