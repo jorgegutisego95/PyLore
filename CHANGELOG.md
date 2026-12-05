@@ -1,5 +1,10 @@
 # Registro de cambios
 
+## [2.1.1] — 2026-12-05
+### Corregido
+- La receta de PyInstaller (`empaquetado/PyLore.spec`) no estaba en el repositorio y la compilación
+  automática del instalador y la AppImage fallaba.
+
 ## [2.1.0] — 2026-12-05
 ### Añadido
 - Nuevo nombre: **PyLore**. Aplicación de escritorio con ventana propia (Qt WebEngine), instalador

@@ -2,7 +2,7 @@
 ; Uso: iscc /DVersion=2.1.0 empaquetado\instalador.iss   (tras compilar dist\PyLore con PyInstaller)
 
 #ifndef Version
-  #define Version "2.1.0"
+  #define Version "2.1.1"
 #endif
 
 [Setup]
