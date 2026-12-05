@@ -1,5 +1,10 @@
 # Registro de cambios
 
+## [Sin publicar]
+### Cambiado
+- Compilación automática: acciones de GitHub actualizadas a versiones con Node 24 (Node 20 está
+  obsoleto en GitHub Actions).
+
 ## [2.1.1] — 2026-12-05
 ### Corregido
 - La receta de PyInstaller (`empaquetado/PyLore.spec`) no estaba en el repositorio y la compilación
