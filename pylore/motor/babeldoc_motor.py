@@ -1,0 +1,482 @@
+"""Motor de traducción basado en BabelDOC.
+
+- Se crea una vez por proceso: el modelo de maquetación (ONNX) y los recursos se cargan en
+  `preparar()` y se reutilizan para todos los PDF de la cola.
+- Cada PDF se traduce por TRAMOS de páginas (`Ajustes.paginas_por_tramo`). Cada tramo terminado se
+  guarda en la carpeta del trabajo: si el programa se cierra o se agota la cuota, al reanudar se
+  saltan los tramos hechos; y tras cada tramo se actualiza un PDF parcial para la vista previa.
+- El traductor recibe la cadena de modelos (principal + respaldo) de los ajustes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import shutil
+import tempfile
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pymupdf
+
+from .. import config, glosario, ocr, pdfutil, prompt, rutas, verificacion
+from ..proveedores import ErrorCredenciales, ErrorCuotaAgotada, ErrorProveedor, crear_cliente, obtener_proveedor
+from . import composicion
+from .traductor_llm import TraduccionCancelada, TraductorRolLLM
+
+log = logging.getLogger("pylore.motor")
+
+ETAPAS = {
+    "Parse PDF and Create Intermediate Representation": "Leyendo el PDF",
+    "DetectScannedFile": "Comprobando si es escaneado",
+    "Parse Page Layout": "Analizando la maquetación",
+    "Parse Paragraphs": "Detectando párrafos",
+    "Parse Formulas and Styles": "Detectando estilos y fórmulas",
+    "Remove Char Descent": "Preparando texto",
+    "Automatic Term Extraction": "Extrayendo terminología",
+    "Translate Paragraphs": "Traduciendo",
+    "Typesetting": "Componiendo las páginas",
+    "Add Fonts": "Añadiendo fuentes",
+    "Generate drawing instructions": "Dibujando las páginas",
+    "Subset font": "Optimizando fuentes",
+    "Save PDF": "Guardando el PDF",
+}
+
+
+class ErrorTraduccion(Exception):
+    """Error con mensaje apto para el usuario (`mensaje_usuario`)."""
+
+    def __init__(self, mensaje_usuario: str, detalle: str = "") -> None:
+        super().__init__(detalle or mensaje_usuario)
+        self.mensaje_usuario = mensaje_usuario
+
+
+class ErrorCuota(ErrorTraduccion):
+    """Se agotó la cuota de todos los modelos de la cadena. Lo hecho queda guardado."""
+
+    def __init__(self, mensaje_usuario: str, detalle: str = "", espera: float | None = None, permanente: bool = False) -> None:
+        super().__init__(mensaje_usuario, detalle)
+        self.espera = espera
+        self.permanente = permanente
+
+
+class Cancelado(Exception):
+    pass
+
+
+@dataclass
+class OpcionesTraduccion:
+    lang_in: str = "auto"
+    paginas: str | None = None
+    salida: str = "ambas"  # "mono" | "bilingue" | "ambas"
+    usar_glosario: bool = True
+    ocr: str = "auto"  # "auto": si se detecta escaneado; "si": forzar; "no": nunca
+    forzar: bool = False
+    ignorar_cache: bool = False
+    glosario_personalizado: Path | None = None
+
+
+@dataclass
+class Progreso:
+    etapa: str
+    porcentaje: float  # global 0-100
+    etapa_actual: int = 0
+    etapa_total: int = 0
+    mensaje: str = ""
+    tramo: int = 0  # base 1
+    tramos: int = 0
+    paginas_hechas: list[int] | None = None  # páginas originales ya traducidas (para la vista previa)
+    paginas_total: int = 0
+    modelo: str = ""
+    parcial: str | None = None  # PDF parcial actualizado
+
+
+@dataclass
+class ResultadoTraduccion:
+    pdf_original: Path
+    mono: Path | None = None
+    bilingue: Path | None = None
+    omitido: bool = False
+    segundos: float = 0.0
+    paginas_traducidas: int = 0
+    idioma_origen: str = ""
+    ocr_aplicado: bool = False
+    metricas: dict = field(default_factory=dict)
+    verificacion: verificacion.InformeVerificacion | None = None
+    cambios_de_modelo: list[str] = field(default_factory=list)
+
+
+def rutas_salida(pdf: Path, paginas: str | None) -> tuple[Path, Path]:
+    carpeta = rutas.carpeta_salida_para(pdf)
+    sufijo = ""
+    if paginas and paginas.strip():
+        sufijo = ".p" + paginas.replace(",", "_").replace(" ", "")
+    return carpeta / f"{pdf.stem}{sufijo}-es.pdf", carpeta / f"{pdf.stem}{sufijo}-es-bilingue.pdf"
+
+
+def crear_cadena_clientes(ajustes: config.Ajustes) -> list:
+    """Clientes de la cadena principal + respaldo; se saltan los proveedores sin clave."""
+    clientes = []
+    for e in ajustes.cadena():
+        try:
+            c = crear_cliente(e["proveedor"], e["modelo"], e["nivel"], ajustes.espera_maxima_peticion)
+        except ErrorCredenciales:
+            log.warning("Sin clave para %s: se salta «%s» de la cadena.", e["proveedor"], e["modelo"])
+            continue
+        except ValueError as exc:
+            log.warning("Modelo de la cadena no válido (%s): %s", e, exc)
+            continue
+        c.etiqueta = f"{obtener_proveedor(e['proveedor']).info.nombre.split(' (')[0]} · {e['modelo']}"
+        clientes.append(c)
+    return clientes
+
+
+class MotorBabelDOC:
+    def __init__(self) -> None:
+        self._modelo_maquetacion = None
+        self._lock = threading.Lock()
+
+    def preparar(self) -> None:
+        """Descarga (la primera vez) y carga los recursos de BabelDOC. Idempotente."""
+        with self._lock:
+            if self._modelo_maquetacion is not None:
+                return
+            t0 = time.monotonic()
+            import babeldoc.assets.assets
+            import babeldoc.format.pdf.high_level as hl
+            from babeldoc.docvision.doclayout import DocLayoutModel
+
+            hl.init()
+            babeldoc.assets.assets.warmup()
+            self._modelo_maquetacion = DocLayoutModel.load_available()
+            log.info("Motor BabelDOC preparado en %.1f s.", time.monotonic() - t0)
+
+    @property
+    def preparado(self) -> bool:
+        return self._modelo_maquetacion is not None
+
+    # ---------------------------------------------------------------------------------
+    def traducir(
+        self,
+        pdf: Path,
+        opciones: OpcionesTraduccion,
+        ajustes: config.Ajustes,
+        al_progresar: Callable[[Progreso], None] | None = None,
+        parar: threading.Event | None = None,
+        carpeta_trabajo: Path | None = None,
+    ) -> ResultadoTraduccion:
+        parar = parar or threading.Event()
+        aviso = al_progresar or (lambda _p: None)
+        pdf = pdf.resolve()
+        resultado = ResultadoTraduccion(pdf_original=pdf)
+
+        if not pdfutil.es_pdf_valido(pdf):
+            raise ErrorTraduccion("El archivo no es un PDF válido o está protegido con contraseña.")
+        total = pdfutil.numero_paginas(pdf)
+        try:
+            paginas = pdfutil.analizar_paginas(opciones.paginas, total)
+        except ValueError as exc:
+            raise ErrorTraduccion(str(exc)) from exc
+        resultado.paginas_traducidas = len(paginas)
+
+        destino_mono, destino_dual = rutas_salida(pdf, opciones.paginas)
+        quiere_mono = opciones.salida in ("mono", "ambas")
+        quiere_dual = opciones.salida in ("bilingue", "ambas")
+        ya_hecho = (not quiere_mono or pdfutil.es_pdf_valido(destino_mono)) and (
+            not quiere_dual or pdfutil.es_pdf_valido(destino_dual)
+        )
+        if ya_hecho and not opciones.forzar:
+            log.info("Ya traducido, se omite: %s", pdf.name)
+            resultado.omitido = True
+            resultado.mono = destino_mono if quiere_mono else None
+            resultado.bilingue = destino_dual if quiere_dual else None
+            if resultado.mono:
+                resultado.verificacion = verificacion.verificar(pdf, resultado.mono, paginas, opciones.lang_in)
+            return resultado
+
+        aviso(Progreso("Preparando el motor", 1, mensaje="" if self.preparado else "La primera vez descarga ~300 MB de modelos."))
+        self.preparar()
+        t0 = time.monotonic()
+
+        lang_in = opciones.lang_in
+        if lang_in == "auto":
+            lang_in = pdfutil.detectar_idioma(pdfutil.texto_muestra(pdf, paginas))
+            log.info("Idioma de origen detectado: %s", lang_in)
+        resultado.idioma_origen = lang_in
+        if lang_in == "es":
+            log.warning("El texto parece estar ya en español; se traducirá igualmente.")
+
+        temporal_trabajo = carpeta_trabajo is None
+        cw = carpeta_trabajo or Path(tempfile.mkdtemp(prefix="pylore_", dir=rutas.carpeta_datos()))
+        cw.mkdir(parents=True, exist_ok=True)
+        # Un trabajo reanudado solo reutiliza tramos si las opciones son las mismas.
+        firma = json.dumps({"paginas": paginas, "tramo": ajustes.paginas_por_tramo, "salida": opciones.salida,
+                            "lang": lang_in, "glosario": opciones.usar_glosario, "ocr": opciones.ocr}, sort_keys=True)
+        firma_ruta = cw / "firma.json"
+        if firma_ruta.exists() and firma_ruta.read_text(encoding="utf-8") != firma:
+            for f in cw.glob("tramo*.pdf"):
+                f.unlink()
+        firma_ruta.write_text(firma, encoding="utf-8")
+
+        exito = False
+        try:
+            # --- OCR (una vez; se reutiliza al reanudar) ---
+            pdf_a_traducir = pdf
+            usar_ocr = False
+            analisis = ocr.analizar_escaneo(pdf, paginas)
+            if opciones.ocr == "si" or (analisis.escaneado and opciones.ocr == "auto"):
+                pdf_ocr = cw / "preocr.pdf"
+                if not pdfutil.es_pdf_valido(pdf_ocr):
+                    aviso(Progreso("Reconociendo texto (OCR)", 2, mensaje="La primera vez puede tardar unos minutos."))
+                    try:
+                        procesadas = ocr.aplicar_ocr(pdf, pdf_ocr, paginas, parar)
+                    except InterruptedError as exc:
+                        raise Cancelado() from exc
+                    if not procesadas and analisis.escaneado:
+                        raise ErrorTraduccion("El PDF parece escaneado y el OCR no ha encontrado texto legible.")
+                pdf_a_traducir, usar_ocr = pdf_ocr, True
+            elif analisis.escaneado:
+                log.warning("PDF escaneado y OCR desactivado: es probable que no se traduzca casi nada.")
+            resultado.ocr_aplicado = usar_ocr
+
+            # --- Traductor con la cadena de modelos ---
+            clientes = crear_cadena_clientes(ajustes)
+            if not clientes:
+                raise ErrorTraduccion(
+                    "No hay ningún proveedor de IA con clave. Añade una clave en Ajustes → Proveedores de IA."
+                )
+            estado = {"modelo": TraductorRolLLM.etiqueta(clientes[0]), "mensaje": ""}
+
+            def al_cambiar(texto: str) -> None:
+                estado["modelo"] = traductor.modelo_actual
+                estado["mensaje"] = texto
+
+            traductor = TraductorRolLLM(
+                clientes,
+                prompt.construir_prompt_sistema(lang_in),
+                lang_in=lang_in,
+                lang_out=config.IDIOMA_DESTINO,
+                rpm=ajustes.peticiones_por_minuto,
+                ignore_cache=opciones.ignorar_cache,
+                parar=parar,
+                al_cambiar_modelo=al_cambiar,
+            )
+            objeto_glosario = None
+            if opciones.usar_glosario:
+                entradas = glosario.cargar_glosario(glosario.rutas_glosario_para(pdf, opciones.glosario_personalizado))
+                if entradas:
+                    log.info("Glosario activo: %d términos.", len(entradas))
+                objeto_glosario = glosario.a_glosario_babeldoc(entradas)
+
+            # --- Tramos ---
+            tramos = composicion.dividir_en_tramos(paginas, ajustes.paginas_por_tramo)
+            traducidas: dict[int, tuple[Path, int]] = {}
+            duales: list[Path] = []
+            parcial = cw / "parcial-es.pdf"
+
+            def ruta_tramo(k: int, tipo: str) -> Path:
+                return cw / f"tramo{k:04d}-{tipo}.pdf"
+
+            for k, tramo in enumerate(tramos):
+                if parar.is_set():
+                    raise Cancelado()
+                mono_k, dual_k = ruta_tramo(k, "mono"), ruta_tramo(k, "dual")
+                hecho = (not quiere_mono or pdfutil.es_pdf_valido(mono_k)) and (not quiere_dual or pdfutil.es_pdf_valido(dual_k))
+                # Para la vista previa siempre hace falta el mono, aunque solo se pida el bilingüe.
+                hecho = hecho and pdfutil.es_pdf_valido(mono_k)
+                if hecho:
+                    log.info("Tramo %d/%d ya traducido (reanudación).", k + 1, len(tramos))
+                else:
+                    def aviso_tramo(etapa: str, pct: float, actual: int, total_etapa: int, k=k, tramo=tramo) -> None:
+                        aviso(Progreso(
+                            etapa, 3 + (k + pct / 100) / len(tramos) * 94, actual, total_etapa,
+                            mensaje=estado["mensaje"], tramo=k + 1, tramos=len(tramos),
+                            paginas_hechas=sorted(traducidas), paginas_total=len(paginas), modelo=estado["modelo"],
+                        ))
+
+                    self._ejecutar_babeldoc(
+                        pdf_a_traducir, cw, k, tramo, lang_in, opciones, ajustes, traductor, objeto_glosario,
+                        usar_ocr, analisis.escaneado, aviso_tramo, parar,
+                    )
+                with pymupdf.open(mono_k) as d:
+                    n_mono = d.page_count
+                for i, p in enumerate(tramo[:n_mono]):
+                    traducidas[p] = (mono_k, i)
+                if quiere_dual:
+                    duales.append(dual_k)
+                composicion.componer_mono(pdf, traducidas, parcial)
+                aviso(Progreso(
+                    f"Tramo {k + 1} de {len(tramos)} terminado", 3 + (k + 1) / len(tramos) * 94,
+                    mensaje=estado["mensaje"], tramo=k + 1, tramos=len(tramos), paginas_hechas=sorted(traducidas),
+                    paginas_total=len(paginas), modelo=estado["modelo"], parcial=str(parcial),
+                ))
+
+            # --- Resultado final ---
+            aviso(Progreso("Guardando el resultado", 97, tramo=len(tramos), tramos=len(tramos),
+                           paginas_hechas=sorted(traducidas), paginas_total=len(paginas), modelo=estado["modelo"]))
+            destino_mono.parent.mkdir(parents=True, exist_ok=True)
+            if quiere_mono:
+                shutil.copyfile(parcial, destino_mono)
+                resultado.mono = destino_mono
+            if quiere_dual:
+                composicion.concatenar(duales, destino_dual)
+                resultado.bilingue = destino_dual
+
+            aviso(Progreso("Verificando", 99, paginas_hechas=sorted(traducidas), paginas_total=len(paginas)))
+            resultado.verificacion = verificacion.verificar(pdf, resultado.mono or parcial, paginas, lang_in)
+            resultado.segundos = time.monotonic() - t0
+            resultado.metricas = traductor.metricas.como_dict() | {
+                "segundos_motor": round(resultado.segundos, 1),
+                "aciertos_cache": traductor.translate_cache_call_count,
+                "peticiones_totales": traductor.translate_call_count,
+                "tramos": len(tramos),
+                "modelo_final": traductor.modelo_actual,
+            }
+            resultado.cambios_de_modelo = list(traductor.cambios_de_modelo)
+            log.info("Terminado «%s» en %.1f s. Métricas: %s", pdf.name, resultado.segundos, resultado.metricas)
+            exito = True
+            return resultado
+        finally:
+            if exito or temporal_trabajo:
+                shutil.rmtree(cw, ignore_errors=True)
+
+    # ---------------------------------------------------------------------------------
+    def _ejecutar_babeldoc(
+        self,
+        pdf: Path,
+        cw: Path,
+        k: int,
+        paginas: list[int],
+        lang_in: str,
+        opciones: OpcionesTraduccion,
+        ajustes: config.Ajustes,
+        traductor: TraductorRolLLM,
+        objeto_glosario,
+        usar_ocr: bool,
+        escaneado: bool,
+        aviso_tramo: Callable[[str, float, int, int], None],
+        parar: threading.Event,
+    ) -> None:
+        from babeldoc.format.pdf.translation_config import TranslationConfig, WatermarkOutputMode
+
+        salida = Path(tempfile.mkdtemp(prefix=f"tramo{k}_", dir=cw))
+        try:
+            cfg = TranslationConfig(
+                translator=traductor,
+                input_file=str(pdf),
+                lang_in=lang_in,
+                lang_out=config.IDIOMA_DESTINO,
+                doc_layout_model=self._modelo_maquetacion,
+                pages=pdfutil.compactar_paginas(paginas),
+                output_dir=str(salida / "salida"),
+                working_dir=str(salida / "trabajo"),
+                no_mono=False,  # el mono siempre se genera: lo usa la vista previa
+                no_dual=opciones.salida == "mono",
+                only_include_translated_page=True,
+                qps=max(ajustes.concurrencia, 4),
+                pool_max_workers=ajustes.concurrencia,
+                use_rich_pbar=False,
+                report_interval=0.5,
+                watermark_output_mode=WatermarkOutputMode.NoWatermark,
+                min_text_length=2,
+                custom_system_prompt=prompt.construir_prompt_sistema(lang_in),
+                glossaries=[objeto_glosario] if objeto_glosario else None,
+                auto_extract_glossary=ajustes.extraer_terminologia,
+                save_auto_extracted_glossary=False,
+                term_extraction_translator=traductor,
+                ocr_workaround=usar_ocr,
+                skip_scanned_detection=usar_ocr or escaneado,
+            )
+
+            error_evento: list[str] = []
+            finalizado: list[bool] = []
+
+            async def consumir() -> None:
+                from babeldoc.format.pdf.high_level import async_translate
+
+                async def vigilar(tarea: asyncio.Task) -> None:
+                    while not tarea.done():
+                        if parar.is_set() or traductor.error_fatal is not None:
+                            tarea.cancel()
+                            return
+                        await asyncio.sleep(0.3)
+
+                async def recorrer() -> None:
+                    async for ev in async_translate(cfg):
+                        tipo = ev.get("type")
+                        if tipo in ("progress_start", "progress_update", "progress_end"):
+                            etapa = ETAPAS.get(ev.get("stage", ""), ev.get("stage", ""))
+                            aviso_tramo(etapa, float(ev.get("overall_progress", 0.0) or 0.0),
+                                        int(ev.get("stage_current", 0) or 0), int(ev.get("stage_total", 0) or 0))
+                        elif tipo == "error":
+                            error_evento.append(str(ev.get("error", "")))
+                            break
+                        elif tipo == "finish":
+                            finalizado.append(True)
+                            break
+
+                tarea = asyncio.ensure_future(recorrer())
+                vigia = asyncio.ensure_future(vigilar(tarea))
+                try:
+                    await tarea
+                except asyncio.CancelledError:
+                    pass
+                finally:
+                    vigia.cancel()
+
+            asyncio.run(consumir())
+
+            fatal = traductor.error_fatal
+            if fatal is not None:
+                if isinstance(fatal, ErrorCuotaAgotada):
+                    raise ErrorCuota(fatal.mensaje_usuario, str(fatal), fatal.espera_sugerida, fatal.permanente)
+                raise ErrorTraduccion(fatal.mensaje_usuario, str(fatal))
+            if parar.is_set():
+                raise Cancelado()
+            if error_evento:
+                texto = error_evento[0]
+                if "Scanned" in texto:
+                    raise ErrorTraduccion("El PDF parece escaneado. Activa el modo OCR y vuelve a intentarlo.", texto)
+                raise ErrorTraduccion("El motor de traducción ha encontrado un error. Los detalles están en el registro.", texto)
+            if not finalizado:
+                raise ErrorTraduccion("La traducción se interrumpió sin terminar.")
+
+            mono = next(iter(sorted((salida / "salida").glob("*.mono.pdf"))), None)
+            dual = next(iter(sorted((salida / "salida").glob("*.dual.pdf"))), None)
+            if mono is None or (opciones.salida != "mono" and dual is None):
+                raise ErrorTraduccion("El motor terminó sin generar los PDF esperados.", f"Salida: {list((salida / 'salida').glob('*'))}")
+            # Se mueven al final y por orden: un tramo solo cuenta como hecho si su mono existe.
+            if dual is not None:
+                shutil.move(str(dual), cw / f"tramo{k:04d}-dual.pdf")
+            shutil.move(str(mono), cw / f"tramo{k:04d}-mono.pdf")
+        finally:
+            shutil.rmtree(salida, ignore_errors=True)
+
+
+_motor_global: MotorBabelDOC | None = None
+
+
+def motor() -> MotorBabelDOC:
+    """Motor compartido por todo el proceso (cola web y CLI)."""
+    global _motor_global
+    if _motor_global is None:
+        _motor_global = MotorBabelDOC()
+    return _motor_global
+
+
+__all__ = [
+    "Cancelado",
+    "ErrorCuota",
+    "ErrorTraduccion",
+    "MotorBabelDOC",
+    "OpcionesTraduccion",
+    "Progreso",
+    "ResultadoTraduccion",
+    "TraduccionCancelada",
+    "motor",
+    "rutas_salida",
+]

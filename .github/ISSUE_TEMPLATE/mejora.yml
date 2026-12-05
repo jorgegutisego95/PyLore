@@ -1,0 +1,14 @@
+name: Proponer una mejora
+description: Una idea para mejorar PyLore
+labels: ["mejora"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: ¿Qué te gustaría?
+    validations:
+      required: true
+  - type: textarea
+    id: para
+    attributes:
+      label: ¿Para qué te serviría?

@@ -1,0 +1,88 @@
+import json
+
+import pytest
+from google.genai import errors
+
+from pylore.proveedores import (
+    ErrorCredenciales,
+    ErrorCuotaAgotada,
+    ErrorLimiteTemporal,
+    ErrorPeticion,
+    ErrorServicio,
+    obtener_proveedor,
+)
+from pylore.proveedores.base import Secreto
+from pylore.proveedores.gemini import traducir_error
+
+MENSAJE_GOOGLE = "You exceeded your current quota, please check your plan and billing details."
+
+
+def _error(codigo, quota_id=None, retry=None, mensaje=MENSAJE_GOOGLE):
+    detalles = []
+    if quota_id:
+        detalles.append({"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                         "violations": [{"quotaId": quota_id, "quotaValue": "20", "quotaDimensions": {"model": "gemini-4-hydrogen"}}]})
+    if retry:
+        detalles.append({"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": retry})
+    cls = errors.ServerError if codigo >= 500 else errors.ClientError
+    return cls(codigo, {"error": {"code": codigo, "message": mensaje, "status": "X", "details": detalles}})
+
+
+def test_cuota_diaria_es_fatal_y_explica_el_limite():
+    e = traducir_error(_error(429, "GenerateRequestsPerDayPerProjectPerModel-FreeTier", "66556s"))
+    assert isinstance(e, ErrorCuotaAgotada) and not e.reintentable
+    assert "20 peticiones al día" in e.mensaje_usuario and "gemini-4-hydrogen" in e.mensaje_usuario
+
+
+def test_limite_por_minuto_no_se_confunde_con_billing():
+    # Regresión: el texto genérico de Google menciona «billing» también en límites por minuto.
+    e = traducir_error(_error(429, "GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "17s"))
+    assert isinstance(e, ErrorLimiteTemporal) and e.reintentable
+    assert e.espera_sugerida == pytest.approx(17)
+
+
+@pytest.mark.parametrize(("codigo", "clase"), [(500, ErrorServicio), (503, ErrorServicio), (400, ErrorPeticion), (404, ErrorPeticion), (403, ErrorCredenciales)])
+def test_clasificacion_de_errores_http(codigo, clase):
+    assert isinstance(traducir_error(_error(codigo, mensaje="fallo")), clase)
+
+
+def test_clave_no_valida():
+    assert isinstance(traducir_error(_error(400, mensaje="API key not valid. Please pass a valid API key.")), ErrorCredenciales)
+
+
+def test_errores_de_red_son_reintentables():
+    class ReadTimeout(Exception):
+        pass
+
+    assert traducir_error(ReadTimeout("lento")).reintentable
+
+
+def test_secreto_no_se_filtra():
+    s = Secreto("AIzaSuperSecreta")
+    assert "AIza" not in repr(s) and "AIza" not in str(s) and "AIza" not in json.dumps({"x": str(s)})
+    assert s.revelar() == "AIzaSuperSecreta"
+
+
+def test_estado_del_proveedor_sin_clave(carpeta_app):
+    (carpeta_app / ".env").write_text("GEMINI_API_KEY=TU_API_KEY_DE_GEMINI\n", encoding="utf-8")
+    p = obtener_proveedor("gemini")
+    assert p.obtener_credenciales() is None
+    assert p.estado()["configurado"] is False
+
+
+def test_estado_del_proveedor_con_clave_no_expone_secreto(carpeta_app):
+    (carpeta_app / ".env").write_text("GEMINI_API_KEY=AIzaClaveDePrueba1234567890\n", encoding="utf-8")
+    estado = obtener_proveedor("gemini").estado()
+    assert estado["configurado"] is True
+    assert "AIzaClaveDePrueba1234567890" not in json.dumps(estado)
+
+
+def test_proveedor_desconocido():
+    with pytest.raises(ValueError):
+        obtener_proveedor("no-existe")
+
+
+def test_modelo_sin_cuota_en_el_plan():
+    e = traducir_error(_error(429, mensaje=MENSAJE_GOOGLE + " Quota exceeded for metric: x, limit: 0, model: gemini-4-carbon"))
+    assert isinstance(e, ErrorCuotaAgotada)
+    assert "no está incluido en tu plan" in e.mensaje_usuario

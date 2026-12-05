@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PyLore</title>
+<link rel="icon" href="/estatico/icono.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+<header class="cabecera">
+  <div class="marca">
+    <img class="logo" src="/estatico/icono.svg" alt="" width="48" height="48">
+    <div>
+      <h1>PyLore</h1>
+      <p class="sub">Traduce manuales de rol en PDF al castellano de España conservando maquetación, tablas e imágenes.</p>
+    </div>
+  </div>
+  <div class="cabecera-derecha">
+    <div id="estado-conexion" class="estado-conexion" role="status"></div>
+    <button id="boton-tema" class="boton-icono" title="Cambiar tema (claro / oscuro / automático)" aria-label="Cambiar tema">🌓</button>
+  </div>
+</header>
+
+<nav class="pestanas" role="tablist">
+  <button role="tab" class="pestana activa" data-panel="panel-traducir" aria-selected="true">Traducir</button>
+  <button role="tab" class="pestana" data-panel="panel-historial" aria-selected="false">Historial</button>
+  <button role="tab" class="pestana" data-panel="panel-glosario" aria-selected="false">Glosario</button>
+  <button role="tab" class="pestana" data-panel="panel-ajustes" aria-selected="false">Ajustes</button>
+  <button role="tab" class="pestana" data-panel="panel-ayuda" aria-selected="false">Ayuda</button>
+</nav>
+
+<div id="aviso-global" class="aviso oculto" role="alert"></div>
+<div id="tostadas" class="tostadas" aria-live="polite"></div>
+
+<main>
+  <!-- ============================ TRADUCIR ============================ -->
+  <section id="panel-traducir" class="panel" role="tabpanel">
+    <div class="rejilla">
+      <div class="tarjeta">
+        <h2>1. Elige los PDF</h2>
+        <div id="zona-soltar" class="zona-soltar" tabindex="0" role="button" aria-label="Arrastra aquí tus PDF o pulsa para elegirlos">
+          <div class="icono-grande" aria-hidden="true">📄</div>
+          <p><strong>Arrastra aquí tus PDF</strong></p>
+          <p class="tenue">o pulsa para elegirlos (puedes elegir varios)</p>
+          <input id="entrada-archivos" type="file" accept="application/pdf,.pdf" multiple hidden>
+        </div>
+        <p class="tenue pequeno">Se guardan en <span id="ruta-biblioteca" class="ruta"></span> y la traducción en su subcarpeta <em>traducidos</em>.</p>
+        <button id="boton-explorar" class="boton secundario ancho">📁 Elegir PDF o carpeta de mi equipo…</button>
+        <p class="tenue pequeno">Con esta opción la traducción se guarda en una carpeta <em>traducidos</em> junto al PDF original.</p>
+      </div>
+
+      <div class="tarjeta">
+        <h2>2. Opciones</h2>
+        <label class="campo">Idioma del PDF original
+          <select id="op-idioma">
+            <option value="auto">Detectar automáticamente</option>
+            <option value="en">Inglés</option><option value="fr">Francés</option><option value="de">Alemán</option>
+            <option value="it">Italiano</option><option value="pt">Portugués</option><option value="ja">Japonés</option>
+            <option value="zh">Chino</option><option value="ko">Coreano</option><option value="ru">Ruso</option>
+            <option value="pl">Polaco</option><option value="nl">Neerlandés</option><option value="ca">Catalán</option>
+          </select>
+        </label>
+        <div class="campo">
+          <label class="casilla"><input type="checkbox" id="op-probar"> <span>Probar solo algunas páginas (gasta menos cuota)</span></label>
+          <input id="op-paginas" type="text" placeholder="Por ejemplo: 1-2  ·  5  ·  10-12" disabled aria-label="Páginas a traducir">
+        </div>
+        <fieldset class="campo">
+          <legend>Qué quieres obtener</legend>
+          <label class="casilla"><input type="radio" name="op-salida" value="ambas" checked> <span>PDF traducido y PDF bilingüe</span></label>
+          <label class="casilla"><input type="radio" name="op-salida" value="mono"> <span>Solo el PDF traducido</span></label>
+          <label class="casilla"><input type="radio" name="op-salida" value="bilingue"> <span>Solo el PDF bilingüe (original y traducción)</span></label>
+        </fieldset>
+        <label class="casilla"><input type="checkbox" id="op-glosario" checked> <span>Usar mi glosario</span></label>
+        <label class="campo">Si el PDF es escaneado (una foto del papel)
+          <select id="op-ocr">
+            <option value="auto">Detectarlo y reconocer el texto automáticamente</option>
+            <option value="si">Reconocer siempre el texto (OCR)</option>
+            <option value="no">No reconocer el texto</option>
+          </select>
+        </label>
+        <label class="casilla"><input type="checkbox" id="op-forzar"> <span>Volver a traducir aunque ya esté traducido</span></label>
+      </div>
+    </div>
+
+    <div class="tarjeta">
+      <div class="titulo-fila">
+        <h2>3. Cola de traducciones</h2>
+        <div class="botonera compacta">
+          <button id="boton-pausa" class="boton secundario">⏸ Pausar cola</button>
+          <button id="boton-limpiar" class="boton enlace">Quitar terminados</button>
+        </div>
+      </div>
+      <div id="aviso-pausa" class="nota info oculto">La cola está en pausa: el trabajo en curso termina, pero no empieza ninguno nuevo.</div>
+      <div id="cola" class="cola" aria-live="polite">
+        <p class="vacio">Todavía no hay traducciones. Elige un PDF arriba para empezar.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ HISTORIAL ============================ -->
+  <section id="panel-historial" class="panel oculto" role="tabpanel">
+    <div class="tarjeta">
+      <div class="titulo-fila">
+        <h2>Traducciones anteriores</h2>
+        <div class="botonera compacta">
+          <input id="filtro-historial" type="search" placeholder="Buscar…" aria-label="Buscar en el historial">
+          <button id="boton-borrar-historial" class="boton enlace">Vaciar historial</button>
+        </div>
+      </div>
+      <div id="historial"><p class="vacio">Aún no hay nada en el historial.</p></div>
+    </div>
+  </section>
+
+  <!-- ============================ GLOSARIO ============================ -->
+  <section id="panel-glosario" class="panel oculto" role="tabpanel">
+    <div class="tarjeta">
+      <div class="titulo-fila">
+        <h2>Glosario</h2>
+        <div class="botonera compacta">
+          <input id="filtro-glosario" type="search" placeholder="Buscar término…" aria-label="Buscar en el glosario">
+          <button id="boton-anadir-termino" class="boton secundario">＋ Añadir término</button>
+          <button id="boton-guardar-glosario" class="boton">Guardar</button>
+        </div>
+      </div>
+      <p class="tenue pequeno">Equivalencias que la IA debe respetar siempre (por ejemplo <em>hit points → puntos de golpe</em>). Solo se envían a la IA los términos que aparecen en cada fragmento. Archivo: <span id="ruta-glosario" class="ruta"></span></p>
+      <table class="tabla-glosario">
+        <thead><tr><th>Término original</th><th>Traducción</th><th></th></tr></thead>
+        <tbody id="cuerpo-glosario"></tbody>
+      </table>
+      <p id="resumen-glosario" class="tenue pequeno"></p>
+    </div>
+  </section>
+
+  <!-- ============================ AJUSTES ============================ -->
+  <section id="panel-ajustes" class="panel oculto" role="tabpanel">
+    <div class="tarjeta">
+      <h2>Proveedores de IA</h2>
+      <p class="tenue pequeno">Usa tu propia clave de API. Se guarda cifrada en el llavero del sistema y nunca se muestra en pantalla.</p>
+      <div id="aviso-llavero" class="nota error oculto">Este sistema no tiene llavero: las claves se guardarán en un archivo local solo legible por tu usuario.</div>
+      <div id="tarjetas-proveedores" class="rejilla-proveedores"></div>
+    </div>
+
+    <div class="rejilla">
+      <div class="tarjeta">
+        <h2>Modelo principal</h2>
+        <label class="campo">Proveedor <select id="aj-proveedor"></select></label>
+        <label class="campo">Modelo
+          <div class="fila-campo">
+            <select id="aj-modelo"></select>
+            <button id="boton-recargar-modelos" class="boton-icono" title="Volver a cargar la lista de modelos" aria-label="Recargar modelos">⟳</button>
+          </div>
+        </label>
+        <label class="campo">Nivel de razonamiento
+          <select id="aj-nivel"></select>
+          <span class="tenue pequeno">Más razonamiento = traducción más cuidadosa, pero más lenta y cara.</span>
+        </label>
+        <div class="botonera">
+          <button id="boton-probar" class="boton secundario">Probar conexión</button>
+        </div>
+        <div id="resultado-probar" class="nota oculto" role="status"></div>
+      </div>
+
+      <div class="tarjeta">
+        <h2>Si se agota la cuota</h2>
+        <p class="tenue pequeno">Modelos de respaldo, en orden. Si el principal agota su cuota (o su clave falla), la traducción sigue con el siguiente sin perder nada.</p>
+        <ol id="lista-respaldo" class="lista-respaldo"></ol>
+        <div class="fila-campo">
+          <select id="respaldo-proveedor" aria-label="Proveedor del respaldo"></select>
+          <select id="respaldo-modelo" aria-label="Modelo del respaldo"></select>
+          <button id="boton-anadir-respaldo" class="boton secundario">＋ Añadir</button>
+        </div>
+        <fieldset class="campo">
+          <legend>Si se agotan todos</legend>
+          <label class="casilla"><input type="radio" name="aj-agotar" value="esperar"> <span>Esperar y continuar solo cuando se renueve la cuota (recomendado)</span></label>
+          <label class="casilla"><input type="radio" name="aj-agotar" value="detener"> <span>Detener el trabajo (podrás reintentarlo después)</span></label>
+        </fieldset>
+      </div>
+    </div>
+
+    <div class="tarjeta estrecha">
+      <h2>Rendimiento</h2>
+      <label class="campo">Peticiones simultáneas <input id="aj-concurrencia" type="number" min="1" max="32">
+        <span class="tenue pequeno">Bloques de texto traducidos a la vez. Recomendado: 4.</span></label>
+      <label class="campo">Máximo de peticiones por minuto <input id="aj-rpm" type="number" min="0" max="1000">
+        <span class="tenue pequeno">0 = sin límite. Si el servicio pide calma, PyLore reduce el ritmo solo.</span></label>
+      <label class="campo">Espera máxima por petición (segundos) <input id="aj-espera" type="number" min="30" max="900">
+        <span class="tenue pequeno">Si el servicio no contesta en este tiempo, se vuelve a pedir. Recomendado: 120.</span></label>
+      <label class="campo">Páginas por tramo <input id="aj-tramo" type="number" min="0" max="500">
+        <span class="tenue pequeno">Cada tramo terminado se guarda y se puede ver en la vista previa. 0 = todo de una vez. Recomendado: 10.</span></label>
+      <label class="casilla"><input type="checkbox" id="aj-terminologia"> <span>Extraer terminología automáticamente (más coherente, pero gasta más cuota)</span></label>
+      <div class="botonera">
+        <button id="boton-guardar-ajustes" class="boton">Guardar ajustes</button>
+        <button id="boton-restablecer" class="boton enlace">Valores recomendados</button>
+      </div>
+      <div id="resultado-ajustes" class="nota oculto" role="status"></div>
+    </div>
+  </section>
+
+  <!-- ============================ AYUDA ============================ -->
+  <section id="panel-ayuda" class="panel oculto" role="tabpanel">
+    <div class="tarjeta estrecha ayuda">
+      <h2>Cómo se usa</h2>
+      <ol>
+        <li>En <strong>Ajustes → Proveedores de IA</strong>, añade la clave de Gemini, ChatGPT (OpenAI) o Claude (Anthropic).</li>
+        <li>Arrastra uno o varios PDF a la pestaña <strong>Traducir</strong> (o elige una carpeta de tu equipo).</li>
+        <li>Para probar primero, marca <em>Probar solo algunas páginas</em> y escribe, por ejemplo, <code>1-2</code>.</li>
+        <li>Pulsa <strong>👁 Vista previa</strong> para comparar original y traducción mientras se traduce.</li>
+        <li>Al terminar, <strong>guarda</strong> el PDF o <strong>abre la carpeta</strong>, y revisa la <strong>verificación</strong>.</li>
+      </ol>
+      <h3>Preguntas frecuentes</h3>
+      <p><strong>Se ha agotado la cuota.</strong> PyLore pasa a tus modelos de respaldo y, si se agotan todos, espera a que se renueve y continúa solo. Nada de lo traducido se pierde ni se vuelve a pagar.</p>
+      <p><strong>¿Cuánto cuesta?</strong> Cada trabajo muestra una estimación de peticiones antes de empezar. La API de cada proveedor se paga aparte de su suscripción de chat.</p>
+      <p><strong>Algo ha ido mal.</strong> Abre el registro técnico y adjúntalo al pedir ayuda.</p>
+      <div class="botonera">
+        <button id="boton-registro" class="boton secundario">Abrir el registro técnico</button>
+        <button id="boton-github" class="boton enlace">PyLore en GitHub</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="pie">
+  <span id="version" class="tenue"></span>
+  <button id="boton-apagar" class="boton enlace">Cerrar PyLore</button>
+</footer>
+
+<!-- Explorador de archivos del equipo -->
+<dialog id="dialogo-explorar" class="dialogo">
+  <form method="dialog" class="dialogo-contenido">
+    <h2>Elegir PDF o carpeta</h2>
+    <div class="fila-ruta">
+      <button type="button" id="exp-subir" class="boton secundario" title="Carpeta superior">⬆️ Subir</button>
+      <button type="button" id="exp-inicio" class="boton secundario" title="Mi carpeta personal">🏠 Inicio</button>
+      <span id="exp-ruta" class="ruta"></span>
+    </div>
+    <ul id="exp-lista" class="lista-explorar"></ul>
+    <label class="casilla"><input type="checkbox" id="exp-recursivo"> <span>Incluir también los PDF de las subcarpetas</span></label>
+    <div class="botonera">
+      <button type="button" id="exp-traducir-carpeta" class="boton secundario">Traducir todos los PDF de esta carpeta</button>
+      <button type="button" id="exp-traducir-seleccion" class="boton" disabled>Traducir los PDF marcados</button>
+      <button value="cancelar" class="boton enlace">Cerrar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Asistente de clave de API -->
+<dialog id="dialogo-clave" class="dialogo">
+  <div class="dialogo-contenido">
+    <h2 id="clave-titulo">Configura tu proveedor de IA</h2>
+    <div id="clave-paso-proveedor">
+      <p>PyLore usa tu propia clave de API. Elige con qué IA quieres traducir:</p>
+      <div id="clave-opciones" class="rejilla-proveedores"></div>
+    </div>
+    <div id="clave-paso-clave" class="oculto">
+      <ol class="pasos">
+        <li>Abre la página oficial y crea una clave nueva (inicia sesión con tu cuenta).
+          <div><button id="clave-abrir-pagina" class="boton secundario" type="button">🔑 Abrir la página de claves</button></div></li>
+        <li>Copia la clave y pégala aquí:
+          <div class="fila-campo">
+            <input id="clave-valor" type="password" autocomplete="off" spellcheck="false" placeholder="Pega aquí tu clave">
+            <button id="clave-mostrar" class="boton-icono" type="button" title="Mostrar u ocultar" aria-label="Mostrar u ocultar la clave">👁</button>
+          </div>
+          <span id="clave-pista" class="tenue pequeno"></span></li>
+      </ol>
+      <p id="clave-ayuda" class="tenue pequeno"></p>
+      <div id="clave-resultado" class="nota oculto" role="status"></div>
+      <div class="botonera">
+        <button id="clave-guardar" class="boton" type="button">Comprobar y guardar</button>
+        <button id="clave-volver" class="boton enlace" type="button">← Elegir otro proveedor</button>
+      </div>
+    </div>
+    <div id="clave-paso-modelo" class="oculto">
+      <p>✅ Clave guardada en el <span id="clave-donde"></span>. Elige el modelo para traducir:</p>
+      <label class="campo">Modelo <select id="clave-modelo"></select></label>
+      <label class="casilla"><input type="checkbox" id="clave-principal" checked> <span>Usarlo como modelo principal</span></label>
+      <div class="botonera"><button id="clave-terminar" class="boton" type="button">Empezar a traducir</button></div>
+    </div>
+    <div class="botonera derecha"><button id="clave-cerrar" class="boton enlace" type="button">Cerrar</button></div>
+  </div>
+</dialog>
+
+<!-- Vista previa comparativa -->
+<dialog id="dialogo-vista" class="dialogo vista">
+  <div class="vista-barra">
+    <strong id="vista-nombre" class="vista-nombre"></strong>
+    <span id="vista-progreso" class="tenue pequeno"></span>
+    <div class="vista-controles">
+      <button id="vista-anterior" class="boton-icono" title="Página anterior (←)" aria-label="Página anterior">◀</button>
+      <select id="vista-pagina" aria-label="Página"></select>
+      <button id="vista-siguiente" class="boton-icono" title="Página siguiente (→)" aria-label="Página siguiente">▶</button>
+      <label class="casilla en-linea"><input type="checkbox" id="vista-solo-traducidas" checked> <span>Solo traducidas</span></label>
+      <select id="vista-modo" aria-label="Modo de vista">
+        <option value="ambas">Lado a lado</option>
+        <option value="traducido">Solo traducción</option>
+        <option value="original">Solo original</option>
+      </select>
+      <button id="vista-menos" class="boton-icono" title="Alejar" aria-label="Alejar">−</button>
+      <button id="vista-mas" class="boton-icono" title="Acercar" aria-label="Acercar">＋</button>
+      <button id="vista-cerrar" class="boton" title="Cerrar (Esc)">Cerrar</button>
+    </div>
+  </div>
+  <div id="vista-cuerpo" class="vista-cuerpo">
+    <figure class="vista-lado" data-lado="original"><figcaption>Original</figcaption><img alt="Página original"></figure>
+    <figure class="vista-lado" data-lado="traducido"><figcaption>Traducción</figcaption><img alt="Página traducida"><p class="vista-pendiente oculto">Esta página aún no está traducida.</p></figure>
+  </div>
+</dialog>
+
+<template id="plantilla-trabajo">
+  <article class="trabajo">
+    <div class="trabajo-cabecera">
+      <div class="trabajo-nombre"></div>
+      <span class="insignia"></span>
+    </div>
+    <div class="barra" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="barra-relleno"></div></div>
+    <div class="trabajo-detalle tenue"></div>
+    <div class="trabajo-mensaje"></div>
+    <ul class="trabajo-avisos"></ul>
+    <div class="trabajo-acciones"></div>
+    <div class="verificacion oculto"></div>
+  </article>
+</template>
+
+<script src="/estatico/app.js"></script>
+</body>
+</html>

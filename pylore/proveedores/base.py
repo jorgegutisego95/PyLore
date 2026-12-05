@@ -1,0 +1,207 @@
+"""Interfaz común de proveedores de modelos de lenguaje.
+
+Añadir un proveedor (o un flujo de inicio de sesión) = añadir un módulo que implemente
+`Proveedor` y registrarlo en `proveedores/__init__.py`. El resto de la app solo usa
+`ClienteLLM.generar()` y las excepciones de este módulo.
+"""
+
+from __future__ import annotations
+
+import abc
+from dataclasses import dataclass, field
+from enum import Enum
+
+
+class TipoCredencial(str, Enum):
+    API_KEY = "api_key"
+    OAUTH = "oauth"  # reservado para inicios de sesión futuros
+
+
+class Secreto:
+    """Envuelve un valor sensible para que no aparezca en `repr`, logs ni JSON por accidente."""
+
+    __slots__ = ("_valor",)
+
+    def __init__(self, valor: str) -> None:
+        self._valor = valor
+
+    def revelar(self) -> str:
+        return self._valor
+
+    def __bool__(self) -> bool:
+        return bool(self._valor)
+
+    def __repr__(self) -> str:
+        return "Secreto(«oculto»)"
+
+    __str__ = __repr__
+
+
+@dataclass
+class Credenciales:
+    proveedor: str
+    tipo: TipoCredencial
+    secreto: Secreto
+    origen: str = ""  # p. ej. «archivo .env»; nunca el valor
+    caduca_en: float | None = None  # para tokens OAuth en el futuro
+
+
+@dataclass
+class RespuestaLLM:
+    texto: str
+    tokens_entrada: int = 0
+    tokens_razonamiento: int = 0
+    tokens_salida: int = 0
+    tokens_cache: int = 0
+
+
+# --- Errores normalizados (independientes del proveedor) ---------------------------------
+
+
+class ErrorProveedor(Exception):
+    """Error base. `mensaje_usuario` es apto para la interfaz (en español, sin detalles técnicos)."""
+
+    mensaje_usuario = "Ha fallado la conexión con el servicio de traducción."
+    reintentable = False
+    # Para el siguiente modelo de la cadena de respaldo: ¿merece la pena probar otro modelo?
+    cambiar_de_modelo = False
+
+    def __init__(self, detalle: str = "", mensaje_usuario: str | None = None, espera_sugerida: float | None = None) -> None:
+        super().__init__(detalle or self.mensaje_usuario)
+        if mensaje_usuario:
+            self.mensaje_usuario = mensaje_usuario
+        self.espera_sugerida = espera_sugerida
+
+
+class ErrorCredenciales(ErrorProveedor):
+    cambiar_de_modelo = True
+    mensaje_usuario = "La clave de la API no es válida o falta. Revísala en Ajustes → Proveedores de IA."
+
+
+class ErrorCuotaAgotada(ErrorProveedor):
+    """Cuota diaria (o de facturación) agotada: no tiene sentido reintentar ahora."""
+
+    cambiar_de_modelo = True
+    # True si el modelo no tiene cuota en el plan (esperar no sirve de nada).
+    permanente = False
+    mensaje_usuario = (
+        "Se ha agotado la cuota diaria de la API para este modelo. Lo ya traducido queda guardado "
+        "en caché: vuelve a intentarlo cuando se renueve la cuota o elige otro modelo en Ajustes."
+    )
+
+
+class ErrorLimiteTemporal(ErrorProveedor):
+    """Límite por minuto o saturación momentánea: se reintenta con espera."""
+
+    reintentable = True
+    mensaje_usuario = "El servicio está limitando las peticiones; reintentando…"
+
+    def __init__(self, detalle: str = "", espera_sugerida: float | None = None) -> None:
+        super().__init__(detalle, espera_sugerida=espera_sugerida)
+
+
+class ErrorServicio(ErrorProveedor):
+    """Errores 5xx o de red: se reintenta con espera."""
+
+    reintentable = True
+    mensaje_usuario = "El servicio de traducción no responde; reintentando…"
+
+
+class ErrorPeticion(ErrorProveedor):
+    """Petición rechazada (400): modelo inexistente, parámetro no admitido…"""
+
+    cambiar_de_modelo = True
+
+    mensaje_usuario = "El servicio ha rechazado la petición. Revisa el modelo y el nivel de razonamiento en Ajustes."
+
+
+class ErrorRespuestaIncompleta(ErrorProveedor):
+    mensaje_usuario = "El modelo devolvió una respuesta incompleta (se cortó por longitud)."
+
+
+class ErrorContenidoBloqueado(ErrorProveedor):
+    mensaje_usuario = "El servicio ha bloqueado un fragmento por sus filtros de contenido."
+
+
+# --- Interfaces --------------------------------------------------------------------------
+
+
+class ClienteLLM(abc.ABC):
+    """Cliente ya autenticado y configurado (modelo, razonamiento…)."""
+
+    modelo: str
+
+    @abc.abstractmethod
+    def generar(self, prompt: str, sistema: str | None = None, formato_json: bool = False) -> RespuestaLLM:
+        """Envía un prompt y devuelve el texto. Lanza subclases de `ErrorProveedor`."""
+
+    def parametros_cache(self) -> dict[str, str]:
+        """Parámetros que cambian el resultado (invalidan la caché de traducciones)."""
+        return {"modelo": self.modelo}
+
+
+@dataclass
+class InfoProveedor:
+    id: str
+    nombre: str
+    tipos_credencial: tuple[TipoCredencial, ...]
+    modelos_sugeridos: tuple[str, ...] = ()
+    niveles_razonamiento: tuple[str, ...] = ()
+    modelo_recomendado: str = ""
+    url_claves: str = ""  # página oficial donde el usuario crea su clave
+    pista_clave: str = ""  # cómo empieza una clave válida (solo orientativo)
+    ayuda: str = ""
+    extra: dict = field(default_factory=dict)
+
+
+class Proveedor(abc.ABC):
+    """Proveedor con API key guardada en el llavero del sistema (o en .env)."""
+
+    info: InfoProveedor
+
+    def obtener_credenciales(self) -> Credenciales | None:
+        from .. import credenciales
+
+        valor, origen = credenciales.leer(self.info.id)
+        if not valor:
+            return None
+        return Credenciales(self.info.id, TipoCredencial.API_KEY, Secreto(valor), origen=origen)
+
+    @abc.abstractmethod
+    def crear_cliente(
+        self, credenciales: Credenciales, modelo: str, nivel_razonamiento: str | None, timeout_s: int = 120
+    ) -> ClienteLLM:
+        ...
+
+    @abc.abstractmethod
+    def listar_modelos(self, credenciales: Credenciales) -> list[str]:
+        """Modelos de texto disponibles para esa clave (consultados a la API del proveedor)."""
+
+    def nivel_admitido(self, nivel: str | None) -> str | None:
+        """Ajusta el nivel de razonamiento a los que admite el proveedor."""
+        niveles = self.info.niveles_razonamiento
+        if not nivel or not niveles:
+            return nivel
+        if nivel in niveles:
+            return nivel
+        orden = ("low", "medium", "high", "xhigh", "max")
+        mejor = [n for n in niveles if orden.index(n) <= orden.index(nivel)] if nivel in orden else []
+        return mejor[-1] if mejor else niveles[0]
+
+    def estado(self) -> dict:
+        """Resumen apto para la interfaz (nunca incluye la clave)."""
+        from .. import credenciales
+
+        e = credenciales.estado(self.info.id)
+        return {
+            "proveedor": self.info.id,
+            "nombre": self.info.nombre,
+            "configurado": e.configurada,
+            "origen": e.origen,
+            "url_claves": self.info.url_claves,
+            "pista_clave": self.info.pista_clave,
+            "modelos_sugeridos": list(self.info.modelos_sugeridos),
+            "modelo_recomendado": self.info.modelo_recomendado,
+            "niveles": list(self.info.niveles_razonamiento),
+            "ayuda": self.info.ayuda,
+        }

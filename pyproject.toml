@@ -1,0 +1,41 @@
+[project]
+name = "pylore"
+dynamic = ["version"]
+description = "Traductor de manuales de juegos de rol en PDF al castellano de España, fiel y conservando la maquetación."
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.11,<3.13"
+authors = [{ name = "jorgegutisego95" }]
+keywords = ["pdf", "traducción", "rol", "rpg", "babeldoc", "gemini", "openai", "claude"]
+classifiers = [
+  "Programming Language :: Python :: 3.12",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Natural Language :: Spanish",
+  "Topic :: Text Processing :: Linguistic",
+]
+
+[project.urls]
+Repositorio = "https://github.com/jorgegutisego95/PyLore"
+Incidencias = "https://github.com/jorgegutisego95/PyLore/issues"
+
+[project.scripts]
+pylore = "pylore.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "pylore.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["pylore*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501"]

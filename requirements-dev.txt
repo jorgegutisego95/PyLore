@@ -1,0 +1,5 @@
+# Herramientas de desarrollo: tests y empaquetado.
+-r requirements.txt
+pytest>=8
+httpx>=0.28
+pyinstaller>=6.10

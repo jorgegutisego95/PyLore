@@ -1,0 +1,21 @@
+# Dependencias de Traductor de Manuales de Rol (Windows y Linux, Python 3.11 o 3.12)
+#
+# Motor de maquetación/traducción de PDF: BabelDOC (núcleo de PDFMathTranslate-next).
+# Se fija la versión validada por pdf2zh-next 2.10.2; subirla solo tras pasar las pruebas.
+babeldoc==0.7.1
+# SDK oficiales de los proveedores de IA.
+google-genai>=3.7,<4
+openai>=3.0,<4
+anthropic>=2.17,<3
+# Claves guardadas en el llavero del sistema y carpetas de usuario.
+keyring>=25
+platformdirs>=4.3
+# PDF, OCR de PDFs escaneados y configuración.
+pymupdf>=1.26.7,<2
+rapidocr>=3.4,<4
+python-dotenv>=1.0
+# Interfaz: servidor local + ventana propia (Qt WebEngine).
+fastapi>=0.115
+uvicorn>=0.34
+python-multipart>=0.0.20
+pywebview[qt]>=6.0

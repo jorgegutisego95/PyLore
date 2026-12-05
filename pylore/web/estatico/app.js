@@ -1,0 +1,842 @@
+"use strict";
+/* PyLore — interfaz local. Sin dependencias externas: funciona sin internet y en la ventana propia. */
+
+// ---------------------------------------------------------------- utilidades
+const $ = (sel, raiz = document) => raiz.querySelector(sel);
+const $$ = (sel, raiz = document) => [...raiz.querySelectorAll(sel)];
+
+const NOMBRES_ESTADO = {
+  en_cola: "En cola", traduciendo: "Traduciendo", verificando: "Verificando", esperando_cuota: "Esperando cuota",
+  terminado: "Terminado", error: "Error", cancelado: "Cancelado",
+};
+const NIVELES = { low: "Bajo: más rápido", medium: "Medio: equilibrado", high: "Alto: más cuidadoso", xhigh: "Muy alto: el más lento" };
+const IDIOMAS = { en: "inglés", fr: "francés", de: "alemán", it: "italiano", pt: "portugués", ja: "japonés",
+  zh: "chino", ko: "coreano", ru: "ruso", pl: "polaco", nl: "neerlandés", ca: "catalán", es: "español" };
+const ACTIVOS = ["traduciendo", "verificando"];
+const FINALES = ["terminado", "error", "cancelado"];
+
+const estadoApp = { instantanea: { trabajos: [] }, proveedores: [], ajustes: null, ventanaPropia: false, modelos: {} };
+const verificacionesAbiertas = new Set();
+
+function el(etiqueta, atributos = {}, ...hijos) {
+  const n = document.createElement(etiqueta);
+  for (const [k, v] of Object.entries(atributos)) {
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const h of hijos.flat()) if (h !== null && h !== undefined && h !== false) n.append(h instanceof Node ? h : String(h));
+  return n;
+}
+
+async function api(metodo, url, cuerpo, esFormulario = false) {
+  const opciones = { method: metodo, headers: { "X-PyLore": "1" } };
+  if (cuerpo !== undefined) {
+    if (esFormulario) opciones.body = cuerpo;
+    else { opciones.body = JSON.stringify(cuerpo); opciones.headers["Content-Type"] = "application/json"; }
+  }
+  let r;
+  try { r = await fetch(url, opciones); }
+  catch { throw new Error("No hay conexión con PyLore. ¿Se ha cerrado?"); }
+  const datos = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(datos.detail || datos.mensaje || "Algo ha fallado. Inténtalo de nuevo.");
+  return datos;
+}
+
+function avisar(texto, tipo = "info", segundos = 7) {
+  const a = $("#aviso-global");
+  a.textContent = texto;
+  a.className = `aviso ${tipo}`;
+  clearTimeout(avisar.t);
+  if (segundos) avisar.t = setTimeout(() => a.classList.add("oculto"), segundos * 1000);
+}
+
+function tostada(texto, tipo = "ok") {
+  const t = el("div", { class: `tostada ${tipo}`, role: "status" }, texto);
+  $("#tostadas").append(t);
+  setTimeout(() => t.classList.add("saliendo"), 5000);
+  setTimeout(() => t.remove(), 5600);
+}
+
+function duracion(seg) {
+  if (seg === null || seg === undefined || !isFinite(seg)) return "";
+  seg = Math.max(0, Math.round(seg));
+  if (seg < 60) return `${seg} s`;
+  const m = Math.floor(seg / 60), s = seg % 60;
+  if (m < 60) return `${m} min ${String(s).padStart(2, "0")} s`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+const hora = (ts) => new Date(ts * 1000).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+const fecha = (ts) => ts ? new Date(ts * 1000).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" }) : "";
+const pct = (x) => `${Math.round((x || 0) * 100)} %`;
+const tamano = (b) => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+const nombreProveedor = (id) => (estadoApp.proveedores.find((p) => p.proveedor === id) || {}).nombre || id;
+
+function abrirExterno(url) {
+  api("POST", "/api/abrir-url", { url }).catch((e) => avisar(e.message, "error"));
+}
+
+// ---------------------------------------------------------------- tema
+const TEMAS = ["auto", "claro", "oscuro"];
+function aplicarTema(tema) {
+  document.documentElement.dataset.tema = tema;
+  localStorage.setItem("pylore-tema", tema);
+  $("#boton-tema").title = `Tema: ${tema} (pulsa para cambiar)`;
+}
+$("#boton-tema").addEventListener("click", () => {
+  const actual = localStorage.getItem("pylore-tema") || "auto";
+  aplicarTema(TEMAS[(TEMAS.indexOf(actual) + 1) % TEMAS.length]);
+});
+aplicarTema(localStorage.getItem("pylore-tema") || "auto");
+
+// ---------------------------------------------------------------- pestañas
+function irA(panel) {
+  $$(".pestana").forEach((x) => { const a = x.dataset.panel === panel; x.classList.toggle("activa", a); x.setAttribute("aria-selected", a); });
+  $$(".panel").forEach((p) => p.classList.toggle("oculto", p.id !== panel));
+  if (panel === "panel-historial") cargarHistorial();
+  if (panel === "panel-glosario") cargarGlosario();
+  if (panel === "panel-ajustes") pintarAjustes();
+}
+$$(".pestana").forEach((b) => b.addEventListener("click", () => irA(b.dataset.panel)));
+
+// ---------------------------------------------------------------- opciones (se recuerdan)
+const CLAVE_OPCIONES = "pylore-opciones";
+function guardarOpciones() {
+  localStorage.setItem(CLAVE_OPCIONES, JSON.stringify({
+    idioma: $("#op-idioma").value, probar: $("#op-probar").checked, paginas: $("#op-paginas").value,
+    salida: $("input[name=op-salida]:checked").value, glosario: $("#op-glosario").checked, ocr: $("#op-ocr").value,
+  }));
+}
+function restaurarOpciones() {
+  try {
+    const o = JSON.parse(localStorage.getItem(CLAVE_OPCIONES) || "{}");
+    if (o.idioma) $("#op-idioma").value = o.idioma;
+    if (o.ocr) $("#op-ocr").value = o.ocr;
+    if (o.salida) $(`input[name=op-salida][value=${o.salida}]`).checked = true;
+    if (typeof o.glosario === "boolean") $("#op-glosario").checked = o.glosario;
+    $("#op-probar").checked = !!o.probar;
+    $("#op-paginas").value = o.paginas || "";
+    $("#op-paginas").disabled = !o.probar;
+  } catch { /* opciones corruptas: se ignoran */ }
+}
+$$("#panel-traducir input, #panel-traducir select").forEach((c) => c.addEventListener("change", guardarOpciones));
+$("#op-probar").addEventListener("change", (e) => {
+  $("#op-paginas").disabled = !e.target.checked;
+  if (e.target.checked) { if (!$("#op-paginas").value) $("#op-paginas").value = "1-2"; $("#op-paginas").focus(); }
+  guardarOpciones();
+});
+restaurarOpciones();
+
+function leerOpciones() {
+  const paginas = $("#op-probar").checked ? $("#op-paginas").value.trim() : "";
+  if ($("#op-probar").checked && !/^[\d,\- ]+$/.test(paginas)) {
+    throw new Error("Escribe las páginas con números, comas y guiones, por ejemplo 1-2 o 1,4-6.");
+  }
+  return {
+    lang_in: $("#op-idioma").value, paginas, salida: $("input[name=op-salida]:checked").value,
+    usar_glosario: $("#op-glosario").checked, ocr: $("#op-ocr").value, forzar: $("#op-forzar").checked,
+  };
+}
+
+function comprobarProveedor() {
+  if (estadoApp.proveedores.some((p) => p.configurado)) return true;
+  abrirAsistenteClave();
+  return false;
+}
+
+// ---------------------------------------------------------------- subir PDF
+const zona = $("#zona-soltar");
+const entrada = $("#entrada-archivos");
+zona.addEventListener("click", () => entrada.click());
+zona.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); entrada.click(); } });
+entrada.addEventListener("change", () => { subir([...entrada.files]); entrada.value = ""; });
+["dragenter", "dragover"].forEach((ev) => zona.addEventListener(ev, (e) => { e.preventDefault(); zona.classList.add("encima"); }));
+["dragleave", "drop"].forEach((ev) => zona.addEventListener(ev, (e) => { e.preventDefault(); zona.classList.remove("encima"); }));
+zona.addEventListener("drop", (e) => subir([...e.dataTransfer.files]));
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => { e.preventDefault(); if (!zona.contains(e.target) && e.dataTransfer.files.length) subir([...e.dataTransfer.files]); });
+
+async function subir(archivos) {
+  const pdfs = archivos.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+  if (!pdfs.length) { avisar("Solo se pueden traducir archivos PDF.", "error"); return; }
+  if (!comprobarProveedor()) return;
+  let opciones;
+  try { opciones = leerOpciones(); } catch (e) { avisar(e.message, "error"); return; }
+  const datos = new FormData();
+  pdfs.forEach((f) => datos.append("archivos", f, f.name));
+  datos.append("opciones", JSON.stringify(opciones));
+  avisar(`Subiendo ${pdfs.length} PDF…`, "info", 0);
+  try {
+    const r = await api("POST", "/api/subir", datos, true);
+    avisar(`${r.anadidos.length} PDF añadido(s) a la cola.`, "ok");
+  } catch (e) { avisar(e.message, "error"); }
+}
+
+// ---------------------------------------------------------------- explorador del equipo
+const dialogoExplorar = $("#dialogo-explorar");
+let rutaActual = localStorage.getItem("pylore-ultima-carpeta") || "";
+let padreActual = null;
+
+$("#boton-explorar").addEventListener("click", () => { if (!comprobarProveedor()) return; abrirCarpeta(rutaActual); dialogoExplorar.showModal(); });
+$("#exp-subir").addEventListener("click", () => { if (padreActual !== null) abrirCarpeta(padreActual); });
+$("#exp-inicio").addEventListener("click", () => abrirCarpeta(""));
+
+async function abrirCarpeta(ruta) {
+  let r;
+  try { r = await api("GET", `/api/explorar?ruta=${encodeURIComponent(ruta)}`); }
+  catch (e) { if (ruta) return abrirCarpeta(""); avisar(e.message, "error"); return; }
+  rutaActual = r.ruta; padreActual = r.padre;
+  if (r.ruta) localStorage.setItem("pylore-ultima-carpeta", r.ruta);
+  $("#exp-ruta").textContent = r.ruta || "Unidades";
+  $("#exp-subir").disabled = r.padre === null;
+  const lista = $("#exp-lista");
+  lista.replaceChildren();
+  if (!r.entradas.length) lista.append(el("li", { class: "tenue" }, "No hay carpetas ni PDF aquí."));
+  for (const e of r.entradas) {
+    if (e.tipo === "carpeta") {
+      lista.append(el("li", { class: "carpeta", tabindex: 0, onclick: () => abrirCarpeta(e.ruta),
+        onkeydown: (ev) => { if (ev.key === "Enter") abrirCarpeta(e.ruta); } }, "📁 ", e.nombre));
+    } else {
+      const c = el("input", { type: "checkbox", value: e.ruta, onchange: actualizarSeleccion });
+      lista.append(el("li", {}, el("label", { class: "casilla" }, c, el("span", {}, "📄 ", e.nombre)), el("span", { class: "tam" }, tamano(e.tam))));
+    }
+  }
+  actualizarSeleccion();
+}
+
+function actualizarSeleccion() {
+  const n = $$("#exp-lista input:checked").length;
+  $("#exp-traducir-seleccion").disabled = n === 0;
+  $("#exp-traducir-seleccion").textContent = n ? `Traducir ${n} PDF marcado(s)` : "Traducir los PDF marcados";
+}
+
+async function traducirRutas(rutas) {
+  let opciones;
+  try { opciones = leerOpciones(); } catch (e) { avisar(e.message, "error"); return; }
+  try {
+    const r = await api("POST", "/api/traducir-rutas", { rutas, recursivo: $("#exp-recursivo").checked, opciones });
+    dialogoExplorar.close();
+    avisar(`${r.anadidos.length} PDF añadido(s) a la cola.`, "ok");
+  } catch (e) { avisar(e.message, "error"); }
+}
+$("#exp-traducir-seleccion").addEventListener("click", () => traducirRutas($$("#exp-lista input:checked").map((c) => c.value)));
+$("#exp-traducir-carpeta").addEventListener("click", () => { if (rutaActual) traducirRutas([rutaActual]); });
+
+// ---------------------------------------------------------------- cola
+function estadoVisible(t) {
+  if (t.estado === "terminado" && t.verificacion && t.verificacion.estado !== "ok") return ["avisos", "Terminado con avisos"];
+  return [t.estado, NOMBRES_ESTADO[t.estado] || t.estado];
+}
+
+function detalleTrabajo(t) {
+  const partes = [];
+  if (t.estado === "en_cola") {
+    partes.push(estadoApp.instantanea.pausada ? "Cola en pausa" : "Esperando turno");
+    if (t.estimacion && t.estimacion.peticiones) partes.push(`≈ ${t.estimacion.peticiones} peticiones a la IA para ${t.estimacion.paginas} página(s)`);
+  }
+  if (ACTIVOS.includes(t.estado)) {
+    if (t.tramos > 1) partes.push(`tramo ${t.tramo} de ${t.tramos}`);
+    if (t.paginas_total) partes.push(`${(t.paginas_hechas || []).length} de ${t.paginas_total} páginas listas`);
+    let etapa = t.etapa || "";
+    if (t.etapa_total > 1) etapa += ` (${t.etapa_actual}/${t.etapa_total})`;
+    partes.push(etapa, `${Math.round(t.porcentaje)} %`);
+    if (t.segundos_restantes) partes.push(`quedan unos ${duracion(t.segundos_restantes)}`);
+    if (t.inicio) partes.push(`llevas ${duracion(Date.now() / 1000 - t.inicio)}`);
+    if (t.modelo) partes.push(t.modelo);
+  }
+  if (t.estado === "esperando_cuota" && t.reanudar_en) {
+    partes.push(`se reanudará a las ${hora(t.reanudar_en)} (en ${duracion(t.reanudar_en - Date.now() / 1000)})`);
+    if (t.paginas_total) partes.push(`${(t.paginas_hechas || []).length} de ${t.paginas_total} páginas ya traducidas`);
+  }
+  if (t.estado === "terminado") {
+    if (t.paginas) partes.push(`${t.paginas} página(s)`);
+    if (t.inicio && t.fin && !t.omitido) partes.push(`en ${duracion(t.fin - t.inicio)}`);
+    if (t.idioma_origen) partes.push(`desde ${IDIOMAS[t.idioma_origen] || t.idioma_origen}`);
+    if (t.ocr_aplicado) partes.push("con OCR");
+    if (t.metricas && t.metricas.llamadas_api !== undefined) partes.push(`${t.metricas.llamadas_api} petición(es) a la IA`);
+    if (t.metricas && t.metricas.modelo_final) partes.push(t.metricas.modelo_final);
+  }
+  if (t.opciones && t.opciones.paginas) partes.push(`páginas ${t.opciones.paginas}`);
+  return partes.filter(Boolean).join(" · ");
+}
+
+function botonesResultado(t) {
+  const b = [];
+  if (t.mono) b.push(el("button", { class: "boton", onclick: () => guardarResultado(t.id, "mono") }, "⬇️ Guardar traducido"));
+  if (t.bilingue) b.push(el("button", { class: "boton secundario", onclick: () => guardarResultado(t.id, "bilingue") }, "⬇️ Guardar bilingüe"));
+  if (t.mono) b.push(el("button", { class: "boton secundario", onclick: () => api("POST", `/api/trabajos/${t.id}/abrir/mono`).catch((e) => avisar(e.message, "error")) }, "📖 Abrir PDF"));
+  b.push(el("button", { class: "boton secundario", onclick: () => abrirCarpetaSalida(t.id) }, "📂 Abrir carpeta"));
+  return b;
+}
+
+async function guardarResultado(id, tipo) {
+  if (estadoApp.ventanaPropia) {
+    try {
+      const r = await api("POST", `/api/trabajos/${id}/guardar-como/${tipo}`);
+      if (r.ok) tostada(`Guardado en ${r.ruta}`);
+    } catch (e) { avisar(e.message, "error"); }
+  } else {
+    const a = el("a", { href: `/api/trabajos/${id}/descargar/${tipo}`, download: "" });
+    document.body.append(a); a.click(); a.remove();
+  }
+}
+
+async function abrirCarpetaSalida(id) {
+  try { const r = await api("POST", `/api/trabajos/${id}/abrir-carpeta`); tostada(`Abriendo ${r.carpeta}`, "info"); }
+  catch (e) { avisar(e.message, "error", 12); }
+}
+
+function pintarVerificacion(v) {
+  const caja = el("div");
+  const sosp = v.paginas.filter((p) => p.sospechosa);
+  caja.append(el("div", { class: "resumen-verif" },
+    el("div", { class: "dato" }, el("b", {}, `${v.paginas_original} / ${v.paginas_traducido}`), el("span", {}, "páginas original / traducido")),
+    el("div", { class: "dato" }, el("b", {}, v.paginas_comprobadas), el("span", {}, "páginas comprobadas")),
+    el("div", { class: "dato" }, el("b", {}, pct(v.proporcion_global)), el("span", {}, "longitud traducida frente al original")),
+    el("div", { class: "dato" }, el("b", {}, pct(v.sin_traducir_global)), el("span", {}, "texto que sigue igual que el original")),
+    el("div", { class: "dato" }, el("b", {}, sosp.length), el("span", {}, "páginas para revisar")),
+  ));
+  for (const a of v.avisos || []) caja.append(el("p", { class: "nota error" }, a));
+  caja.append(sosp.length
+    ? el("p", { class: "nota info" }, "Las páginas marcadas pueden tener texto sin traducir (a veces son nombres propios o tablas de números, que es normal). Ábrelas en la vista previa y compruébalo.")
+    : el("p", { class: "nota ok" }, "✅ No se han encontrado páginas con texto sin traducir ni truncado."));
+  const filas = v.paginas.map((p) => el("tr", { class: p.sospechosa ? "sospechosa" : "" },
+    el("td", {}, p.pagina),
+    el("td", {}, `${p.caracteres_original} → ${p.caracteres_traducido}`),
+    el("td", {}, el("span", { class: "mini-barra", title: pct(p.proporcion) }, el("div", { style: `width:${Math.min(100, Math.round(p.proporcion * 80))}%` }))),
+    el("td", {}, pct(p.sin_traducir)),
+    el("td", {}, p.motivos.length ? p.motivos.join(" ") : "Bien",
+      ...(p.sospechosa ? p.muestras_sin_traducir : []).slice(0, 2).map((m) => el("div", { class: "muestra" }, `«${m}»`))),
+  ));
+  caja.append(el("table", {},
+    el("thead", {}, el("tr", {}, el("th", {}, "Pág."), el("th", {}, "Caracteres"), el("th", {}, "Longitud"), el("th", {}, "Sin traducir"), el("th", {}, "Estado"))),
+    el("tbody", {}, filas)));
+  return caja;
+}
+
+const accion = (metodo, url, cuerpo) => () => api(metodo, url, cuerpo).catch((e) => avisar(e.message, "error"));
+
+function pintarTrabajo(t) {
+  const n = $("#plantilla-trabajo").content.firstElementChild.cloneNode(true);
+  $(".trabajo-nombre", n).textContent = t.nombre;
+  $(".trabajo-nombre", n).title = t.pdf;
+  actualizarTrabajo(n, t);
+  const avisos = $(".trabajo-avisos", n);
+  for (const a of t.avisos || []) avisos.append(el("li", {}, "🔁 ", a));
+  const acc = $(".trabajo-acciones", n);
+  if (t.estado === "en_cola") {
+    acc.append(el("button", { class: "boton-icono", title: "Subir en la cola", onclick: accion("POST", `/api/trabajos/${t.id}/mover`, { delta: -1 }) }, "↑"),
+      el("button", { class: "boton-icono", title: "Bajar en la cola", onclick: accion("POST", `/api/trabajos/${t.id}/mover`, { delta: 1 }) }, "↓"));
+  }
+  if ((t.paginas_hechas && t.paginas_hechas.length) || t.mono) {
+    acc.append(el("button", { class: "boton secundario", onclick: () => abrirVista(t.id) }, "👁 Vista previa"));
+  }
+  if (t.estado === "esperando_cuota") acc.append(el("button", { class: "boton secundario", onclick: accion("POST", `/api/trabajos/${t.id}/reanudar`) }, "▶ Reanudar ahora"));
+  if ([...ACTIVOS, "en_cola", "esperando_cuota"].includes(t.estado)) acc.append(el("button", { class: "boton peligro", onclick: () => cancelar(t) }, "✖ Cancelar"));
+  if (t.estado === "terminado") acc.append(...botonesResultado(t));
+  if (["error", "cancelado"].includes(t.estado)) acc.append(el("button", { class: "boton", onclick: accion("POST", `/api/trabajos/${t.id}/reintentar`) }, "↻ Reintentar"));
+  if (t.verificacion) {
+    const abierta = verificacionesAbiertas.has(t.id);
+    acc.append(el("button", { class: "boton enlace", onclick: () => {
+      if (abierta) verificacionesAbiertas.delete(t.id); else verificacionesAbiertas.add(t.id);
+      pintarCola(estadoApp.instantanea, true);
+    } }, abierta ? "Ocultar verificación" : "Verificación de completitud"));
+    if (abierta) { const v = $(".verificacion", n); v.classList.remove("oculto"); v.append(pintarVerificacion(t.verificacion)); }
+  }
+  if (FINALES.includes(t.estado)) acc.append(el("button", { class: "boton enlace", onclick: accion("DELETE", `/api/trabajos/${t.id}`) }, "Quitar de la lista"));
+  return n;
+}
+
+function actualizarTrabajo(n, t) {
+  const [clase, texto] = estadoVisible(t);
+  n.className = `trabajo ${t.estado}`;
+  const ins = $(".insignia", n);
+  ins.textContent = texto; ins.className = `insignia ${clase}`;
+  const p = t.estado === "terminado" ? 100 : t.porcentaje;
+  $(".barra-relleno", n).style.width = `${p}%`;
+  $(".barra", n).setAttribute("aria-valuenow", Math.round(p));
+  $(".trabajo-detalle", n).textContent = detalleTrabajo(t);
+  $(".trabajo-mensaje", n).textContent = t.mensaje || "";
+}
+
+// Las tarjetas se actualizan en su sitio: los botones solo se rehacen cuando cambia lo que ofrecen,
+// para que un clic nunca caiga sobre un botón que se está sustituyendo.
+const nodosTrabajo = new Map();
+const firmaTrabajo = (t) => JSON.stringify([t.estado, t.mono, t.bilingue, !!t.verificacion, verificacionesAbiertas.has(t.id),
+  (t.paginas_hechas || []).length > 0, (t.avisos || []).length]);
+
+function pintarCola(inst, forzar = false) {
+  estadoApp.instantanea = inst;
+  $("#boton-pausa").textContent = inst.pausada ? "▶ Reanudar cola" : "⏸ Pausar cola";
+  $("#aviso-pausa").classList.toggle("oculto", !inst.pausada);
+  const cola = $("#cola");
+  if (!inst.trabajos.length) {
+    nodosTrabajo.clear();
+    cola.replaceChildren(el("p", { class: "vacio" }, "Todavía no hay traducciones. Elige un PDF arriba para empezar."));
+    return;
+  }
+  const vistos = new Set();
+  const orden = inst.trabajos.map((t) => {
+    vistos.add(t.id);
+    const firma = firmaTrabajo(t);
+    let reg = nodosTrabajo.get(t.id);
+    if (!reg || reg.firma !== firma || forzar) {
+      const nuevo = pintarTrabajo(t);
+      if (reg) reg.nodo.replaceWith(nuevo);
+      reg = { nodo: nuevo, firma };
+      nodosTrabajo.set(t.id, reg);
+    } else actualizarTrabajo(reg.nodo, t);
+    return reg.nodo;
+  });
+  for (const [id, reg] of nodosTrabajo) if (!vistos.has(id)) { reg.nodo.remove(); nodosTrabajo.delete(id); }
+  const actuales = [...cola.children];
+  if (actuales.length !== orden.length || orden.some((n, i) => actuales[i] !== n)) cola.replaceChildren(...orden);
+  actualizarTitulo();
+}
+
+function actualizarTitulo() {
+  const activos = estadoApp.instantanea.trabajos.filter((t) => ACTIVOS.includes(t.estado));
+  document.title = activos.length ? `(${Math.round(activos[0].porcentaje)} %) PyLore` : "PyLore";
+}
+
+async function cancelar(t) {
+  if (!confirm(`¿Cancelar la traducción de «${t.nombre}»?\nLo ya traducido se conserva si lo reintentas.`)) return;
+  try { await api("POST", `/api/trabajos/${t.id}/cancelar`); } catch (e) { avisar(e.message, "error"); }
+}
+
+$("#boton-pausa").addEventListener("click", () => api("POST", "/api/cola/pausa", { pausada: !estadoApp.instantanea.pausada }).catch((e) => avisar(e.message, "error")));
+$("#boton-limpiar").addEventListener("click", async () => {
+  for (const t of estadoApp.instantanea.trabajos) if (FINALES.includes(t.estado)) await api("DELETE", `/api/trabajos/${t.id}`).catch(() => {});
+});
+
+// Avisos al terminar (tostada + notificación del sistema si se permite).
+const estadosPrevios = new Map();
+function avisarCambios(inst) {
+  for (const t of inst.trabajos) {
+    const antes = estadosPrevios.get(t.id);
+    if (antes && antes !== t.estado) {
+      if (t.estado === "terminado") notificar(`✅ «${t.nombre}» traducido`, t.mensaje);
+      else if (t.estado === "error") notificar(`⚠️ Error en «${t.nombre}»`, t.mensaje, "error");
+      else if (t.estado === "esperando_cuota") notificar(`⏳ «${t.nombre}» espera a que se renueve la cuota`, "", "info");
+    }
+    estadosPrevios.set(t.id, t.estado);
+  }
+}
+function notificar(titulo, cuerpo = "", tipo = "ok") {
+  tostada(cuerpo ? `${titulo}: ${cuerpo}` : titulo, tipo);
+  if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
+    try { new Notification(titulo, { body: cuerpo, icon: "/estatico/icono.svg" }); } catch { /* sin notificaciones */ }
+  }
+}
+
+function conectarEventos() {
+  const fuente = new EventSource("/api/eventos");
+  fuente.onmessage = (e) => {
+    $("#estado-conexion").classList.remove("mal");
+    const inst = JSON.parse(e.data);
+    avisarCambios(inst);
+    pintarCola(inst);
+    refrescarVistaSiAbierta(inst);
+  };
+  fuente.onerror = () => {
+    $("#estado-conexion").textContent = "⚠️ Sin conexión con PyLore";
+    $("#estado-conexion").className = "estado-conexion mal";
+  };
+  fuente.onopen = () => cargarEstado();
+}
+
+setInterval(() => {
+  for (const t of estadoApp.instantanea.trabajos || []) {
+    const reg = nodosTrabajo.get(t.id);
+    if (reg && (ACTIVOS.includes(t.estado) || t.estado === "esperando_cuota")) $(".trabajo-detalle", reg.nodo).textContent = detalleTrabajo(t);
+  }
+}, 1000);
+
+// ---------------------------------------------------------------- vista previa comparativa
+const vista = { id: null, datos: null, pagina: 1, ancho: 900, version: -1 };
+const dialogoVista = $("#dialogo-vista");
+
+async function abrirVista(id) {
+  vista.id = id;
+  $("#vista-modo").value = localStorage.getItem("pylore-modo-vista") || "ambas";
+  const columnas = $("#vista-modo").value === "ambas" ? 2 : 1;
+  const ajustado = Math.max(300, Math.floor(window.innerWidth / columnas) - 70);
+  vista.ancho = Number(localStorage.getItem("pylore-zoom")) || Math.min(1000, ajustado);
+  await cargarVista(true);
+  if (!dialogoVista.open) dialogoVista.showModal();
+}
+
+async function cargarVista(primera = false) {
+  try { vista.datos = await api("GET", `/api/trabajos/${vista.id}/vista`); }
+  catch (e) { avisar(e.message, "error"); dialogoVista.close(); return; }
+  const d = vista.datos;
+  $("#vista-nombre").textContent = d.nombre;
+  $("#vista-progreso").textContent = `${d.paginas_traducidas.length} página(s) traducida(s) de ${d.paginas_documento}`;
+  const lista = paginasVista();
+  if (primera || !lista.includes(vista.pagina)) vista.pagina = lista.length ? (primera ? lista[0] : lista[lista.length - 1]) : 1;
+  $("#vista-pagina").replaceChildren(...lista.map((p) => el("option", { value: p }, `Página ${p}${d.paginas_traducidas.includes(p) ? "" : " (sin traducir)"}`)));
+  mostrarPagina();
+}
+
+function paginasVista() {
+  const d = vista.datos;
+  if (!d) return [];
+  if ($("#vista-solo-traducidas").checked && d.paginas_traducidas.length) return d.paginas_traducidas;
+  return Array.from({ length: d.paginas_documento }, (_, i) => i + 1);
+}
+
+function mostrarPagina() {
+  const d = vista.datos;
+  const p = vista.pagina;
+  $("#vista-pagina").value = String(p);
+  const modo = $("#vista-modo").value;
+  $("#vista-cuerpo").dataset.modo = modo;
+  const ancho = Math.round(vista.ancho * window.devicePixelRatio);
+  const [ladoO, ladoT] = $$(".vista-lado", dialogoVista);
+  ladoO.classList.toggle("oculto", modo === "traducido");
+  ladoT.classList.toggle("oculto", modo === "original");
+  $("img", ladoO).src = `/api/trabajos/${vista.id}/pagina/${p}?lado=original&ancho=${ancho}`;
+  const traducida = d.hay_traduccion && d.paginas_traducidas.includes(p);
+  $("img", ladoT).classList.toggle("oculto", !traducida);
+  $(".vista-pendiente", ladoT).classList.toggle("oculto", traducida);
+  if (traducida) $("img", ladoT).src = `/api/trabajos/${vista.id}/pagina/${p}?lado=traducido&ancho=${ancho}&v=${d.version}`;
+  $$("img", dialogoVista).forEach((i) => { i.style.width = `${vista.ancho}px`; });
+}
+
+function moverPagina(delta) {
+  const lista = paginasVista();
+  const i = lista.indexOf(vista.pagina);
+  const j = Math.max(0, Math.min(lista.length - 1, (i < 0 ? 0 : i) + delta));
+  if (lista[j] !== undefined) { vista.pagina = lista[j]; mostrarPagina(); }
+}
+
+function refrescarVistaSiAbierta(inst) {
+  if (!dialogoVista.open || !vista.id) return;
+  const t = inst.trabajos.find((x) => x.id === vista.id);
+  if (!t) return;
+  const firma = `${(t.paginas_hechas || []).length}-${t.estado}`;
+  if (firma !== vista.firma) { vista.firma = firma; cargarVista(false); }
+}
+
+$("#vista-anterior").addEventListener("click", () => moverPagina(-1));
+$("#vista-siguiente").addEventListener("click", () => moverPagina(1));
+$("#vista-pagina").addEventListener("change", (e) => { vista.pagina = Number(e.target.value); mostrarPagina(); });
+$("#vista-solo-traducidas").addEventListener("change", () => cargarVista(false));
+$("#vista-modo").addEventListener("change", (e) => { localStorage.setItem("pylore-modo-vista", e.target.value); mostrarPagina(); });
+$("#vista-mas").addEventListener("click", () => { vista.ancho = Math.min(2000, vista.ancho + 150); localStorage.setItem("pylore-zoom", vista.ancho); mostrarPagina(); });
+$("#vista-menos").addEventListener("click", () => { vista.ancho = Math.max(300, vista.ancho - 150); localStorage.setItem("pylore-zoom", vista.ancho); mostrarPagina(); });
+$("#vista-cerrar").addEventListener("click", () => dialogoVista.close());
+dialogoVista.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowLeft") { e.preventDefault(); moverPagina(-1); }
+  if (e.key === "ArrowRight") { e.preventDefault(); moverPagina(1); }
+});
+// Desplazamiento sincronizado entre original y traducción.
+let sincronizando = false;
+$$(".vista-lado", dialogoVista).forEach((lado) => lado.addEventListener("scroll", () => {
+  if (sincronizando) return;
+  sincronizando = true;
+  $$(".vista-lado", dialogoVista).forEach((otro) => { if (otro !== lado) { otro.scrollTop = lado.scrollTop; otro.scrollLeft = lado.scrollLeft; } });
+  requestAnimationFrame(() => { sincronizando = false; });
+}));
+
+// ---------------------------------------------------------------- historial
+async function cargarHistorial() {
+  const caja = $("#historial");
+  try {
+    const { historial } = await api("GET", "/api/historial");
+    const filtro = $("#filtro-historial").value.trim().toLowerCase();
+    const lista = historial.filter((t) => !filtro || t.nombre.toLowerCase().includes(filtro));
+    if (!lista.length) { caja.replaceChildren(el("p", { class: "vacio" }, filtro ? "Nada coincide con la búsqueda." : "Aún no hay nada en el historial.")); return; }
+    const filas = lista.map((t) => {
+      const [clase, texto] = estadoVisible(t);
+      const acciones = t.estado === "terminado"
+        ? el("div", { class: "trabajo-acciones" }, el("button", { class: "boton secundario", onclick: () => abrirVista(t.id) }, "👁 Vista previa"), botonesResultado(t))
+        : el("div", { class: "trabajo-acciones" }, el("span", { class: "tenue pequeno" }, t.mensaje || ""),
+          el("button", { class: "boton secundario", onclick: async () => { await accion("POST", `/api/trabajos/${t.id}/reintentar`)(); irA("panel-traducir"); } }, "↻ Reintentar"));
+      return el("tr", {},
+        el("td", {}, fecha(t.fin || t.creado)),
+        el("td", { title: t.pdf }, t.nombre, t.opciones && t.opciones.paginas ? el("div", { class: "tenue pequeno" }, `páginas ${t.opciones.paginas}`) : null),
+        el("td", {}, el("span", { class: `insignia ${clase}` }, texto)),
+        el("td", {}, t.inicio && t.fin && !t.omitido ? duracion(t.fin - t.inicio) : ""),
+        el("td", {}, acciones));
+    });
+    caja.replaceChildren(el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "Fecha"), el("th", {}, "Archivo"), el("th", {}, "Estado"), el("th", {}, "Duración"), el("th", {}, ""))),
+      el("tbody", {}, filas)));
+  } catch (e) { caja.replaceChildren(el("p", { class: "nota error" }, e.message)); }
+}
+$("#filtro-historial").addEventListener("input", cargarHistorial);
+$("#boton-borrar-historial").addEventListener("click", async () => {
+  if (!confirm("¿Vaciar el historial? Los PDF traducidos no se borran.")) return;
+  await api("DELETE", "/api/historial").catch((e) => avisar(e.message, "error"));
+  cargarHistorial();
+});
+
+// ---------------------------------------------------------------- glosario
+let glosario = [];
+async function cargarGlosario() {
+  try {
+    const r = await api("GET", "/api/glosario");
+    glosario = r.entradas;
+    $("#ruta-glosario").textContent = r.ruta;
+    pintarGlosario();
+  } catch (e) { avisar(e.message, "error"); }
+}
+function pintarGlosario() {
+  const filtro = $("#filtro-glosario").value.trim().toLowerCase();
+  const filas = glosario.map((e, i) => ({ e, i })).filter(({ e }) => !filtro || `${e.original} ${e.traduccion}`.toLowerCase().includes(filtro))
+    .map(({ e, i }) => el("tr", {},
+      el("td", {}, el("input", { value: e.original, "aria-label": "Término original", oninput: (ev) => { glosario[i].original = ev.target.value; } })),
+      el("td", {}, el("input", { value: e.traduccion, "aria-label": "Traducción", oninput: (ev) => { glosario[i].traduccion = ev.target.value; } })),
+      el("td", {}, el("button", { class: "boton-icono", title: "Quitar", onclick: () => { glosario.splice(i, 1); pintarGlosario(); } }, "✕"))));
+  $("#cuerpo-glosario").replaceChildren(...filas);
+  $("#resumen-glosario").textContent = `${glosario.length} término(s).`;
+}
+$("#filtro-glosario").addEventListener("input", pintarGlosario);
+$("#boton-anadir-termino").addEventListener("click", () => {
+  glosario.unshift({ original: "", traduccion: "" });
+  $("#filtro-glosario").value = "";
+  pintarGlosario();
+  $("#cuerpo-glosario input").focus();
+});
+$("#boton-guardar-glosario").addEventListener("click", async () => {
+  try { const r = await api("PUT", "/api/glosario", { entradas: glosario }); tostada(`Glosario guardado (${r.total} términos).`); cargarGlosario(); }
+  catch (e) { avisar(e.message, "error"); }
+});
+
+// ---------------------------------------------------------------- proveedores y ajustes
+async function modelosDe(proveedor, forzar = false) {
+  if (!forzar && estadoApp.modelos[proveedor]) return estadoApp.modelos[proveedor];
+  const p = estadoApp.proveedores.find((x) => x.proveedor === proveedor) || {};
+  if (!p.configurado) return p.modelos_sugeridos || [];
+  try {
+    const r = await api("GET", `/api/proveedores/${proveedor}/modelos`);
+    if (r.mensaje) avisar(r.mensaje, "error");
+    estadoApp.modelos[proveedor] = r.modelos;
+    return r.modelos;
+  } catch (e) { avisar(e.message, "error"); return p.modelos_sugeridos || []; }
+}
+
+function rellenarSelect(select, valores, actual, etiqueta = (v) => v) {
+  const opciones = [...new Set([...(actual && !valores.includes(actual) ? [actual] : []), ...valores])];
+  select.replaceChildren(...opciones.map((v) => el("option", { value: v }, etiqueta(v))));
+  if (actual) select.value = actual;
+}
+
+function pintarProveedores() {
+  $("#aviso-llavero").classList.toggle("oculto", estadoApp.hayLlavero !== false);
+  $("#tarjetas-proveedores").replaceChildren(...estadoApp.proveedores.map((p) => el("div", { class: `tarjeta-proveedor ${p.configurado ? "lista" : ""}` },
+    el("h3", {}, p.nombre),
+    el("p", { class: p.configurado ? "estado-ok" : "tenue" }, p.configurado ? `✅ Clave guardada (${p.origen})` : "Sin clave"),
+    el("p", { class: "tenue pequeno" }, p.ayuda),
+    el("div", { class: "botonera" },
+      el("button", { class: "boton", onclick: () => abrirAsistenteClave(p.proveedor) }, p.configurado ? "Cambiar clave" : "Añadir clave"),
+      el("button", { class: "boton enlace", onclick: () => abrirExterno(p.url_claves) }, "Obtener una clave"),
+      p.configurado && p.origen !== "archivo .env" ? el("button", { class: "boton enlace", onclick: () => quitarClave(p) }, "Quitar") : null))));
+}
+
+async function quitarClave(p) {
+  if (!confirm(`¿Quitar la clave de ${p.nombre} de este equipo?`)) return;
+  try { await api("DELETE", `/api/proveedores/${p.proveedor}/clave`); delete estadoApp.modelos[p.proveedor]; await cargarEstado(); pintarAjustes(); tostada("Clave quitada.", "info"); }
+  catch (e) { avisar(e.message, "error"); }
+}
+
+async function pintarAjustes() {
+  const a = estadoApp.ajustes;
+  if (!a) return;
+  pintarProveedores();
+  const configurados = estadoApp.proveedores.filter((p) => p.configurado).map((p) => p.proveedor);
+  const todos = estadoApp.proveedores.map((p) => p.proveedor);
+  rellenarSelect($("#aj-proveedor"), configurados.length ? configurados : todos, a.proveedor, nombreProveedor);
+  await pintarModelosPrincipal(a.modelo, a.nivel_razonamiento);
+  rellenarSelect($("#respaldo-proveedor"), configurados.length ? configurados : todos, configurados[0], nombreProveedor);
+  rellenarSelect($("#respaldo-modelo"), await modelosDe($("#respaldo-proveedor").value), "");
+  pintarRespaldo();
+  $(`input[name=aj-agotar][value=${a.al_agotar_cuota}]`).checked = true;
+  $("#aj-concurrencia").value = a.concurrencia;
+  $("#aj-rpm").value = a.peticiones_por_minuto;
+  $("#aj-espera").value = a.espera_maxima_peticion;
+  $("#aj-tramo").value = a.paginas_por_tramo;
+  $("#aj-terminologia").checked = a.extraer_terminologia;
+}
+
+async function pintarModelosPrincipal(modelo, nivel, forzar = false) {
+  const prov = $("#aj-proveedor").value;
+  const p = estadoApp.proveedores.find((x) => x.proveedor === prov) || {};
+  const modelos = await modelosDe(prov, forzar);
+  rellenarSelect($("#aj-modelo"), modelos, modelo || p.modelo_recomendado || modelos[0]);
+  const niveles = p.niveles && p.niveles.length ? p.niveles : Object.keys(NIVELES);
+  rellenarSelect($("#aj-nivel"), niveles, niveles.includes(nivel) ? nivel : (niveles.includes("medium") ? "medium" : niveles[0]), (n) => NIVELES[n] || n);
+}
+$("#aj-proveedor").addEventListener("change", () => pintarModelosPrincipal("", estadoApp.ajustes.nivel_razonamiento));
+$("#boton-recargar-modelos").addEventListener("click", () => pintarModelosPrincipal($("#aj-modelo").value, $("#aj-nivel").value, true));
+$("#respaldo-proveedor").addEventListener("change", async () => rellenarSelect($("#respaldo-modelo"), await modelosDe($("#respaldo-proveedor").value), ""));
+
+function pintarRespaldo() {
+  const lista = estadoApp.ajustes.respaldo || [];
+  if (!lista.length) { $("#lista-respaldo").replaceChildren(el("li", { class: "tenue pequeno" }, "Sin modelos de respaldo.")); return; }
+  $("#lista-respaldo").replaceChildren(...lista.map((r, i) => el("li", {},
+    el("span", {}, `${nombreProveedor(r.proveedor)} · ${r.modelo}`),
+    el("span", { class: "botonera compacta" },
+      el("button", { class: "boton-icono", title: "Subir", disabled: i === 0, onclick: () => { lista.splice(i - 1, 0, lista.splice(i, 1)[0]); pintarRespaldo(); } }, "↑"),
+      el("button", { class: "boton-icono", title: "Bajar", disabled: i === lista.length - 1, onclick: () => { lista.splice(i + 1, 0, lista.splice(i, 1)[0]); pintarRespaldo(); } }, "↓"),
+      el("button", { class: "boton-icono", title: "Quitar", onclick: () => { lista.splice(i, 1); pintarRespaldo(); } }, "✕")))));
+}
+$("#boton-anadir-respaldo").addEventListener("click", () => {
+  const proveedor = $("#respaldo-proveedor").value, modelo = $("#respaldo-modelo").value;
+  if (!proveedor || !modelo) return;
+  const lista = estadoApp.ajustes.respaldo || (estadoApp.ajustes.respaldo = []);
+  if (lista.some((r) => r.proveedor === proveedor && r.modelo === modelo)) { avisar("Ese modelo ya está en la lista.", "info"); return; }
+  lista.push({ proveedor, modelo, nivel: "medium" });
+  pintarRespaldo();
+});
+
+function nota(selector, texto, tipo) { const n = $(selector); n.textContent = texto; n.className = `nota ${tipo}`; }
+
+$("#boton-guardar-ajustes").addEventListener("click", async () => {
+  try {
+    const a = await api("PUT", "/api/ajustes", {
+      proveedor: $("#aj-proveedor").value, modelo: $("#aj-modelo").value, nivel_razonamiento: $("#aj-nivel").value,
+      respaldo: estadoApp.ajustes.respaldo || [], al_agotar_cuota: $("input[name=aj-agotar]:checked").value,
+      concurrencia: Number($("#aj-concurrencia").value), peticiones_por_minuto: Number($("#aj-rpm").value),
+      espera_maxima_peticion: Number($("#aj-espera").value), paginas_por_tramo: Number($("#aj-tramo").value),
+      extraer_terminologia: $("#aj-terminologia").checked,
+    });
+    estadoApp.ajustes = a;
+    nota("#resultado-ajustes", "Ajustes guardados. Se aplican a las próximas traducciones.", "ok");
+    cargarEstado();
+  } catch (e) { nota("#resultado-ajustes", e.message, "error"); }
+});
+$("#boton-restablecer").addEventListener("click", async () => {
+  try { estadoApp.ajustes = await api("POST", "/api/ajustes/restablecer"); await pintarAjustes(); nota("#resultado-ajustes", "Se han restaurado los valores recomendados.", "ok"); cargarEstado(); }
+  catch (e) { nota("#resultado-ajustes", e.message, "error"); }
+});
+$("#boton-probar").addEventListener("click", async () => {
+  nota("#resultado-probar", "Probando la conexión (una petición muy pequeña)…", "info");
+  try {
+    const r = await api("POST", "/api/ajustes/probar", { proveedor: $("#aj-proveedor").value, modelo: $("#aj-modelo").value, nivel: $("#aj-nivel").value });
+    nota("#resultado-probar", r.mensaje, r.ok ? "ok" : "error");
+  } catch (e) { nota("#resultado-probar", e.message, "error"); }
+});
+
+// ---------------------------------------------------------------- asistente de clave
+const dialogoClave = $("#dialogo-clave");
+let proveedorAsistente = null;
+
+function abrirAsistenteClave(proveedor = null) {
+  $("#clave-opciones").replaceChildren(...estadoApp.proveedores.map((p) => el("button", { class: "tarjeta-proveedor opcion", type: "button", onclick: () => pasoClave(p.proveedor) },
+    el("h3", {}, p.nombre), el("p", { class: "tenue pequeno" }, p.ayuda), p.configurado ? el("p", { class: "estado-ok" }, "✅ Ya configurado") : null)));
+  if (proveedor) pasoClave(proveedor); else mostrarPasoClave("proveedor");
+  if (!dialogoClave.open) dialogoClave.showModal();
+}
+
+function mostrarPasoClave(paso) {
+  ["proveedor", "clave", "modelo"].forEach((p) => $(`#clave-paso-${p}`).classList.toggle("oculto", p !== paso));
+}
+
+function pasoClave(proveedor) {
+  proveedorAsistente = estadoApp.proveedores.find((p) => p.proveedor === proveedor);
+  $("#clave-titulo").textContent = `Clave de ${proveedorAsistente.nombre}`;
+  $("#clave-pista").textContent = proveedorAsistente.pista_clave || "";
+  $("#clave-ayuda").textContent = proveedorAsistente.ayuda || "";
+  $("#clave-valor").value = "";
+  $("#clave-valor").type = "password";
+  $("#clave-resultado").classList.add("oculto");
+  mostrarPasoClave("clave");
+  $("#clave-valor").focus();
+}
+
+$("#clave-abrir-pagina").addEventListener("click", () => abrirExterno(proveedorAsistente.url_claves));
+$("#clave-mostrar").addEventListener("click", () => { const c = $("#clave-valor"); c.type = c.type === "password" ? "text" : "password"; });
+$("#clave-volver").addEventListener("click", () => { $("#clave-titulo").textContent = "Configura tu proveedor de IA"; mostrarPasoClave("proveedor"); });
+$("#clave-cerrar").addEventListener("click", () => dialogoClave.close());
+$("#clave-valor").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#clave-guardar").click(); });
+$("#clave-guardar").addEventListener("click", async () => {
+  const clave = $("#clave-valor").value.trim();
+  if (!clave) return;
+  nota("#clave-resultado", "Comprobando la clave…", "info");
+  $("#clave-guardar").disabled = true;
+  try {
+    const r = await api("PUT", `/api/proveedores/${proveedorAsistente.proveedor}/clave`, { clave });
+    $("#clave-valor").value = "";
+    estadoApp.modelos[proveedorAsistente.proveedor] = r.modelos;
+    $("#clave-donde").textContent = r.donde;
+    rellenarSelect($("#clave-modelo"), r.modelos, r.recomendado && r.modelos.includes(r.recomendado) ? r.recomendado : r.modelos[0]);
+    $("#clave-principal").checked = !estadoApp.proveedores.some((p) => p.configurado && p.proveedor !== proveedorAsistente.proveedor);
+    mostrarPasoClave("modelo");
+    await cargarEstado();
+  } catch (e) { nota("#clave-resultado", e.message, "error"); }
+  finally { $("#clave-guardar").disabled = false; }
+});
+$("#clave-terminar").addEventListener("click", async () => {
+  const modelo = $("#clave-modelo").value;
+  const a = estadoApp.ajustes;
+  try {
+    if ($("#clave-principal").checked) {
+      if (a.proveedor !== proveedorAsistente.proveedor || a.modelo !== modelo) {
+        const anterior = { proveedor: a.proveedor, modelo: a.modelo, nivel: a.nivel_razonamiento };
+        const respaldo = (a.respaldo || []).filter((r) => !(r.proveedor === proveedorAsistente.proveedor && r.modelo === modelo));
+        if (estadoApp.proveedores.some((p) => p.proveedor === anterior.proveedor && p.configurado)) respaldo.unshift(anterior);
+        estadoApp.ajustes = await api("PUT", "/api/ajustes", { proveedor: proveedorAsistente.proveedor, modelo, respaldo });
+      }
+    } else if (!(a.respaldo || []).some((r) => r.modelo === modelo)) {
+      estadoApp.ajustes = await api("PUT", "/api/ajustes", { respaldo: [...(a.respaldo || []), { proveedor: proveedorAsistente.proveedor, modelo, nivel: "medium" }] });
+    }
+    dialogoClave.close();
+    tostada(`${proveedorAsistente.nombre} listo para traducir.`);
+    await cargarEstado();
+    if (!$("#panel-ajustes").classList.contains("oculto")) pintarAjustes();
+  } catch (e) { avisar(e.message, "error"); }
+});
+
+// ---------------------------------------------------------------- estado general
+async function cargarEstado() {
+  try {
+    const e = await api("GET", "/api/estado");
+    estadoApp.proveedores = e.proveedores;
+    estadoApp.hayLlavero = e.hay_llavero;
+    estadoApp.ventanaPropia = e.ventana_propia;
+    if (!$("#panel-ajustes").contains(document.activeElement)) estadoApp.ajustes = e.ajustes;
+    const c = $("#estado-conexion");
+    if (e.proveedor.configurado) {
+      c.textContent = `✅ ${e.ajustes.modelo} · ${NIVELES[e.ajustes.nivel_razonamiento]?.split(":")[0] || e.ajustes.nivel_razonamiento}`;
+      c.className = "estado-conexion ok";
+      c.title = `${nombreProveedor(e.ajustes.proveedor)}${e.ajustes.respaldo.length ? ` + ${e.ajustes.respaldo.length} de respaldo` : ""}`;
+    } else {
+      c.textContent = "⚠️ Falta una clave de IA";
+      c.className = "estado-conexion mal";
+    }
+    $("#ruta-biblioteca").textContent = e.biblioteca;
+    $("#version").textContent = `PyLore ${e.version_app}`;
+    if (e.aviso_disco) avisar(e.aviso_disco, "error", 0);
+    pintarCola(e);
+    if (!e.proveedores.some((p) => p.configurado) && !dialogoClave.open && !cargarEstado.asistenteMostrado) {
+      cargarEstado.asistenteMostrado = true;
+      abrirAsistenteClave();
+    }
+  } catch (err) { avisar(err.message, "error", 0); }
+}
+
+$("#boton-registro").addEventListener("click", () => api("POST", "/api/abrir-registro").catch((e) => avisar(e.message, "error")));
+$("#boton-github").addEventListener("click", () => abrirExterno("https://github.com/jorgegutisego95/PyLore"));
+$("#boton-apagar").addEventListener("click", async () => {
+  const ocupado = estadoApp.instantanea.trabajos.some((t) => [...ACTIVOS, "en_cola"].includes(t.estado));
+  const pregunta = ocupado
+    ? "Hay traducciones en marcha. Si cierras ahora, se reanudarán la próxima vez que abras PyLore. ¿Cerrar?"
+    : "¿Cerrar PyLore?";
+  if (!confirm(pregunta)) return;
+  await api("POST", "/api/apagar").catch(() => {});
+  document.body.replaceChildren(el("main", {}, el("div", { class: "tarjeta estrecha" },
+    el("h2", {}, "PyLore se ha cerrado"), el("p", {}, "Ya puedes cerrar esta ventana."))));
+});
+
+// Atajo: Ctrl/Cmd+O para elegir PDF.
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); entrada.click(); }
+});
+if ("Notification" in window && Notification.permission === "default") {
+  document.addEventListener("click", () => Notification.requestPermission().catch(() => {}), { once: true });
+}
+
+cargarEstado();
+conectarEventos();

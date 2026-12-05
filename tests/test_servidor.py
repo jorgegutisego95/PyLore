@@ -1,0 +1,152 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from pylore.trabajos import GestorTrabajos
+from pylore.web.servidor import crear_app
+
+CABECERA = {"X-PyLore": "1"}
+
+
+@pytest.fixture
+def cliente(carpeta_app):
+    (carpeta_app / ".env").write_text("GEMINI_API_KEY=AIzaClaveDePrueba1234567890\n", encoding="utf-8")
+    gestor = GestorTrabajos(carpeta_app / "datos")  # sin iniciar el hilo: no traduce de verdad
+    return TestClient(crear_app(gestor, 8765)), gestor
+
+
+def test_salud_y_estado_sin_secretos(cliente):
+    c, _ = cliente
+    assert c.get("/api/salud").json()["app"] == "pylore"
+    estado = c.get("/api/estado")
+    assert estado.status_code == 200
+    assert "AIzaClaveDePrueba1234567890" not in estado.text
+    assert estado.json()["proveedor"]["configurado"] is True
+
+
+def test_host_ajeno_rechazado(cliente):
+    c, _ = cliente
+    assert c.get("/api/salud", headers={"Host": "ataque.example.com"}).status_code == 403
+
+
+def test_post_sin_cabecera_rechazado(cliente):
+    c, _ = cliente
+    assert c.post("/api/ajustes/restablecer").status_code == 403
+    assert c.post("/api/ajustes/restablecer", headers=CABECERA).status_code == 200
+
+
+def test_subir_pdf_lo_pone_en_cola(cliente, fabrica_pdf, carpeta_app):
+    c, gestor = cliente
+    pdf = fabrica_pdf("Mi manual.pdf", ["Texto"])
+    r = c.post("/api/subir", headers=CABECERA, files={"archivos": ("Mi manual.pdf", pdf.read_bytes(), "application/pdf")},
+               data={"opciones": '{"paginas": "1", "salida": "mono"}'})
+    assert r.status_code == 200, r.text
+    t = gestor.obtener(r.json()["anadidos"][0])
+    assert t.estado.value == "en_cola" and t.opciones["paginas"] == "1"
+    assert (carpeta_app / "manuales" / "Mi manual.pdf").is_file()
+    # Subir el mismo archivo otra vez reutiliza el trabajo y no duplica el PDF.
+    r2 = c.post("/api/subir", headers=CABECERA, files={"archivos": ("Mi manual.pdf", pdf.read_bytes(), "application/pdf")},
+                data={"opciones": '{"paginas": "1", "salida": "mono"}'})
+    assert r2.json()["anadidos"] == r.json()["anadidos"]
+    assert len(list((carpeta_app / "manuales").glob("*.pdf"))) == 1
+
+
+def test_subir_algo_que_no_es_pdf(cliente):
+    c, _ = cliente
+    r = c.post("/api/subir", headers=CABECERA, files={"archivos": ("falso.pdf", b"hola", "application/pdf")})
+    assert r.status_code == 400 and "no es un PDF" in r.json()["detail"]
+
+
+def test_opciones_no_validas(cliente, fabrica_pdf):
+    c, _ = cliente
+    pdf = fabrica_pdf("a.pdf", ["x"])
+    r = c.post("/api/subir", headers=CABECERA, files={"archivos": ("a.pdf", pdf.read_bytes(), "application/pdf")},
+               data={"opciones": '{"paginas": "1; rm -rf"}'})
+    assert r.status_code == 400
+
+
+def test_traducir_rutas_y_cancelar(cliente, fabrica_pdf, tmp_path):
+    c, gestor = cliente
+    fabrica_pdf("uno.pdf", ["x"])
+    fabrica_pdf("dos.pdf", ["y"])
+    (tmp_path / "traducidos").mkdir()
+    fabrica_pdf("traducidos/uno-es.pdf", ["z"])  # salidas previas no se vuelven a traducir
+    r = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(tmp_path)], "recursivo": True, "opciones": {}})
+    ids = r.json()["anadidos"]
+    assert len(ids) == 2
+    assert c.post(f"/api/trabajos/{ids[0]}/cancelar", headers=CABECERA).status_code == 200
+    assert gestor.obtener(ids[0]).estado.value == "cancelado"
+    assert c.get("/api/historial").json()["historial"][0]["id"] == ids[0]
+
+
+def test_explorar_lista_carpetas_y_pdfs(cliente, fabrica_pdf, tmp_path):
+    c, _ = cliente
+    fabrica_pdf("libro.pdf", ["x"])
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "nota.txt").write_text("x")
+    r = c.get("/api/explorar", params={"ruta": str(tmp_path)}).json()
+    nombres = {(e["nombre"], e["tipo"]) for e in r["entradas"]}
+    assert ("libro.pdf", "pdf") in nombres and ("sub", "carpeta") in nombres
+    assert all(n != "nota.txt" for n, _ in nombres)
+
+
+def test_ajustes_validacion(cliente):
+    c, _ = cliente
+    assert c.put("/api/ajustes", headers=CABECERA, json={"nivel_razonamiento": "minimal"}).status_code == 400
+    r = c.put("/api/ajustes", headers=CABECERA, json={"nivel_razonamiento": "high", "concurrencia": 2})
+    assert r.status_code == 200 and r.json()["nivel_razonamiento"] == "high"
+
+
+def test_cola_se_reanuda_tras_reiniciar(carpeta_app, fabrica_pdf):
+    from pylore.motor.babeldoc_motor import OpcionesTraduccion
+
+    g1 = GestorTrabajos(carpeta_app / "datos")
+    t = g1.anadir(fabrica_pdf("m.pdf", ["x"]), OpcionesTraduccion(paginas="1"))
+    g2 = GestorTrabajos(carpeta_app / "datos")  # simula volver a abrir el programa
+    reanudado = g2.obtener(t.id)
+    assert reanudado is not None and reanudado.estado.value == "en_cola"
+
+
+def test_cola_pausa_mover_y_reintentar(cliente, fabrica_pdf, tmp_path):
+    c, gestor = cliente
+    a, b = fabrica_pdf("a.pdf", ["x"]), fabrica_pdf("b.pdf", ["y"])
+    ids = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(a), str(b)], "opciones": {}}).json()["anadidos"]
+    assert c.post("/api/cola/pausa", headers=CABECERA, json={"pausada": True}).json()["pausada"] is True
+    c.post(f"/api/trabajos/{ids[1]}/mover", headers=CABECERA, json={"delta": -1})
+    assert [t["id"] for t in c.get("/api/estado").json()["trabajos"]] == [ids[1], ids[0]]
+    c.post(f"/api/trabajos/{ids[0]}/cancelar", headers=CABECERA)
+    assert c.post(f"/api/trabajos/{ids[0]}/reintentar", headers=CABECERA).status_code == 200
+    assert gestor.obtener(ids[0]).estado.value == "en_cola"
+
+
+def test_estimacion_al_encolar(cliente, fabrica_pdf):
+    c, gestor = cliente
+    pdf = fabrica_pdf("e.pdf", ["Un párrafo de prueba.\n\nOtro párrafo distinto."])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {}}).json()["anadidos"][0]
+    assert gestor.obtener(i).estimacion["peticiones"] >= 1
+
+
+def test_vista_previa_original(cliente, fabrica_pdf):
+    c, _ = cliente
+    pdf = fabrica_pdf("v.pdf", ["página uno", "página dos"])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {}}).json()["anadidos"][0]
+    v = c.get(f"/api/trabajos/{i}/vista").json()
+    assert v["paginas_documento"] == 2 and v["hay_traduccion"] is False
+    r = c.get(f"/api/trabajos/{i}/pagina/2", params={"lado": "original", "ancho": 300})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
+    assert c.get(f"/api/trabajos/{i}/pagina/1", params={"lado": "traducido"}).status_code == 404
+
+
+def test_proveedores_y_enlaces(cliente):
+    c, _ = cliente
+    p = c.get("/api/proveedores").json()["proveedores"]
+    assert {x["proveedor"] for x in p} == {"gemini", "openai", "anthropic"}
+    assert c.post("/api/abrir-url", headers=CABECERA, json={"url": "https://ejemplo.malo/"}).status_code == 400
+    assert c.put("/api/proveedores/gemini/clave", headers=CABECERA, json={"clave": "con espacios dentro"}).status_code == 400
+    assert c.put("/api/proveedores/inexistente/clave", headers=CABECERA, json={"clave": "x"}).status_code == 404
+
+
+def test_glosario_por_la_api(cliente):
+    c, _ = cliente
+    r = c.put("/api/glosario", headers=CABECERA, json={"entradas": [{"original": "saving throw", "traduccion": "tirada de salvación"}, {"original": "", "traduccion": "x"}]})
+    assert r.json()["total"] == 1
+    assert c.get("/api/glosario").json()["entradas"] == [{"original": "saving throw", "traduccion": "tirada de salvación"}]

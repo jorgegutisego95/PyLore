@@ -1,0 +1,36 @@
+import pytest
+
+from pylore import config
+
+
+def test_env_con_finales_windows(carpeta_app):
+    (carpeta_app / ".env").write_bytes(
+        b"# comentario\r\nGEMINI_API_KEY=abc123456789\r\nGEMINI_MODEL=gemini-4-neon\r\nGEMINI_THINKING_LEVEL=HIGH\r\n"
+    )
+    a = config.cargar_ajustes()
+    assert a.modelo == "gemini-4-neon" and a.nivel_razonamiento == "high"
+    assert config.valores_env()["GEMINI_API_KEY"] == "abc123456789"
+
+
+def test_valores_por_defecto(carpeta_app):
+    a = config.cargar_ajustes()
+    assert (a.modelo, a.nivel_razonamiento) == ("gemini-4-hydrogen", "medium")
+
+
+@pytest.mark.parametrize("nivel", ["minimal", "max", ""])
+def test_niveles_no_validos(nivel):
+    with pytest.raises(ValueError):
+        config.Ajustes(nivel_razonamiento=nivel).validar()
+
+
+def test_guardar_y_cargar_ajustes(carpeta_app):
+    config.guardar_ajustes(config.Ajustes(modelo="gemini-4-neon", concurrencia=2, peticiones_por_minuto=5))
+    a = config.cargar_ajustes()
+    assert (a.modelo, a.concurrencia, a.peticiones_por_minuto) == ("gemini-4-neon", 2, 5)
+    assert "API" not in (carpeta_app / "datos" / "ajustes.json").read_text(encoding="utf-8")
+
+
+def test_ajustes_corruptos_vuelven_a_valores_por_defecto(carpeta_app):
+    (carpeta_app / "datos").mkdir(exist_ok=True)
+    (carpeta_app / "datos" / "ajustes.json").write_text('{"nivel_razonamiento": "minimal"}', encoding="utf-8")
+    assert config.cargar_ajustes().nivel_razonamiento == "medium"

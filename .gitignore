@@ -221,3 +221,48 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ===================== PyLore =====================
+# Secretos y datos del usuario (nunca al repositorio)
+.env
+.env.*
+!.env.example
+datos/
+credenciales.json
+*.log
+*.log.*
+
+# Entornos y cachés locales
+.venv/
+.venv-*/
+.uv_cache/
+.uv_python/
+.herramientas/
+.cache/
+.codegraph/
+.claude/
+.pytest_cache/
+.ruff_cache/
+
+# Compilaciones y herramientas de empaquetado
+build/
+dist/
+empaquetado/herramientas/
+*.AppImage
+
+# PDF de terceros (manuales con derechos de autor) y resultados de traducción
+manuales/
+ejemplos/
+traducidos/
+*.pdf
+!pruebas/regresion_rol.pdf
+pruebas/linea_base/
+pruebas/next/
+pruebas/nuevo/
+pruebas/interfaz/
+pruebas/medicion/
+# Capturas de páginas de manuales comerciales (solo para uso local)
+pruebas/capturas/antes_p*.png
+pruebas/capturas/next_p*.png
+pruebas/capturas/original_p*.png
+empaquetado/linux-lib/

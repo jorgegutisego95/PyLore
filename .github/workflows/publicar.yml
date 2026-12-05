@@ -1,0 +1,68 @@
+name: Publicar versión
+
+# Compila el instalador de Windows y la AppImage de Linux. En una etiqueta vX.Y.Z crea la versión
+# en GitHub con ambos archivos; también se puede lanzar a mano (Actions → Publicar versión).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements-dev.txt
+      - name: Compilar con PyInstaller
+        run: python -m PyInstaller --noconfirm --clean empaquetado/PyLore.spec
+      - name: Crear el instalador (Inno Setup)
+        shell: pwsh
+        run: |
+          $version = python -c "import pylore; print(pylore.__version__)"
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$version" empaquetado\instalador.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PyLore-Windows
+          path: dist/PyLore-*-Setup.exe
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements-dev.txt
+      - name: Crear la AppImage
+        run: PYTHON=python empaquetado/crear_appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PyLore-Linux
+          path: dist/PyLore-*-x86_64.AppImage
+
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artefactos
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artefactos/*
+          generate_release_notes: true

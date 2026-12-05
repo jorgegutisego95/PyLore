@@ -1,0 +1,155 @@
+"""Configuración: `.env` (valores por defecto y compatibilidad) + `datos/ajustes.json` (lo que cambia
+la interfaz).
+
+Las claves de API nunca se guardan en `ajustes.json` ni se devuelven a la interfaz
+(ver `credenciales.py`).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+from . import rutas
+
+log = logging.getLogger("pylore.config")
+
+IDIOMA_DESTINO = "es"
+NIVELES_RAZONAMIENTO = ("low", "medium", "high", "xhigh")
+MODELO_POR_DEFECTO = "gemini-4-hydrogen"
+NIVEL_POR_DEFECTO = "medium"
+PROVEEDORES_VALIDOS = ("gemini", "openai", "anthropic")
+AL_AGOTAR_CUOTA = ("esperar", "detener")
+
+
+@dataclass
+class Ajustes:
+    """Ajustes editables desde la pantalla de ajustes (con valores por defecto sensatos)."""
+
+    proveedor: str = "gemini"
+    modelo: str = MODELO_POR_DEFECTO
+    nivel_razonamiento: str = NIVEL_POR_DEFECTO
+    # Modelos de respaldo, en orden: si el principal agota su cuota (o su clave falla), la
+    # traducción sigue con el siguiente sin perder nada. [{"proveedor", "modelo", "nivel"}]
+    respaldo: list[dict] = field(default_factory=list)
+    # Si se agotan todos: "esperar" (pausa y continúa sola cuando se renueve la cuota)
+    # o "detener" (marca el trabajo con error; se puede reintentar luego).
+    al_agotar_cuota: str = "esperar"
+    # Peticiones simultáneas a la API (cada petición agrupa varios párrafos).
+    concurrencia: int = 4
+    # Límite de peticiones por minuto; 0 = sin límite. Si el servicio responde «demasiadas
+    # peticiones», el programa lo reduce solo durante esa traducción.
+    peticiones_por_minuto: int = 10
+    # Extracción automática de terminología de BabelDOC: mejora la coherencia,
+    # pero hace más llamadas a la API. Desactivada para no gastar cuota.
+    extraer_terminologia: bool = False
+    # Segundos máximos esperando la respuesta de una petición antes de reintentarla.
+    # La API a veces deja peticiones colgadas; los modelos con mucho razonamiento tardan más.
+    espera_maxima_peticion: int = 120
+    # Los PDF se traducen por tramos de N páginas: se puede ver el resultado de cada tramo en la
+    # vista previa mientras sigue el resto, y una interrupción nunca pierde tramos terminados.
+    # 0 = todo el documento de una vez.
+    paginas_por_tramo: int = 10
+
+    def cadena(self) -> list[dict]:
+        """Modelo principal seguido de los de respaldo (sin duplicados)."""
+        vistos: set[tuple[str, str]] = set()
+        salida = []
+        for e in [{"proveedor": self.proveedor, "modelo": self.modelo, "nivel": self.nivel_razonamiento}, *self.respaldo]:
+            clave = (e.get("proveedor", ""), e.get("modelo", ""))
+            if clave in vistos or not all(clave):
+                continue
+            vistos.add(clave)
+            salida.append({"proveedor": clave[0], "modelo": clave[1], "nivel": e.get("nivel") or NIVEL_POR_DEFECTO})
+        return salida
+
+    def validar(self) -> None:
+        if self.proveedor not in PROVEEDORES_VALIDOS:
+            raise ValueError(f"Proveedor no válido: «{self.proveedor}».")
+        if self.nivel_razonamiento not in NIVELES_RAZONAMIENTO:
+            raise ValueError(
+                f"Nivel de razonamiento no válido: «{self.nivel_razonamiento}». "
+                f"Usa uno de: {', '.join(NIVELES_RAZONAMIENTO)}."
+            )
+        if not self.modelo.strip():
+            raise ValueError("El nombre del modelo no puede estar vacío.")
+        if not isinstance(self.respaldo, list) or len(self.respaldo) > 10:
+            raise ValueError("La lista de modelos de respaldo no es válida (máximo 10).")
+        for e in self.respaldo:
+            if not isinstance(e, dict) or e.get("proveedor") not in PROVEEDORES_VALIDOS or not str(e.get("modelo", "")).strip():
+                raise ValueError("Cada modelo de respaldo necesita proveedor y modelo.")
+            if e.get("nivel", NIVEL_POR_DEFECTO) not in NIVELES_RAZONAMIENTO:
+                raise ValueError(f"Nivel de razonamiento no válido en el respaldo: «{e.get('nivel')}».")
+        if self.al_agotar_cuota not in AL_AGOTAR_CUOTA:
+            raise ValueError("Opción no válida para cuando se agote la cuota.")
+        if not 1 <= int(self.concurrencia) <= 32:
+            raise ValueError("La concurrencia debe estar entre 1 y 32.")
+        if not 0 <= int(self.peticiones_por_minuto) <= 1000:
+            raise ValueError("Las peticiones por minuto deben estar entre 0 y 1000.")
+        if not 30 <= int(self.espera_maxima_peticion) <= 900:
+            raise ValueError("La espera máxima por petición debe estar entre 30 y 900 segundos.")
+        if not 0 <= int(self.paginas_por_tramo) <= 500:
+            raise ValueError("Las páginas por tramo deben estar entre 0 y 500.")
+
+
+def _leer_env(ruta_env: Path) -> dict[str, str]:
+    if not ruta_env.is_file():
+        return {}
+    # dotenv_values tolera finales de línea de Windows (CRLF) y no toca os.environ.
+    return {k: (v or "").strip() for k, v in dotenv_values(ruta_env).items()}
+
+
+def valores_env(carpeta: Path | None = None) -> dict[str, str]:
+    """Variables de `.env` (de la app y del usuario) con prioridad para las del sistema."""
+    base = _leer_env((carpeta or rutas.carpeta_app()) / rutas.NOMBRE_ENV)
+    if carpeta is None and rutas.carpeta_usuario() != rutas.carpeta_app():
+        base.update(_leer_env(rutas.carpeta_usuario() / rutas.NOMBRE_ENV))
+    claves = ["GEMINI_API_KEY", "GEMINI_MODEL", "GEMINI_THINKING_LEVEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+    for clave in list(base) + claves:
+        if os.environ.get(clave, "").strip():
+            base[clave] = os.environ[clave].strip()
+    return base
+
+
+def ruta_ajustes() -> Path:
+    return rutas.carpeta_datos() / "ajustes.json"
+
+
+def cargar_ajustes(carpeta: Path | None = None) -> Ajustes:
+    env = valores_env(carpeta)
+    ajustes = Ajustes()
+    if env.get("GEMINI_MODEL"):
+        ajustes.modelo = env["GEMINI_MODEL"]
+    if env.get("GEMINI_THINKING_LEVEL"):
+        ajustes.nivel_razonamiento = env["GEMINI_THINKING_LEVEL"].lower()
+
+    archivo = ruta_ajustes() if carpeta is None else carpeta / "datos" / "ajustes.json"
+    if archivo.is_file():
+        try:
+            guardados = json.loads(archivo.read_text(encoding="utf-8"))
+            nombres = {f.name for f in fields(Ajustes)}
+            for clave, valor in guardados.items():
+                if clave in nombres:
+                    setattr(ajustes, clave, valor)
+        except (OSError, ValueError) as exc:
+            log.warning("No se pudo leer %s (%s); se usan los valores por defecto.", archivo, exc)
+
+    try:
+        ajustes.validar()
+    except (ValueError, TypeError) as exc:
+        log.warning("Ajustes no válidos (%s); se restauran los valores por defecto.", exc)
+        ajustes = Ajustes()
+    return ajustes
+
+
+def guardar_ajustes(ajustes: Ajustes) -> None:
+    ajustes.validar()
+    destino = ruta_ajustes()
+    temporal = destino.with_suffix(".tmp")
+    temporal.write_text(json.dumps(asdict(ajustes), indent=2, ensure_ascii=False), encoding="utf-8")
+    temporal.replace(destino)
