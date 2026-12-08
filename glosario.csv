@@ -1,5 +1,5 @@
 # Glosario opcional de terminología para manuales de rol
-# Formato: término_original;traducción
+# Formato: término_original;traducción;idioma de destino (opcional, por defecto es)
 # Las líneas vacías o que empiezan por # se ignoran.
 hit points;puntos de golpe
 saving throw;tirada de salvación

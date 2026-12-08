@@ -1,154 +1,191 @@
 <p align="center">
-  <img src="docs/img/portada.png" alt="PyLore — Traductor de manuales de rol al castellano" width="820">
+  <img src="docs/img/portada.png" alt="PyLore — RPG manual translator for any language" width="820">
 </p>
 
 <p align="center">
-  <a href="https://github.com/jorgegutisego95/PyLore/actions/workflows/pruebas.yml"><img alt="Pruebas" src="https://github.com/jorgegutisego95/PyLore/actions/workflows/pruebas.yml/badge.svg"></a>
-  <a href="https://github.com/jorgegutisego95/PyLore/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/jorgegutisego95/PyLore?label=versi%C3%B3n"></a>
-  <a href="LICENSE"><img alt="Licencia AGPL-3.0" src="https://img.shields.io/badge/licencia-AGPL--3.0-blue"></a>
+  <a href="https://github.com/jorgegutisego95/PyLore/actions/workflows/pruebas.yml"><img alt="Tests" src="https://github.com/jorgegutisego95/PyLore/actions/workflows/pruebas.yml/badge.svg"></a>
+  <a href="https://github.com/jorgegutisego95/PyLore/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/jorgegutisego95/PyLore?label=release"></a>
+  <a href="LICENSE"><img alt="AGPL-3.0 license" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
   <img alt="Python 3.11–3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB">
-  <img alt="Windows y Linux" src="https://img.shields.io/badge/plataformas-Windows%20%7C%20Linux-555">
+  <img alt="Windows and Linux" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-555">
 </p>
 
-**PyLore** traduce manuales de juegos de rol en PDF al **castellano de España** de forma **fiel y completa**: sin resumir ni omitir nada, conservando la maquetación, las tablas, las imágenes y la numeración de páginas. Funciona con tu propia clave de **Google Gemini**, **OpenAI (ChatGPT)** o **Anthropic (Claude)**, y se maneja desde una ventana sencilla, sin terminal.
+<p align="center">
+  <strong>English</strong> · <a href="README.es.md">Español</a>
+</p>
+
+**PyLore** translates tabletop role-playing game manuals in PDF **from any language into any language**, **faithfully and completely**: nothing is summarized or left out, and the layout, tables, images and page numbering are preserved. You pick the target language; PyLore detects the source language by itself. It works with your own **Google Gemini**, **OpenAI (ChatGPT)** or **Anthropic (Claude)** API key and runs in a simple desktop window, no terminal needed.
 
 ---
 
-## Índice
+## Contents
 
-- [Características](#características)
-- [Capturas](#capturas)
-- [Instalación](#instalación)
-- [Primeros pasos](#primeros-pasos)
-- [Cuotas y costes](#cuotas-y-costes)
-- [Glosario](#glosario)
-- [Línea de comandos](#línea-de-comandos)
-- [Desarrollo](#desarrollo)
-- [Cómo funciona](#cómo-funciona)
-- [Privacidad y seguridad](#privacidad-y-seguridad)
-- [Licencia](#licencia)
+- [Features](#features)
+- [Languages](#languages)
+- [Screenshots](#screenshots)
+- [Installation](#installation)
+- [Getting started](#getting-started)
+- [Quotas and costs](#quotas-and-costs)
+- [Glossary](#glossary)
+- [Command line](#command-line)
+- [Development](#development)
+- [How it works](#how-it-works)
+- [Privacy and security](#privacy-and-security)
+- [License](#license)
 
-## Características
+## Features
 
-- **Traducción fiel y completa.** Prompt estricto, con castellano peninsular natural y propio de manuales de rol. Se respetan los nombres propios, la notación de dados (`1d20`, `2d6+3`), las siglas de estadísticas y los números.
-- **Cursivas y tablas traducidas.** El motor [BabelDOC](https://github.com/funstory-ai/BabelDOC) reconstruye cada página y traduce también el texto en cursiva y el contenido de las tablas.
-- **Tres proveedores de IA** con el SDK oficial de cada uno. El nivel de razonamiento es configurable y la lista de modelos se consulta en vivo a la API de cada proveedor.
-- **A prueba de cuotas:**
-  - **Modelos de respaldo:** si el principal agota su cuota, se sigue con el siguiente.
-  - **Espera automática:** si se agotan todos, se continúa solo cuando la cuota se renueva.
-  - **Traducción por tramos:** cada tramo de páginas terminado se guarda, así que nada se pierde ni se paga dos veces.
-- **Vista previa comparativa** del original y la traducción, lado a lado, mientras se traduce.
-- **Verificación de completitud:** detecta las páginas con texto sin traducir, truncadas o con marcadores sin resolver.
-- **Cola de trabajos:**
-  - Progreso por páginas, tiempo restante, pausar, reordenar, cancelar al instante y reintentar.
-  - Estimación de peticiones antes de empezar.
-- **Glosario editable** desde la interfaz.
-- **OCR local** (RapidOCR) para PDF escaneados, sin enviar imágenes a internet.
-- **Claves en el llavero del sistema** (Credential Manager en Windows, GNOME Keyring o KWallet en Linux). Nunca se muestran ni se escriben en el registro.
-- **Aplicación de escritorio** con ventana propia, instalador para Windows y AppImage para Linux.
+- **Any language to any language.** Choose the target in **Traducir a** (*Translate into*); the source language is detected automatically, or you can set it yourself.
+- **Faithful, complete translation.** Strict instructions written for RPG manuals keep proper names, dice notation (`1d20`, `2d6+3`), stat abbreviations and numbers intact, and follow each language variant (for example, *vosotros* in Spanish from Spain).
+- **Italics and tables are translated too.** The [BabelDOC](https://github.com/funstory-ai/BabelDOC) engine rebuilds every page and also translates italic text and table contents.
+- **Three AI providers**, each through its official SDK. The reasoning level is configurable and the model list is fetched live from each provider's API.
+- **Quota-proof:**
+  - **Fallback models:** if the main model runs out of quota, the next one takes over.
+  - **Automatic waiting:** if every model runs out, the translation resumes by itself when the quota renews.
+  - **Chunked translation:** every finished chunk of pages is saved, so nothing is lost or paid for twice.
+- **Side-by-side preview** of the original and the translation while it is being translated.
+- **Completeness check:** flags pages with untranslated text, truncation or unresolved markers.
+- **Job queue:**
+  - Page progress, time remaining, pause, reorder, instant cancel and retry.
+  - Request estimate before starting.
+- **Glossary** editable from the app, with terms per target language.
+- **Local OCR** (RapidOCR) for scanned PDFs, without sending images anywhere.
+- **Keys in the system keyring** (Credential Manager on Windows, GNOME Keyring or KWallet on Linux). They are never shown or written to the log.
+- **Desktop app** with its own window, a Windows installer and a Linux AppImage.
 
-## Capturas
+> The PyLore interface is in Spanish. The screenshots below show the Spanish labels.
 
-| Traducir | Ajustes y proveedores |
+## Languages
+
+**Target language** (chosen in **Traducir a**):
+
+| | | | |
+|---|---|---|---|
+| Spanish (Spain) | Spanish (Latin America) | English | French |
+| German | Italian | Portuguese (Portugal) | Portuguese (Brazil) |
+| Catalan | Galician | Basque | Dutch |
+| Polish | Russian | Ukrainian | Japanese |
+| Simplified Chinese | Traditional Chinese | Korean | |
+
+**Source language:** detected automatically. Japanese, Chinese, Korean, Russian, Ukrainian and Greek are recognized by their script; English, French, German, Italian, Portuguese and Spanish by their vocabulary. You can also set it by hand.
+
+- Translated PDFs carry the language code in their name: `Manual-es.pdf`, `Manual-pt-br-bilingue.pdf`, `Manual-ja.pdf`…
+- CJK fonts are used automatically for Chinese, Japanese and Korean.
+- Right-to-left languages (Arabic, Hebrew…) are not available yet, because the layout engine does not typeset them correctly.
+
+## Screenshots
+
+| Translate | Settings and providers |
 |---|---|
-| ![Pestaña Traducir](docs/img/traducir.png) | ![Ajustes](docs/img/ajustes.png) |
+| ![Translate tab](docs/img/traducir.png) | ![Settings](docs/img/ajustes.png) |
 
-![Vista previa comparativa](docs/img/vista-previa.png)
+![Side-by-side preview](docs/img/vista-previa.png)
 
-## Instalación
+## Installation
 
 ### Windows
-1. Descarga `PyLore-x.y.z-Setup.exe` de la [última versión](https://github.com/jorgegutisego95/PyLore/releases/latest).
-2. Ejecútalo y sigue el asistente.
-3. Abre **PyLore** desde el menú Inicio o el escritorio.
+1. Download `PyLore-x.y.z-Setup.exe` from the [latest release](https://github.com/jorgegutisego95/PyLore/releases/latest).
+2. Run it and follow the wizard.
+3. Open **PyLore** from the Start menu or the desktop.
 
 ### Linux
-1. Descarga `PyLore-x.y.z-x86_64.AppImage` de la [última versión](https://github.com/jorgegutisego95/PyLore/releases/latest).
-2. Dale permiso de ejecución (*Propiedades → Permisos → Permitir ejecutar*, o `chmod +x PyLore-*.AppImage`).
-3. Haz doble clic.
+1. Download `PyLore-x.y.z-x86_64.AppImage` from the [latest release](https://github.com/jorgegutisego95/PyLore/releases/latest).
+2. Make it executable (*Properties → Permissions → Allow executing*, or `chmod +x PyLore-*.AppImage`).
+3. Double-click it.
 
-> La primera vez, PyLore descarga sus modelos de maquetación y fuentes (~300 MB). Las siguientes veces arranca en unos segundos.
+> On first launch PyLore downloads its layout models and fonts (~300 MB). After that it starts in a few seconds.
 
-### Desde el código fuente
-Necesitas [uv](https://docs.astral.sh/uv/). En **Linux** haz doble clic en `Iniciar_PyLore.sh`; en **Windows**, en `Iniciar_PyLore.bat`. La primera vez instalan Python 3.12 y las dependencias, y después abren la aplicación.
+### From source
+You need [uv](https://docs.astral.sh/uv/). On **Linux** double-click `Iniciar_PyLore.sh`; on **Windows**, `Iniciar_PyLore.bat`. The first run installs Python 3.12 and the dependencies, then opens the app.
 
-## Primeros pasos
+## Getting started
 
-1. Al abrir PyLore por primera vez aparece un **asistente**. Elige proveedor, pulsa **Abrir la página de claves**, crea una clave, pégala y pulsa **Comprobar y guardar**.
-2. Arrastra uno o varios PDF a la ventana, o elige una carpeta.
-3. ¿Quieres probar primero? Marca **Probar solo algunas páginas** (por ejemplo `1-2`).
-4. Pulsa **👁 Vista previa** para comparar mientras traduce.
-5. Al terminar, **guarda** el PDF traducido o bilingüe y revisa la **verificación de completitud**.
+1. The first time you open PyLore a **wizard** appears. Choose a provider, click **Abrir la página de claves** (*Open the keys page*), create a key, paste it and click **Comprobar y guardar** (*Check and save*).
+2. Drag one or more PDFs into the window, or choose a folder.
+3. Pick the target in **Traducir a**. Leave the source on **Detectar automáticamente** (*Detect automatically*).
+4. Want to try first? Tick **Probar solo algunas páginas** (*Try only some pages*), for example `1-2`.
+5. Click **👁 Vista previa** (*Preview*) to compare while it translates.
+6. When it finishes, **save** the translated or bilingual PDF and review the **completeness check**.
 
-| Proveedor | Dónde se crea la clave |
+| Provider | Where to create the key |
 |---|---|
 | Google Gemini | <https://aistudio.google.com/apikey> |
 | OpenAI (ChatGPT) | <https://platform.openai.com/api-keys> |
 | Anthropic (Claude) | <https://platform.claude.com/settings/keys> |
 
-> La API de cada proveedor se factura **aparte** de sus suscripciones de chat (ChatGPT Plus, Claude Pro, Google AI Pro…).
+> Each provider bills its API **separately** from its chat subscriptions (ChatGPT Plus, Claude Pro, Google AI Pro…).
 
-## Cuotas y costes
+## Quotas and costs
 
-- Cada trabajo muestra una **estimación de peticiones** antes de empezar.
-- En **Ajustes → Si se agota la cuota** puedes ordenar **modelos de respaldo** (de cualquier proveedor) y elegir si PyLore **espera** a que se renueve la cuota o **se detiene**.
-- Lo ya traducido se guarda en caché y por tramos: reintentar o reanudar no vuelve a gastar peticiones.
-- Con claves del **nivel gratuito** de Gemini los límites diarios son muy bajos (por ejemplo, 20 peticiones al día en algunos modelos). Para manuales largos, activa la facturación del proyecto de Google Cloud al que pertenece tu clave.
+- Every job shows a **request estimate** before it starts.
+- In **Ajustes → Si se agota la cuota** (*Settings → If the quota runs out*) you can order **fallback models** (from any provider) and choose whether PyLore **waits** for the quota to renew or **stops**.
+- Finished work is cached and saved per chunk: retrying or resuming does not spend requests again.
+- Gemini **free tier** keys have very low daily limits (for example, 20 requests per day on some models). For long manuals, enable billing on the Google Cloud project your key belongs to.
 
-## Glosario
+## Glossary
 
-Pestaña **Glosario**: equivalencias que la IA respetará siempre (`hit points → puntos de golpe`). También se lee un `glosario.csv` (`original;traducción`) colocado junto a tus PDF.
+In the **Glosario** tab you define equivalents the AI must always use (`hit points → puntos de golpe`). Each term says which target language it applies to, so you can keep `hit points → puntos de golpe` (Spanish) and `hit points → pontos de vida` (Brazilian Portuguese) side by side.
 
-## Línea de comandos
+PyLore also reads a `glosario.csv` placed next to your PDFs, in the format `source;translation;language`. The third column is optional; without it, the term applies to Spanish.
+
+```csv
+hit points;puntos de golpe
+hit points;pontos de vida;pt-BR
+saving throw;jet de sauvegarde;fr
+```
+
+## Command line
 
 ```bash
-python -m pylore                                  # abre la aplicación
-python -m pylore manual.pdf --paginas 1-2         # prueba rápida
-python -m pylore carpeta/ -r --salida mono        # carpeta completa
+python -m pylore                                  # open the app
+python -m pylore manual.pdf --paginas 1-2         # quick test (into Spanish)
+python -m pylore manual.pdf --destino pt-BR       # into Brazilian Portuguese
+python -m pylore manuel.pdf --destino en          # French (detected) into English
+python -m pylore folder/ -r --salida mono         # a whole folder
 python -m pylore manual.pdf --modelo gemini-4-hydrogen --razonamiento medium
 python -m pylore --help
 ```
 
-## Desarrollo
+## Development
 
 ```bash
 uv venv --python 3.12 .venv-linux
 uv pip install --python .venv-linux/bin/python -r requirements-dev.txt
-.venv-linux/bin/python -m pytest                   # pruebas
-.venv-linux/bin/python -m pylore --navegador       # interfaz en el navegador
+.venv-linux/bin/python -m pytest                   # tests
+.venv-linux/bin/python -m pylore --navegador       # interface in the browser
 empaquetado/crear_appimage.sh                      # AppImage (Linux)
 ```
 
 - **Windows:** `pyinstaller empaquetado/PyLore.spec` + `iscc empaquetado/instalador.iss`.
-- **GitHub Actions** compila la AppImage y el instalador en cada etiqueta `v*` (ver [`.github/workflows`](.github/workflows)).
-- **Prueba de regresión real** (gasta cuota): `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regresion_real.py`.
-- Lee [CONTRIBUTING.md](CONTRIBUTING.md) antes de proponer cambios.
+- **GitHub Actions** builds the AppImage and the installer on every `v*` tag (see [`.github/workflows`](.github/workflows)).
+- **Real regression test** (spends quota): `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regresion_real.py`.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before proposing changes. The code and its documentation are written in Spanish.
 
-## Cómo funciona
+## How it works
 
 ```mermaid
 flowchart LR
-    UI[Ventana PyLore<br/>HTML + JS] -- HTTP local --> API[FastAPI<br/>127.0.0.1]
-    API --> Cola[Cola de trabajos<br/>tramos · reanudación]
-    Cola --> Motor[BabelDOC<br/>maquetación y composición]
-    Motor --> Trad[Traductor LLM<br/>límite/min · reintentos · respaldo]
-    Trad --> G[Gemini]
-    Trad --> O[OpenAI]
-    Trad --> A[Claude]
-    Cola --> Ver[Verificación<br/>de completitud]
+    UI[PyLore window<br/>HTML + JS] -- local HTTP --> API[FastAPI<br/>127.0.0.1]
+    API --> Queue[Job queue<br/>chunks · resume]
+    Queue --> Engine[BabelDOC<br/>layout and typesetting]
+    Engine --> LLM[LLM translator<br/>rate limit · retries · fallback]
+    LLM --> G[Gemini]
+    LLM --> O[OpenAI]
+    LLM --> A[Claude]
+    Queue --> Check[Completeness<br/>check]
 ```
 
-Más detalle en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) y [docs/PROVEEDORES.md](docs/PROVEEDORES.md).
+More detail (in Spanish) in [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) and [docs/PROVEEDORES.md](docs/PROVEEDORES.md).
 
-## Privacidad y seguridad
+## Privacy and security
 
-- El servidor solo escucha en `127.0.0.1` y rechaza peticiones de otras webs (comprobación de `Host` y cabecera anti-CSRF).
-- Las claves se guardan en el llavero del sistema. Nunca se muestran en la interfaz ni en el registro.
-- Los PDF se envían al proveedor de IA que elijas, solo el texto a traducir. El OCR es local.
-- Para informar de un problema de seguridad, consulta [SECURITY.md](SECURITY.md).
+- The server only listens on `127.0.0.1` and rejects requests from other websites (`Host` check and an anti-CSRF header).
+- Keys are stored in the system keyring. They are never shown in the interface or written to the log.
+- Only the text to translate is sent, and only to the AI provider you choose. OCR runs locally.
+- To report a security issue, see [SECURITY.md](SECURITY.md).
 
-## Licencia
+## License
 
-PyLore se distribuye bajo la **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)), la licencia de BabelDOC, que se incluye en los ejecutables. Si distribuyes PyLore o una versión modificada, debes ofrecer también su código fuente.
+PyLore is distributed under the **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)), the license of BabelDOC, which is bundled in the executables. If you distribute PyLore or a modified version, you must also offer its source code.
 
-PyLore no está afiliado a Google, OpenAI ni Anthropic. Úsalo solo con manuales que tengas derecho a traducir.
+PyLore is not affiliated with Google, OpenAI or Anthropic. Only use it with manuals you have the right to translate.

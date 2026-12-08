@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pymupdf
 
-from .. import config, glosario, ocr, pdfutil, prompt, rutas, verificacion
+from .. import config, glosario, idiomas, ocr, pdfutil, prompt, rutas, verificacion
 from ..proveedores import ErrorCredenciales, ErrorCuotaAgotada, ErrorProveedor, crear_cliente, obtener_proveedor
 from . import composicion
 from .traductor_llm import TraduccionCancelada, TraductorRolLLM
@@ -71,6 +71,7 @@ class Cancelado(Exception):
 @dataclass
 class OpcionesTraduccion:
     lang_in: str = "auto"
+    lang_out: str = idiomas.DESTINO_POR_DEFECTO
     paginas: str | None = None
     salida: str = "ambas"  # "mono" | "bilingue" | "ambas"
     usar_glosario: bool = True
@@ -110,12 +111,13 @@ class ResultadoTraduccion:
     cambios_de_modelo: list[str] = field(default_factory=list)
 
 
-def rutas_salida(pdf: Path, paginas: str | None) -> tuple[Path, Path]:
+def rutas_salida(pdf: Path, paginas: str | None, lang_out: str = idiomas.DESTINO_POR_DEFECTO) -> tuple[Path, Path]:
     carpeta = rutas.carpeta_salida_para(pdf)
     sufijo = ""
     if paginas and paginas.strip():
         sufijo = ".p" + paginas.replace(",", "_").replace(" ", "")
-    return carpeta / f"{pdf.stem}{sufijo}-es.pdf", carpeta / f"{pdf.stem}{sufijo}-es-bilingue.pdf"
+    idioma = idiomas.sufijo_archivo(lang_out)
+    return carpeta / f"{pdf.stem}{sufijo}{idioma}.pdf", carpeta / f"{pdf.stem}{sufijo}{idioma}-bilingue.pdf"
 
 
 def crear_cadena_clientes(ajustes: config.Ajustes) -> list:
@@ -183,7 +185,7 @@ class MotorBabelDOC:
             raise ErrorTraduccion(str(exc)) from exc
         resultado.paginas_traducidas = len(paginas)
 
-        destino_mono, destino_dual = rutas_salida(pdf, opciones.paginas)
+        destino_mono, destino_dual = rutas_salida(pdf, opciones.paginas, opciones.lang_out)
         quiere_mono = opciones.salida in ("mono", "ambas")
         quiere_dual = opciones.salida in ("bilingue", "ambas")
         ya_hecho = (not quiere_mono or pdfutil.es_pdf_valido(destino_mono)) and (
@@ -195,7 +197,7 @@ class MotorBabelDOC:
             resultado.mono = destino_mono if quiere_mono else None
             resultado.bilingue = destino_dual if quiere_dual else None
             if resultado.mono:
-                resultado.verificacion = verificacion.verificar(pdf, resultado.mono, paginas, opciones.lang_in)
+                resultado.verificacion = verificacion.verificar(pdf, resultado.mono, paginas, opciones.lang_in, opciones.lang_out)
             return resultado
 
         aviso(Progreso("Preparando el motor", 1, mensaje="" if self.preparado else "La primera vez descarga ~300 MB de modelos."))
@@ -207,15 +209,15 @@ class MotorBabelDOC:
             lang_in = pdfutil.detectar_idioma(pdfutil.texto_muestra(pdf, paginas))
             log.info("Idioma de origen detectado: %s", lang_in)
         resultado.idioma_origen = lang_in
-        if lang_in == "es":
-            log.warning("El texto parece estar ya en español; se traducirá igualmente.")
+        if idiomas.mismo_idioma(lang_in, opciones.lang_out):
+            log.warning("El texto parece estar ya en el idioma de destino (%s); se traducirá igualmente.", opciones.lang_out)
 
         temporal_trabajo = carpeta_trabajo is None
         cw = carpeta_trabajo or Path(tempfile.mkdtemp(prefix="pylore_", dir=rutas.carpeta_datos()))
         cw.mkdir(parents=True, exist_ok=True)
         # Un trabajo reanudado solo reutiliza tramos si las opciones son las mismas.
         firma = json.dumps({"paginas": paginas, "tramo": ajustes.paginas_por_tramo, "salida": opciones.salida,
-                            "lang": lang_in, "glosario": opciones.usar_glosario, "ocr": opciones.ocr}, sort_keys=True)
+                            "lang": lang_in, "destino": opciones.lang_out, "glosario": opciones.usar_glosario, "ocr": opciones.ocr}, sort_keys=True)
         firma_ruta = cw / "firma.json"
         if firma_ruta.exists() and firma_ruta.read_text(encoding="utf-8") != firma:
             for f in cw.glob("tramo*.pdf"):
@@ -257,9 +259,9 @@ class MotorBabelDOC:
 
             traductor = TraductorRolLLM(
                 clientes,
-                prompt.construir_prompt_sistema(lang_in),
+                prompt.construir_prompt_sistema(lang_in, opciones.lang_out),
                 lang_in=lang_in,
-                lang_out=config.IDIOMA_DESTINO,
+                lang_out=opciones.lang_out,
                 rpm=ajustes.peticiones_por_minuto,
                 ignore_cache=opciones.ignorar_cache,
                 parar=parar,
@@ -268,15 +270,16 @@ class MotorBabelDOC:
             objeto_glosario = None
             if opciones.usar_glosario:
                 entradas = glosario.cargar_glosario(glosario.rutas_glosario_para(pdf, opciones.glosario_personalizado))
+                utiles = glosario.para_destino(entradas, opciones.lang_out)
                 if entradas:
-                    log.info("Glosario activo: %d términos.", len(entradas))
-                objeto_glosario = glosario.a_glosario_babeldoc(entradas)
+                    log.info("Glosario: %d términos para %s (de %d en total).", len(utiles), opciones.lang_out, len(entradas))
+                objeto_glosario = glosario.a_glosario_babeldoc(entradas, opciones.lang_out)
 
             # --- Tramos ---
             tramos = composicion.dividir_en_tramos(paginas, ajustes.paginas_por_tramo)
             traducidas: dict[int, tuple[Path, int]] = {}
             duales: list[Path] = []
-            parcial = cw / "parcial-es.pdf"
+            parcial = cw / "parcial.pdf"
 
             def ruta_tramo(k: int, tipo: str) -> Path:
                 return cw / f"tramo{k:04d}-{tipo}.pdf"
@@ -327,7 +330,7 @@ class MotorBabelDOC:
                 resultado.bilingue = destino_dual
 
             aviso(Progreso("Verificando", 99, paginas_hechas=sorted(traducidas), paginas_total=len(paginas)))
-            resultado.verificacion = verificacion.verificar(pdf, resultado.mono or parcial, paginas, lang_in)
+            resultado.verificacion = verificacion.verificar(pdf, resultado.mono or parcial, paginas, lang_in, opciones.lang_out)
             resultado.segundos = time.monotonic() - t0
             resultado.metricas = traductor.metricas.como_dict() | {
                 "segundos_motor": round(resultado.segundos, 1),
@@ -369,7 +372,7 @@ class MotorBabelDOC:
                 translator=traductor,
                 input_file=str(pdf),
                 lang_in=lang_in,
-                lang_out=config.IDIOMA_DESTINO,
+                lang_out=opciones.lang_out,
                 doc_layout_model=self._modelo_maquetacion,
                 pages=pdfutil.compactar_paginas(paginas),
                 output_dir=str(salida / "salida"),
@@ -383,7 +386,7 @@ class MotorBabelDOC:
                 report_interval=0.5,
                 watermark_output_mode=WatermarkOutputMode.NoWatermark,
                 min_text_length=2,
-                custom_system_prompt=prompt.construir_prompt_sistema(lang_in),
+                custom_system_prompt=prompt.construir_prompt_sistema(lang_in, opciones.lang_out),
                 glossaries=[objeto_glosario] if objeto_glosario else None,
                 auto_extract_glossary=ajustes.extraer_terminologia,
                 save_auto_extracted_glossary=False,

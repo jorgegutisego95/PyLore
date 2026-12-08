@@ -13,7 +13,7 @@
     <img class="logo" src="/estatico/icono.svg" alt="" width="48" height="48">
     <div>
       <h1>PyLore</h1>
-      <p class="sub">Traduce manuales de rol en PDF al castellano de España conservando maquetación, tablas e imágenes.</p>
+      <p class="sub">Traduce manuales de rol en PDF a cualquier idioma conservando maquetación, tablas e imágenes.</p>
     </div>
   </div>
   <div class="cabecera-derecha">
@@ -52,13 +52,17 @@
 
       <div class="tarjeta">
         <h2>2. Opciones</h2>
+        <label class="campo">Traducir a
+          <select id="op-destino"><option value="es">Español (España)</option></select>
+        </label>
         <label class="campo">Idioma del PDF original
           <select id="op-idioma">
-            <option value="auto">Detectar automáticamente</option>
+            <option value="auto">Detectar automáticamente (recomendado)</option>
             <option value="en">Inglés</option><option value="fr">Francés</option><option value="de">Alemán</option>
             <option value="it">Italiano</option><option value="pt">Portugués</option><option value="ja">Japonés</option>
             <option value="zh">Chino</option><option value="ko">Coreano</option><option value="ru">Ruso</option>
-            <option value="pl">Polaco</option><option value="nl">Neerlandés</option><option value="ca">Catalán</option>
+            <option value="uk">Ucraniano</option><option value="el">Griego</option><option value="pl">Polaco</option>
+            <option value="nl">Neerlandés</option><option value="ca">Catalán</option><option value="es">Español</option>
           </select>
         </label>
         <div class="campo">
@@ -123,9 +127,9 @@
           <button id="boton-guardar-glosario" class="boton">Guardar</button>
         </div>
       </div>
-      <p class="tenue pequeno">Equivalencias que la IA debe respetar siempre (por ejemplo <em>hit points → puntos de golpe</em>). Solo se envían a la IA los términos que aparecen en cada fragmento. Archivo: <span id="ruta-glosario" class="ruta"></span></p>
+      <p class="tenue pequeno">Equivalencias que la IA debe respetar siempre (por ejemplo <em>hit points → puntos de golpe</em>). Cada término se aplica al traducir al idioma indicado, y solo se envían a la IA los que aparecen en cada fragmento. Archivo: <span id="ruta-glosario" class="ruta"></span></p>
       <table class="tabla-glosario">
-        <thead><tr><th>Término original</th><th>Traducción</th><th></th></tr></thead>
+        <thead><tr><th>Término original</th><th>Traducción</th><th>Para traducir a</th><th></th></tr></thead>
         <tbody id="cuerpo-glosario"></tbody>
       </table>
       <p id="resumen-glosario" class="tenue pequeno"></p>

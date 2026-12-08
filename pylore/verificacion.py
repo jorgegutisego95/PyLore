@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import pdfutil
+from . import idiomas, pdfutil
 
 RE_MARCADORES = re.compile(r"\{\s*v\s*\d+\s*\}|<\s*/?\s*style[^>]*>|</?b\d+>")
 RE_GUION_FINAL = re.compile(r"(\w)[-­]\s*\n\s*(\w)")
@@ -122,7 +122,16 @@ def _parece_frase(fragmento: str, lang_in: str) -> bool:
     return len(largas) >= 6
 
 
-def analizar_pagina(numero: int, texto_original: str, texto_traducido: str, lang_in: str = "en") -> MetricaPagina:
+def _es_cjk(lang_out: str) -> bool:
+    try:
+        return idiomas.destino(lang_out).cjk
+    except ValueError:
+        return idiomas.base(lang_out) in ("zh", "ja", "ko")
+
+
+def analizar_pagina(
+    numero: int, texto_original: str, texto_traducido: str, lang_in: str = "en", lang_out: str = idiomas.DESTINO_POR_DEFECTO
+) -> MetricaPagina:
     original = _normalizar(texto_original).strip()
     traducido = _normalizar(texto_traducido).strip()
     co, ct = len(original), len(traducido)
@@ -138,7 +147,7 @@ def analizar_pagina(numero: int, texto_original: str, texto_traducido: str, lang
     motivos: list[str] = []
     if co >= MIN_CHARS_PAGINA and ct == 0:
         motivos.append("La página traducida está vacía aunque el original tiene texto.")
-    elif co >= 200 and proporcion < UMBRAL_TRUNCADO:
+    elif co >= 200 and proporcion < UMBRAL_TRUNCADO and not _es_cjk(lang_out):  # en chino/japonés/coreano ocupa menos
         motivos.append(f"Posible truncamiento: el texto traducido ocupa el {proporcion:.0%} del original.")
     if len(comunes) >= 3 and sin_traducir >= UMBRAL_SIN_TRADUCIR:
         motivos.append(f"Queda texto en el idioma original (≈{sin_traducir:.0%} de la página).")
@@ -147,7 +156,7 @@ def analizar_pagina(numero: int, texto_original: str, texto_traducido: str, lang
     else:
         vocab = pdfutil.PALABRAS_FRECUENTES.get(lang_in)
         ps = pdfutil.palabras(traducido)
-        if vocab and lang_in != "es" and len(ps) >= 40:
+        if vocab and not idiomas.mismo_idioma(lang_in, lang_out) and len(ps) >= 40:
             ratio = sum(p in vocab for p in ps) / len(ps)
             if ratio >= 0.10:
                 motivos.append(f"Muchas palabras típicas del idioma original ({ratio:.0%}).")
@@ -166,7 +175,10 @@ def analizar_pagina(numero: int, texto_original: str, texto_traducido: str, lang
     )
 
 
-def verificar(pdf_original: Path, pdf_traducido: Path, paginas: list[int] | None = None, lang_in: str = "en") -> InformeVerificacion:
+def verificar(
+    pdf_original: Path, pdf_traducido: Path, paginas: list[int] | None = None, lang_in: str = "en",
+    lang_out: str = idiomas.DESTINO_POR_DEFECTO,
+) -> InformeVerificacion:
     with pymupdf.open(pdf_original) as d_orig, pymupdf.open(pdf_traducido) as d_trad:
         n_orig, n_trad = d_orig.page_count, d_trad.page_count
         objetivo = paginas or list(range(1, n_orig + 1))
@@ -182,7 +194,7 @@ def verificar(pdf_original: Path, pdf_traducido: Path, paginas: list[int] | None
                     MetricaPagina(n, len(t_orig.strip()), 0, 0.0, 1.0, 0, ["Falta esta página en el PDF traducido."])
                 )
                 continue
-            m = analizar_pagina(n, t_orig, d_trad[n - 1].get_text("text"), lang_in)
+            m = analizar_pagina(n, t_orig, d_trad[n - 1].get_text("text"), lang_in, lang_out)
             metricas.append(m)
             g = len(_ngramas(pdfutil.palabras(_normalizar(t_orig))))
             total_gramas += g

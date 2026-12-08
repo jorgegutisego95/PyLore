@@ -59,7 +59,7 @@ fi
 DESKTOP_FILE="[Desktop Entry]
 Type=Application
 Name=PyLore
-Comment=Traduce manuales de rol en PDF al castellano
+Comment=Traduce manuales de rol en PDF a cualquier idioma
 Exec=\"$CARPETA/Iniciar_PyLore.sh\"
 Icon=$CARPETA/pylore/recursos/icono.png
 StartupWMClass=PyLore

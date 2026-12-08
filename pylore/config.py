@@ -19,7 +19,6 @@ from . import rutas
 
 log = logging.getLogger("pylore.config")
 
-IDIOMA_DESTINO = "es"
 NIVELES_RAZONAMIENTO = ("low", "medium", "high", "xhigh")
 MODELO_POR_DEFECTO = "gemini-4-hydrogen"
 NIVEL_POR_DEFECTO = "medium"

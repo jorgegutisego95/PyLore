@@ -115,8 +115,8 @@ def portada(nombre: str, icono_svg: str, c1: str, c2: str) -> str:
         '<g opacity=".08">' + "".join(d20(x, y, 70, "#ffffff" if not claro else "#3b2410", 4) for x, y in ((1150, 110), (1060, 560), (120, 560), (620, 70))) + "</g>"
         f'<g transform="translate(110 150) scale(0.66)">{cuerpo_icono}</g>'
         f'<text x="520" y="300" font-family="serif" font-weight="bold" font-size="132" fill="{texto}">PyLore</text>'
-        f'<text x="524" y="372" font-family="sans-serif" font-size="38" fill="{sub}">Traductor de manuales de rol al castellano</text>'
-        f'<text x="524" y="430" font-family="sans-serif" font-size="28" fill="{sub}" opacity=".85">PDF fiel y completo · Gemini · ChatGPT · Claude</text>',
+        f'<text x="524" y="372" font-family="sans-serif" font-size="38" fill="{sub}">RPG manual translator · any language</text>'
+        f'<text x="524" y="430" font-family="sans-serif" font-size="28" fill="{sub}" opacity=".85">Faithful, complete PDFs · Gemini · ChatGPT · Claude</text>',
         1280, 640, defs=grad("fondo", c1, c2) + defs_icono.replace('id="g"', 'id="g"'),
     )
 

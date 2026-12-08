@@ -51,3 +51,16 @@ def test_guardar_y_releer_glosario(tmp_path):
 
     ruta = guardar_glosario(tmp_path / "g.csv", [EntradaGlosario("hit points", "puntos de golpe"), EntradaGlosario("Init", "Iniciativa")])
     assert [(e.original, e.traduccion) for e in cargar_glosario([ruta])] == [("hit points", "puntos de golpe"), ("Init", "Iniciativa")]
+
+
+def test_glosario_por_idioma_de_destino(tmp_path):
+    from pylore.glosario import a_glosario_babeldoc, cargar_glosario
+
+    g = tmp_path / "glosario.csv"
+    g.write_text("hit points;puntos de golpe\nhit points;pontos de vida;pt-BR\nhit points;points de vie;fr\n", encoding="utf-8")
+    entradas = cargar_glosario([g])
+    assert len(entradas) == 3  # el mismo término puede tener una traducción por idioma
+    texto = "You lose 5 hit points."
+    assert a_glosario_babeldoc(entradas, "es").get_active_entries_for_text(texto) == [("hit points", "puntos de golpe")]
+    assert a_glosario_babeldoc(entradas, "pt-PT").get_active_entries_for_text(texto) == [("hit points", "pontos de vida")]
+    assert a_glosario_babeldoc(entradas, "ja") is None

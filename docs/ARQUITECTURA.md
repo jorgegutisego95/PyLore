@@ -14,7 +14,8 @@ pylore/
 ├── credenciales.py          Claves en el llavero del sistema (keyring) con reserva .env
 ├── config.py, rutas.py      Ajustes y carpetas (portables o de usuario según instalación)
 ├── verificacion.py          Detección de texto sin traducir, truncado y marcadores sueltos
-├── glosario.py, prompt.py   Glosario y reglas de traducción
+├── glosario.py, prompt.py   Glosario (por idioma de destino) y reglas de traducción
+├── idiomas.py               Catálogo de idiomas de destino y nombres de origen
 └── ocr.py, pdfutil.py       OCR local (RapidOCR) y utilidades de PDF
 ```
 

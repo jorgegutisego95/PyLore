@@ -1,7 +1,17 @@
 # Registro de cambios
 
 ## [Sin publicar]
+### Añadido
+- **Traducción a cualquier idioma**: selector «Traducir a» con 19 idiomas de destino (variantes
+  regionales de español, portugués y chino incluidas) y detección automática del idioma de origen,
+  también por escritura (japonés, chino, coreano, ruso, ucraniano, griego). Opción `--destino` en la
+  línea de comandos.
+- Glosario por idioma de destino (tercera columna opcional `idioma`; sin ella, español).
+- README en inglés (`README.md`) y en español (`README.es.md`) con selector de idioma.
+
 ### Cambiado
+- Instrucciones de traducción en inglés y más compactas: 358 → 238 tokens por petición (−34 %).
+- Los PDF traducidos llevan el código del idioma en el nombre (`-es`, `-pt-br`, `-ja`…).
 - Compilación automática: acciones de GitHub actualizadas a versiones con Node 24 (Node 20 está
   obsoleto en GitHub Actions).
 

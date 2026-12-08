@@ -36,7 +36,34 @@ def proporciones_idioma(texto: str) -> dict[str, float]:
     return {idioma: sum(cuenta[w] for w in vocab) / total for idioma, vocab in PALABRAS_FRECUENTES.items()}
 
 
+# Escrituras que delatan el idioma por sí solas (rangos Unicode).
+_ESCRITURAS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("ja", re.compile(r"[\u3040-\u30ff]")),  # hiragana/katakana (antes que el chino: el japonés también usa kanji)
+    ("ko", re.compile(r"[\uac00-\ud7af]")),  # hangul
+    ("zh", re.compile(r"[\u4e00-\u9fff]")),  # ideogramas CJK
+    ("uk", re.compile(r"[іїєґІЇЄҐ]")),  # letras exclusivas del ucraniano
+    ("ru", re.compile(r"[\u0400-\u04ff]")),  # cirílico
+    ("el", re.compile(r"[\u0370-\u03ff]")),  # griego
+)
+
+
+def _por_escritura(texto: str) -> str | None:
+    letras = sum(c.isalpha() for c in texto)
+    if not letras:
+        return None
+    for idioma, patron in _ESCRITURAS:
+        n = len(patron.findall(texto))
+        # El ucraniano se distingue del ruso por unas pocas letras exclusivas.
+        if (idioma == "uk" and n >= 3) or n / letras >= 0.2:
+            return idioma
+    return None
+
+
 def detectar_idioma(texto: str, por_defecto: str = "en") -> str:
+    """Idioma de origen: primero por escritura (CJK, cirílico, griego) y luego por palabras frecuentes."""
+    por_escritura = _por_escritura(texto)
+    if por_escritura:
+        return por_escritura
     props = proporciones_idioma(texto)
     if not props:
         return por_defecto

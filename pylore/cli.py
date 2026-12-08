@@ -15,11 +15,20 @@ import argparse
 import sys
 from pathlib import Path
 
+from pylore import idiomas  # ligero: solo el catálogo
+
+
+def _codigo_destino(valor: str) -> str:
+    try:
+        return idiomas.destino(valor).codigo  # admite «pt-br», «zh_cn»…
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
 
 def crear_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="pylore",
-        description="Traduce manuales de rol en PDF al castellano de España conservando la maquetación.",
+        description="Traduce manuales de rol en PDF a cualquier idioma conservando la maquetación.",
     )
     p.add_argument("rutas", nargs="*", help="PDF o carpetas con PDF. Sin rutas se abre la interfaz gráfica.")
     p.add_argument("--web", action="store_true", help="Abrir la interfaz gráfica (comportamiento por defecto sin rutas).")
@@ -28,6 +37,9 @@ def crear_parser() -> argparse.ArgumentParser:
     p.add_argument("--comprobar-ventana", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("-p", "--paginas", "--pages", dest="paginas", default=None, help="Páginas a traducir, p. ej. 1-2 o 1,4-6.")
     p.add_argument("-li", "--origen", "--lang-in", dest="origen", default="auto", help="Idioma de origen (en, fr, de…). Por defecto: auto.")
+    p.add_argument("-lo", "--destino", "--lang-out", dest="destino", default=idiomas.DESTINO_POR_DEFECTO, type=_codigo_destino,
+                   choices=[i.codigo for i in idiomas.DESTINOS], metavar="IDIOMA",
+                   help="Idioma de destino: " + ", ".join(i.codigo for i in idiomas.DESTINOS) + ". Por defecto: es.")
     p.add_argument("--salida", choices=["ambas", "mono", "bilingue"], default="ambas", help="PDF a generar (por defecto: ambas).")
     p.add_argument("--sin-glosario", action="store_true", help="No usar glosario.csv.")
     p.add_argument("-g", "--glosario", type=Path, default=None, help="Ruta a un glosario.csv concreto.")
@@ -72,6 +84,7 @@ def cli(args: argparse.Namespace) -> int:
         return 1
     opciones = OpcionesTraduccion(
         lang_in=args.origen,
+        lang_out=args.destino,
         paginas=args.paginas,
         salida=args.salida,
         usar_glosario=not args.sin_glosario,

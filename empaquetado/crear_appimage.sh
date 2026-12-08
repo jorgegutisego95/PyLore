@@ -37,7 +37,7 @@ cat > "$APPDIR/pylore.desktop" <<EOF
 Type=Application
 Name=PyLore
 GenericName=Traductor de manuales de rol
-Comment=Traduce manuales de rol en PDF al castellano conservando la maquetación
+Comment=Traduce manuales de rol en PDF a cualquier idioma conservando la maquetación
 Exec=PyLore
 Icon=pylore
 Terminal=false

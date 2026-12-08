@@ -149,4 +149,19 @@ def test_glosario_por_la_api(cliente):
     c, _ = cliente
     r = c.put("/api/glosario", headers=CABECERA, json={"entradas": [{"original": "saving throw", "traduccion": "tirada de salvación"}, {"original": "", "traduccion": "x"}]})
     assert r.json()["total"] == 1
-    assert c.get("/api/glosario").json()["entradas"] == [{"original": "saving throw", "traduccion": "tirada de salvación"}]
+    assert c.get("/api/glosario").json()["entradas"] == [{"original": "saving throw", "traduccion": "tirada de salvación", "idioma": "es"}]
+    c.put("/api/glosario", headers=CABECERA, json={"entradas": [{"original": "hit points", "traduccion": "pontos de vida", "idioma": "pt-br"},
+                                                                {"original": "x", "traduccion": "y", "idioma": "klingon"}]})
+    assert [e["idioma"] for e in c.get("/api/glosario").json()["entradas"]] == ["pt-BR", "es"]
+
+
+def test_idioma_de_destino_en_las_opciones(cliente, fabrica_pdf):
+    c, gestor = cliente
+    pdf = fabrica_pdf("Libro.pdf", ["Texto"])
+    assert {"codigo": "zh-CN", "nombre": "Chino simplificado"} in c.get("/api/estado").json()["idiomas"]
+    r = c.post("/api/subir", headers=CABECERA, files={"archivos": ("Libro.pdf", pdf.read_bytes(), "application/pdf")},
+               data={"opciones": '{"lang_out": "pt-br"}'})
+    assert gestor.obtener(r.json()["anadidos"][0]).opciones["lang_out"] == "pt-BR"
+    r = c.post("/api/subir", headers=CABECERA, files={"archivos": ("Libro.pdf", pdf.read_bytes(), "application/pdf")},
+               data={"opciones": '{"lang_out": "xx"}'})
+    assert r.status_code == 400

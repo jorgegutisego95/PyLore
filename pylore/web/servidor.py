@@ -27,7 +27,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import ID_APP, NOMBRE_APP, __version__, config, pdfutil, rutas
+from .. import ID_APP, NOMBRE_APP, __version__, config, idiomas, pdfutil, rutas
 from ..motor.babeldoc_motor import OpcionesTraduccion
 from .. import credenciales, glosario as glosario_mod
 from ..proveedores import ErrorProveedor, crear_cliente, listar_modelos, obtener_proveedor, proveedores_disponibles
@@ -49,11 +49,16 @@ def _opciones(datos: dict) -> OpcionesTraduccion:
     lang = (datos.get("lang_in") or "auto").strip().lower()
     if not re.fullmatch(r"auto|[a-z]{2,3}(-[a-z]{2,4})?", lang):
         raise HTTPException(400, "Código de idioma no válido.")
+    try:
+        destino = idiomas.destino(datos.get("lang_out")).codigo
+    except ValueError as exc:
+        raise HTTPException(400, "Idioma de destino no admitido.") from exc
     paginas = (datos.get("paginas") or "").strip() or None
     if paginas and not re.fullmatch(r"[\d,\- ]+", paginas):
         raise HTTPException(400, "El rango de páginas solo puede tener números, comas y guiones (p. ej. 1-3,5).")
     return OpcionesTraduccion(
         lang_in=lang,
+        lang_out=destino,
         paginas=paginas,
         salida=salida,
         usar_glosario=bool(datos.get("usar_glosario", True)),
@@ -181,6 +186,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         return {
             "app": NOMBRE_APP,
             "version_app": __version__,
+            "idiomas": idiomas.catalogo(),
             "sistema": platform.system(),
             "ajustes": asdict(ajustes),
             "proveedor": principal,
@@ -506,7 +512,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     def leer_glosario():
         ruta = rutas.ruta_glosario_usuario()
         entradas = glosario_mod.cargar_glosario([ruta])
-        return {"ruta": str(ruta), "entradas": [{"original": e.original, "traduccion": e.traduccion} for e in entradas]}
+        return {"ruta": str(ruta), "entradas": [{"original": e.original, "traduccion": e.traduccion, "idioma": e.idioma} for e in entradas]}
 
     @app.put("/api/glosario")
     async def guardar_glosario(request: Request):
@@ -515,7 +521,11 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         for e in entradas[:5000]:
             o, t = str(e.get("original", "")).strip(), str(e.get("traduccion", "")).strip()
             if o and t:
-                limpias.append(glosario_mod.EntradaGlosario(o.replace(";", ","), t.replace(";", ",")))
+                try:
+                    idioma = idiomas.destino(e.get("idioma")).codigo
+                except ValueError:
+                    idioma = idiomas.DESTINO_POR_DEFECTO
+                limpias.append(glosario_mod.EntradaGlosario(o.replace(";", ","), t.replace(";", ","), idioma))
         ruta = glosario_mod.guardar_glosario(rutas.ruta_glosario_usuario(), limpias)
         return {"ok": True, "ruta": str(ruta), "total": len(limpias)}
 

@@ -1,7 +1,7 @@
 [project]
 name = "pylore"
 dynamic = ["version"]
-description = "Traductor de manuales de juegos de rol en PDF al castellano de España, fiel y conservando la maquetación."
+description = "Faithful translator of tabletop RPG manuals in PDF to any language, keeping the original layout."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.11,<3.13"

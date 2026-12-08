@@ -11,7 +11,14 @@ const NOMBRES_ESTADO = {
 };
 const NIVELES = { low: "Bajo: más rápido", medium: "Medio: equilibrado", high: "Alto: más cuidadoso", xhigh: "Muy alto: el más lento" };
 const IDIOMAS = { en: "inglés", fr: "francés", de: "alemán", it: "italiano", pt: "portugués", ja: "japonés",
-  zh: "chino", ko: "coreano", ru: "ruso", pl: "polaco", nl: "neerlandés", ca: "catalán", es: "español" };
+  zh: "chino", ko: "coreano", ru: "ruso", uk: "ucraniano", el: "griego", pl: "polaco", nl: "neerlandés", ca: "catalán",
+  es: "español" };
+// Idiomas de destino: llegan del servidor (/api/estado) para no duplicar el catálogo.
+let DESTINOS = [{ codigo: "es", nombre: "Español (España)" }];
+const nombreDestino = (codigo) => (DESTINOS.find((d) => d.codigo === codigo) || { nombre: codigo }).nombre;
+function opcionesDestino(seleccionado) {
+  return DESTINOS.map((d) => el("option", { value: d.codigo, ...(d.codigo === seleccionado ? { selected: "" } : {}) }, d.nombre));
+}
 const ACTIVOS = ["traduciendo", "verificando"];
 const FINALES = ["terminado", "error", "cancelado"];
 
@@ -103,7 +110,7 @@ $$(".pestana").forEach((b) => b.addEventListener("click", () => irA(b.dataset.pa
 const CLAVE_OPCIONES = "pylore-opciones";
 function guardarOpciones() {
   localStorage.setItem(CLAVE_OPCIONES, JSON.stringify({
-    idioma: $("#op-idioma").value, probar: $("#op-probar").checked, paginas: $("#op-paginas").value,
+    idioma: $("#op-idioma").value, destino: $("#op-destino").value, probar: $("#op-probar").checked, paginas: $("#op-paginas").value,
     salida: $("input[name=op-salida]:checked").value, glosario: $("#op-glosario").checked, ocr: $("#op-ocr").value,
   }));
 }
@@ -111,6 +118,7 @@ function restaurarOpciones() {
   try {
     const o = JSON.parse(localStorage.getItem(CLAVE_OPCIONES) || "{}");
     if (o.idioma) $("#op-idioma").value = o.idioma;
+    if (o.destino && DESTINOS.some((d) => d.codigo === o.destino)) $("#op-destino").value = o.destino;
     if (o.ocr) $("#op-ocr").value = o.ocr;
     if (o.salida) $(`input[name=op-salida][value=${o.salida}]`).checked = true;
     if (typeof o.glosario === "boolean") $("#op-glosario").checked = o.glosario;
@@ -133,7 +141,7 @@ function leerOpciones() {
     throw new Error("Escribe las páginas con números, comas y guiones, por ejemplo 1-2 o 1,4-6.");
   }
   return {
-    lang_in: $("#op-idioma").value, paginas, salida: $("input[name=op-salida]:checked").value,
+    lang_in: $("#op-idioma").value, lang_out: $("#op-destino").value, paginas, salida: $("input[name=op-salida]:checked").value,
     usar_glosario: $("#op-glosario").checked, ocr: $("#op-ocr").value, forzar: $("#op-forzar").checked,
   };
 }
@@ -252,6 +260,7 @@ function detalleTrabajo(t) {
     if (t.paginas) partes.push(`${t.paginas} página(s)`);
     if (t.inicio && t.fin && !t.omitido) partes.push(`en ${duracion(t.fin - t.inicio)}`);
     if (t.idioma_origen) partes.push(`desde ${IDIOMAS[t.idioma_origen] || t.idioma_origen}`);
+    if (t.opciones && t.opciones.lang_out) partes.push(`a ${nombreDestino(t.opciones.lang_out).toLowerCase()}`);
     if (t.ocr_aplicado) partes.push("con OCR");
     if (t.metricas && t.metricas.llamadas_api !== undefined) partes.push(`${t.metricas.llamadas_api} petición(es) a la IA`);
     if (t.metricas && t.metricas.modelo_final) partes.push(t.metricas.modelo_final);
@@ -588,13 +597,15 @@ function pintarGlosario() {
     .map(({ e, i }) => el("tr", {},
       el("td", {}, el("input", { value: e.original, "aria-label": "Término original", oninput: (ev) => { glosario[i].original = ev.target.value; } })),
       el("td", {}, el("input", { value: e.traduccion, "aria-label": "Traducción", oninput: (ev) => { glosario[i].traduccion = ev.target.value; } })),
+      el("td", {}, el("select", { "aria-label": "Idioma de destino", onchange: (ev) => { glosario[i].idioma = ev.target.value; } },
+        ...opcionesDestino(e.idioma || "es"))),
       el("td", {}, el("button", { class: "boton-icono", title: "Quitar", onclick: () => { glosario.splice(i, 1); pintarGlosario(); } }, "✕"))));
   $("#cuerpo-glosario").replaceChildren(...filas);
   $("#resumen-glosario").textContent = `${glosario.length} término(s).`;
 }
 $("#filtro-glosario").addEventListener("input", pintarGlosario);
 $("#boton-anadir-termino").addEventListener("click", () => {
-  glosario.unshift({ original: "", traduccion: "" });
+  glosario.unshift({ original: "", traduccion: "", idioma: $("#op-destino").value || "es" });
   $("#filtro-glosario").value = "";
   pintarGlosario();
   $("#cuerpo-glosario input").focus();
@@ -796,6 +807,11 @@ async function cargarEstado() {
     estadoApp.proveedores = e.proveedores;
     estadoApp.hayLlavero = e.hay_llavero;
     estadoApp.ventanaPropia = e.ventana_propia;
+    if (e.idiomas && $("#op-destino").options.length !== e.idiomas.length) {
+      DESTINOS = e.idiomas;
+      $("#op-destino").replaceChildren(...opcionesDestino("es"));
+      restaurarOpciones();
+    }
     if (!$("#panel-ajustes").contains(document.activeElement)) estadoApp.ajustes = e.ajustes;
     const c = $("#estado-conexion");
     if (e.proveedor.configurado) {

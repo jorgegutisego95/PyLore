@@ -112,8 +112,12 @@ def es_salida_generada(pdf: Path) -> bool:
     """True para PDFs generados por la app (no deben volver a traducirse)."""
     if CARPETA_TRADUCIDOS in {p.lower() for p in pdf.parts}:
         return True
+    from .idiomas import DESTINOS, sufijo_archivo
+
     nombre = pdf.name.lower()
-    return nombre.endswith(("-es.pdf", "-es-bilingue.pdf", ".preocr.pdf", "-mono.pdf", "-dual.pdf"))
+    # Las salidas van siempre a «traducidos/»; por nombre solo se reconocen las inequívocas.
+    bilingues = tuple(f"{sufijo_archivo(i.codigo)}-bilingue.pdf" for i in DESTINOS)
+    return nombre.endswith(("-es.pdf", ".preocr.pdf", "-mono.pdf", "-dual.pdf", *bilingues))
 
 
 def configurar_cache_modelos() -> None:

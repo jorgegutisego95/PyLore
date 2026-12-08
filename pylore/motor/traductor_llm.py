@@ -102,6 +102,7 @@ class TraductorRolLLM(BaseTranslator):
         al_cambiar_modelo: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(lang_in, lang_out, ignore_cache)
+        self.lang_out_pylore = lang_out  # BaseTranslator puede normalizar lang_out; el prompt usa nuestro código
         self.clientes: list[ClienteLLM] = list(cliente) if isinstance(cliente, list) else [cliente]
         if not self.clientes:
             raise ValueError("Hace falta al menos un modelo")
@@ -261,11 +262,9 @@ class TraductorRolLLM(BaseTranslator):
 
     def do_translate(self, text, rate_limit_params: dict | None = None) -> str:
         """Ruta sencilla (un párrafo suelto). BabelDOC la usa como reserva."""
-        prompt = (
-            "Traduce el siguiente texto al castellano de España. Devuelve SOLO la traducción, "
-            "conservando exactamente los marcadores como {v1} o <style id='1'>…</style>.\n\n" + text
-        )
-        return self._llamar(prompt, sistema=self.prompt_sistema, formato_json=False)
+        from ..prompt import prompt_parrafo
+
+        return self._llamar(prompt_parrafo(self.lang_out_pylore, text), sistema=self.prompt_sistema, formato_json=False)
 
     def __del__(self):  # BaseTranslator escribe en el log al destruirse; no hace falta aquí
         pass

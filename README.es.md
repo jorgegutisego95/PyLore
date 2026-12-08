@@ -1,0 +1,190 @@
+<p align="center">
+  <img src="docs/img/portada.png" alt="PyLore — Traductor de manuales de rol a cualquier idioma" width="820">
+</p>
+
+<p align="center">
+  <a href="https://github.com/jorgegutisego95/PyLore/actions/workflows/pruebas.yml"><img alt="Pruebas" src="https://github.com/jorgegutisego95/PyLore/actions/workflows/pruebas.yml/badge.svg"></a>
+  <a href="https://github.com/jorgegutisego95/PyLore/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/jorgegutisego95/PyLore?label=versi%C3%B3n"></a>
+  <a href="LICENSE"><img alt="Licencia AGPL-3.0" src="https://img.shields.io/badge/licencia-AGPL--3.0-blue"></a>
+  <img alt="Python 3.11–3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB">
+  <img alt="Windows y Linux" src="https://img.shields.io/badge/plataformas-Windows%20%7C%20Linux-555">
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <strong>Español</strong>
+</p>
+
+**PyLore** traduce manuales de juegos de rol en PDF **de cualquier idioma a cualquier idioma** de forma **fiel y completa**: sin resumir ni omitir nada, conservando la maquetación, las tablas, las imágenes y la numeración de páginas. Tú eliges el idioma de destino y PyLore detecta solo el de origen. Funciona con tu propia clave de **Google Gemini**, **OpenAI (ChatGPT)** o **Anthropic (Claude)**, y se maneja desde una ventana sencilla, sin terminal.
+
+---
+
+## Índice
+
+- [Características](#características)
+- [Idiomas](#idiomas)
+- [Capturas](#capturas)
+- [Instalación](#instalación)
+- [Primeros pasos](#primeros-pasos)
+- [Cuotas y costes](#cuotas-y-costes)
+- [Glosario](#glosario)
+- [Línea de comandos](#línea-de-comandos)
+- [Desarrollo](#desarrollo)
+- [Cómo funciona](#cómo-funciona)
+- [Privacidad y seguridad](#privacidad-y-seguridad)
+- [Licencia](#licencia)
+
+## Características
+
+- **De cualquier idioma a cualquier idioma.** Eliges el idioma de destino en **Traducir a** y el de origen se detecta automáticamente (o lo indicas tú).
+- **Traducción fiel y completa.** Instrucciones estrictas para manuales de rol: se respetan los nombres propios, la notación de dados (`1d20`, `2d6+3`), las siglas de estadísticas y los números, con los matices de cada variante (por ejemplo, «vosotros» en el español de España).
+- **Cursivas y tablas traducidas.** El motor [BabelDOC](https://github.com/funstory-ai/BabelDOC) reconstruye cada página y traduce también el texto en cursiva y el contenido de las tablas.
+- **Tres proveedores de IA** con el SDK oficial de cada uno. El nivel de razonamiento es configurable y la lista de modelos se consulta en vivo a la API de cada proveedor.
+- **A prueba de cuotas:**
+  - **Modelos de respaldo:** si el principal agota su cuota, se sigue con el siguiente.
+  - **Espera automática:** si se agotan todos, se continúa solo cuando la cuota se renueva.
+  - **Traducción por tramos:** cada tramo de páginas terminado se guarda, así que nada se pierde ni se paga dos veces.
+- **Vista previa comparativa** del original y la traducción, lado a lado, mientras se traduce.
+- **Verificación de completitud:** detecta las páginas con texto sin traducir, truncadas o con marcadores sin resolver.
+- **Cola de trabajos:**
+  - Progreso por páginas, tiempo restante, pausar, reordenar, cancelar al instante y reintentar.
+  - Estimación de peticiones antes de empezar.
+- **Glosario editable** desde la interfaz, con términos por idioma de destino.
+- **OCR local** (RapidOCR) para PDF escaneados, sin enviar imágenes a internet.
+- **Claves en el llavero del sistema** (Credential Manager en Windows, GNOME Keyring o KWallet en Linux). Nunca se muestran ni se escriben en el registro.
+- **Aplicación de escritorio** con ventana propia, instalador para Windows y AppImage para Linux.
+
+## Idiomas
+
+**Idioma de destino** (lo eliges en **Traducir a**):
+
+| | | | |
+|---|---|---|---|
+| Español (España) | Español (Latinoamérica) | Inglés | Francés |
+| Alemán | Italiano | Portugués (Portugal) | Portugués (Brasil) |
+| Catalán | Gallego | Euskera | Neerlandés |
+| Polaco | Ruso | Ucraniano | Japonés |
+| Chino simplificado | Chino tradicional | Coreano | |
+
+**Idioma de origen:** se detecta solo. Reconoce por su escritura el japonés, el chino, el coreano, el ruso, el ucraniano y el griego, y por su vocabulario el inglés, el francés, el alemán, el italiano, el portugués y el español. También puedes indicarlo a mano.
+
+- Los PDF traducidos se guardan con el código del idioma en el nombre: `Manual-es.pdf`, `Manual-pt-br-bilingue.pdf`, `Manual-ja.pdf`…
+- Para chino, japonés y coreano se usan automáticamente tipografías CJK.
+- Los idiomas que se escriben de derecha a izquierda (árabe, hebreo…) aún no están disponibles porque el motor de maquetación no los compone bien.
+- La interfaz de PyLore está en español.
+
+## Capturas
+
+| Traducir | Ajustes y proveedores |
+|---|---|
+| ![Pestaña Traducir](docs/img/traducir.png) | ![Ajustes](docs/img/ajustes.png) |
+
+![Vista previa comparativa](docs/img/vista-previa.png)
+
+## Instalación
+
+### Windows
+1. Descarga `PyLore-x.y.z-Setup.exe` de la [última versión](https://github.com/jorgegutisego95/PyLore/releases/latest).
+2. Ejecútalo y sigue el asistente.
+3. Abre **PyLore** desde el menú Inicio o el escritorio.
+
+### Linux
+1. Descarga `PyLore-x.y.z-x86_64.AppImage` de la [última versión](https://github.com/jorgegutisego95/PyLore/releases/latest).
+2. Dale permiso de ejecución (*Propiedades → Permisos → Permitir ejecutar*, o `chmod +x PyLore-*.AppImage`).
+3. Haz doble clic.
+
+> La primera vez, PyLore descarga sus modelos de maquetación y fuentes (~300 MB). Las siguientes veces arranca en unos segundos.
+
+### Desde el código fuente
+Necesitas [uv](https://docs.astral.sh/uv/). En **Linux** haz doble clic en `Iniciar_PyLore.sh`; en **Windows**, en `Iniciar_PyLore.bat`. La primera vez instalan Python 3.12 y las dependencias, y después abren la aplicación.
+
+## Primeros pasos
+
+1. Al abrir PyLore por primera vez aparece un **asistente**. Elige proveedor, pulsa **Abrir la página de claves**, crea una clave, pégala y pulsa **Comprobar y guardar**.
+2. Arrastra uno o varios PDF a la ventana, o elige una carpeta.
+3. Elige el idioma en **Traducir a**. El de origen déjalo en **Detectar automáticamente**.
+4. ¿Quieres probar primero? Marca **Probar solo algunas páginas** (por ejemplo `1-2`).
+5. Pulsa **👁 Vista previa** para comparar mientras traduce.
+6. Al terminar, **guarda** el PDF traducido o bilingüe y revisa la **verificación de completitud**.
+
+| Proveedor | Dónde se crea la clave |
+|---|---|
+| Google Gemini | <https://aistudio.google.com/apikey> |
+| OpenAI (ChatGPT) | <https://platform.openai.com/api-keys> |
+| Anthropic (Claude) | <https://platform.claude.com/settings/keys> |
+
+> La API de cada proveedor se factura **aparte** de sus suscripciones de chat (ChatGPT Plus, Claude Pro, Google AI Pro…).
+
+## Cuotas y costes
+
+- Cada trabajo muestra una **estimación de peticiones** antes de empezar.
+- En **Ajustes → Si se agota la cuota** puedes ordenar **modelos de respaldo** (de cualquier proveedor) y elegir si PyLore **espera** a que se renueve la cuota o **se detiene**.
+- Lo ya traducido se guarda en caché y por tramos: reintentar o reanudar no vuelve a gastar peticiones.
+- Con claves del **nivel gratuito** de Gemini los límites diarios son muy bajos (por ejemplo, 20 peticiones al día en algunos modelos). Para manuales largos, activa la facturación del proyecto de Google Cloud al que pertenece tu clave.
+
+## Glosario
+
+En la pestaña **Glosario** defines equivalencias que la IA respetará siempre (`hit points → puntos de golpe`). Cada término indica a qué idioma de destino se aplica, así que puedes tener a la vez `hit points → puntos de golpe` (español) y `hit points → pontos de vida` (portugués de Brasil).
+
+También se lee un `glosario.csv` colocado junto a tus PDF, con el formato `original;traducción;idioma`. La tercera columna es opcional; si falta, el término es para español.
+
+```csv
+hit points;puntos de golpe
+hit points;pontos de vida;pt-BR
+saving throw;jet de sauvegarde;fr
+```
+
+## Línea de comandos
+
+```bash
+python -m pylore                                  # abre la aplicación
+python -m pylore manual.pdf --paginas 1-2         # prueba rápida (al español)
+python -m pylore manual.pdf --destino pt-BR       # a portugués de Brasil
+python -m pylore manuel.pdf --destino en          # de francés (detectado) a inglés
+python -m pylore carpeta/ -r --salida mono        # carpeta completa
+python -m pylore manual.pdf --modelo gemini-4-hydrogen --razonamiento medium
+python -m pylore --help
+```
+
+## Desarrollo
+
+```bash
+uv venv --python 3.12 .venv-linux
+uv pip install --python .venv-linux/bin/python -r requirements-dev.txt
+.venv-linux/bin/python -m pytest                   # pruebas
+.venv-linux/bin/python -m pylore --navegador       # interfaz en el navegador
+empaquetado/crear_appimage.sh                      # AppImage (Linux)
+```
+
+- **Windows:** `pyinstaller empaquetado/PyLore.spec` + `iscc empaquetado/instalador.iss`.
+- **GitHub Actions** compila la AppImage y el instalador en cada etiqueta `v*` (ver [`.github/workflows`](.github/workflows)).
+- **Prueba de regresión real** (gasta cuota): `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regresion_real.py`.
+- Lee [CONTRIBUTING.md](CONTRIBUTING.md) antes de proponer cambios.
+
+## Cómo funciona
+
+```mermaid
+flowchart LR
+    UI[Ventana PyLore<br/>HTML + JS] -- HTTP local --> API[FastAPI<br/>127.0.0.1]
+    API --> Cola[Cola de trabajos<br/>tramos · reanudación]
+    Cola --> Motor[BabelDOC<br/>maquetación y composición]
+    Motor --> Trad[Traductor LLM<br/>límite/min · reintentos · respaldo]
+    Trad --> G[Gemini]
+    Trad --> O[OpenAI]
+    Trad --> A[Claude]
+    Cola --> Ver[Verificación<br/>de completitud]
+```
+
+Más detalle en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) y [docs/PROVEEDORES.md](docs/PROVEEDORES.md).
+
+## Privacidad y seguridad
+
+- El servidor solo escucha en `127.0.0.1` y rechaza peticiones de otras webs (comprobación de `Host` y cabecera anti-CSRF).
+- Las claves se guardan en el llavero del sistema. Nunca se muestran en la interfaz ni en el registro.
+- Los PDF se envían al proveedor de IA que elijas, solo el texto a traducir. El OCR es local.
+- Para informar de un problema de seguridad, consulta [SECURITY.md](SECURITY.md).
+
+## Licencia
+
+PyLore se distribuye bajo la **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)), la licencia de BabelDOC, que se incluye en los ejecutables. Si distribuyes PyLore o una versión modificada, debes ofrecer también su código fuente.
+
+PyLore no está afiliado a Google, OpenAI ni Anthropic. Úsalo solo con manuales que tengas derecho a traducir.
