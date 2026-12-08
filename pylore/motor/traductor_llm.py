@@ -7,6 +7,7 @@
   más peticiones y avisa al motor.
 - Si el servicio responde «demasiadas peticiones», reduce solo el ritmo (peticiones/minuto).
 - Cuenta llamadas reales, reintentos, aciertos de caché y tokens (para las métricas).
+- Junta en una sola petición los lotes que BabelDOC prepara a la vez (`AgrupadorLotes`).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from babeldoc.utils.atomic_integer import AtomicInteger
 
 from ..proveedores import ClienteLLM, ErrorProveedor
 from ..proveedores.base import ErrorContenidoBloqueado, ErrorLimiteTemporal
+from .agrupador import AgrupadorLotes
 
 log = logging.getLogger("pylore.motor.llm")
 
@@ -100,6 +102,7 @@ class TraductorRolLLM(BaseTranslator):
         ignore_cache: bool = False,
         parar: threading.Event | None = None,
         al_cambiar_modelo: Callable[[str], None] | None = None,
+        lotes_por_peticion: int = 1,
     ) -> None:
         super().__init__(lang_in, lang_out, ignore_cache)
         self.lang_out_pylore = lang_out  # BaseTranslator puede normalizar lang_out; el prompt usa nuestro código
@@ -117,6 +120,10 @@ class TraductorRolLLM(BaseTranslator):
         self.parar = parar or threading.Event()
         self.metricas = Metricas()
         self.error_fatal: ErrorProveedor | None = None
+        self.agrupador = (
+            AgrupadorLotes(lambda p: self._llamar(p, sistema=None, formato_json=True), max_lotes=lotes_por_peticion, parar=self.parar)
+            if lotes_por_peticion > 1 else None
+        )
         # Contadores que BabelDOC lee para su resumen de tokens.
         self.token_count = AtomicInteger()
         self.prompt_token_count = AtomicInteger()
@@ -258,7 +265,16 @@ class TraductorRolLLM(BaseTranslator):
             return None
         # BabelDOC ya incluye nuestro prompt de sistema (custom_system_prompt) en `text`.
         json_pedido = bool(rate_limit_params and rate_limit_params.get("request_json_mode"))
+        if json_pedido and self.agrupador is not None:
+            return self.agrupador.traducir(text)
         return self._llamar(text, sistema=None, formato_json=json_pedido)
+
+    def metricas_completas(self) -> dict[str, int]:
+        datos = self.metricas.como_dict()
+        if self.agrupador is not None:
+            e = self.agrupador.estadisticas
+            datos |= {"peticiones_conjuntas": e.peticiones, "lotes_agrupados": e.lotes, "lotes_reenviados": e.sueltos}
+        return datos
 
     def do_translate(self, text, rate_limit_params: dict | None = None) -> str:
         """Ruta sencilla (un párrafo suelto). BabelDOC la usa como reserva."""

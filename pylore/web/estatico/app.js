@@ -9,7 +9,7 @@ const NOMBRES_ESTADO = {
   en_cola: "En cola", traduciendo: "Traduciendo", verificando: "Verificando", esperando_cuota: "Esperando cuota",
   terminado: "Terminado", error: "Error", cancelado: "Cancelado",
 };
-const NIVELES = { low: "Bajo: más rápido", medium: "Medio: equilibrado", high: "Alto: más cuidadoso", xhigh: "Muy alto: el más lento" };
+const NIVELES = { low: "Bajo: recomendado para traducir", medium: "Medio: más lento y más tokens", high: "Alto: más cuidadoso", xhigh: "Muy alto: el más lento" };
 const IDIOMAS = { en: "inglés", fr: "francés", de: "alemán", it: "italiano", pt: "portugués", ja: "japonés",
   zh: "chino", ko: "coreano", ru: "ruso", uk: "ucraniano", el: "griego", pl: "polaco", nl: "neerlandés", ca: "catalán",
   es: "español" };
@@ -84,15 +84,19 @@ function abrirExterno(url) {
 }
 
 // ---------------------------------------------------------------- tema
-const TEMAS = ["auto", "claro", "oscuro"];
+// Sin elección del usuario se sigue el tema del sistema («auto»). Cada clic alterna entre claro y
+// oscuro partiendo del tema que se ve en ese momento, así ningún clic se queda sin efecto.
+const oscuroDelSistema = () => window.matchMedia("(prefers-color-scheme: dark)").matches;
+function temaVisible(tema) { return tema === "auto" ? (oscuroDelSistema() ? "oscuro" : "claro") : tema; }
 function aplicarTema(tema) {
   document.documentElement.dataset.tema = tema;
   localStorage.setItem("pylore-tema", tema);
-  $("#boton-tema").title = `Tema: ${tema} (pulsa para cambiar)`;
+  const siguiente = temaVisible(tema) === "oscuro" ? "claro" : "oscuro";
+  $("#boton-tema").title = `Cambiar a modo ${siguiente}`;
 }
 $("#boton-tema").addEventListener("click", () => {
-  const actual = localStorage.getItem("pylore-tema") || "auto";
-  aplicarTema(TEMAS[(TEMAS.indexOf(actual) + 1) % TEMAS.length]);
+  const actual = temaVisible(localStorage.getItem("pylore-tema") || "auto");
+  aplicarTema(actual === "oscuro" ? "claro" : "oscuro");
 });
 aplicarTema(localStorage.getItem("pylore-tema") || "auto");
 
@@ -668,6 +672,7 @@ async function pintarAjustes() {
   $("#aj-rpm").value = a.peticiones_por_minuto;
   $("#aj-espera").value = a.espera_maxima_peticion;
   $("#aj-tramo").value = a.paginas_por_tramo;
+  $("#aj-lotes").value = a.lotes_por_peticion;
   $("#aj-terminologia").checked = a.extraer_terminologia;
 }
 
@@ -677,7 +682,7 @@ async function pintarModelosPrincipal(modelo, nivel, forzar = false) {
   const modelos = await modelosDe(prov, forzar);
   rellenarSelect($("#aj-modelo"), modelos, modelo || p.modelo_recomendado || modelos[0]);
   const niveles = p.niveles && p.niveles.length ? p.niveles : Object.keys(NIVELES);
-  rellenarSelect($("#aj-nivel"), niveles, niveles.includes(nivel) ? nivel : (niveles.includes("medium") ? "medium" : niveles[0]), (n) => NIVELES[n] || n);
+  rellenarSelect($("#aj-nivel"), niveles, niveles.includes(nivel) ? nivel : (niveles.includes("low") ? "low" : niveles[0]), (n) => NIVELES[n] || n);
 }
 $("#aj-proveedor").addEventListener("change", () => pintarModelosPrincipal("", estadoApp.ajustes.nivel_razonamiento));
 $("#boton-recargar-modelos").addEventListener("click", () => pintarModelosPrincipal($("#aj-modelo").value, $("#aj-nivel").value, true));
@@ -698,7 +703,7 @@ $("#boton-anadir-respaldo").addEventListener("click", () => {
   if (!proveedor || !modelo) return;
   const lista = estadoApp.ajustes.respaldo || (estadoApp.ajustes.respaldo = []);
   if (lista.some((r) => r.proveedor === proveedor && r.modelo === modelo)) { avisar("Ese modelo ya está en la lista.", "info"); return; }
-  lista.push({ proveedor, modelo, nivel: "medium" });
+  lista.push({ proveedor, modelo, nivel: "low" });
   pintarRespaldo();
 });
 
@@ -711,6 +716,7 @@ $("#boton-guardar-ajustes").addEventListener("click", async () => {
       respaldo: estadoApp.ajustes.respaldo || [], al_agotar_cuota: $("input[name=aj-agotar]:checked").value,
       concurrencia: Number($("#aj-concurrencia").value), peticiones_por_minuto: Number($("#aj-rpm").value),
       espera_maxima_peticion: Number($("#aj-espera").value), paginas_por_tramo: Number($("#aj-tramo").value),
+      lotes_por_peticion: Number($("#aj-lotes").value),
       extraer_terminologia: $("#aj-terminologia").checked,
     });
     estadoApp.ajustes = a;
@@ -791,7 +797,7 @@ $("#clave-terminar").addEventListener("click", async () => {
         estadoApp.ajustes = await api("PUT", "/api/ajustes", { proveedor: proveedorAsistente.proveedor, modelo, respaldo });
       }
     } else if (!(a.respaldo || []).some((r) => r.modelo === modelo)) {
-      estadoApp.ajustes = await api("PUT", "/api/ajustes", { respaldo: [...(a.respaldo || []), { proveedor: proveedorAsistente.proveedor, modelo, nivel: "medium" }] });
+      estadoApp.ajustes = await api("PUT", "/api/ajustes", { respaldo: [...(a.respaldo || []), { proveedor: proveedorAsistente.proveedor, modelo, nivel: "low" }] });
     }
     dialogoClave.close();
     tostada(`${proveedorAsistente.nombre} listo para traducir.`);

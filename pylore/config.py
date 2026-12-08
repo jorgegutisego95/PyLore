@@ -21,7 +21,9 @@ log = logging.getLogger("pylore.config")
 
 NIVELES_RAZONAMIENTO = ("low", "medium", "high", "xhigh")
 MODELO_POR_DEFECTO = "gemini-4-hydrogen"
-NIVEL_POR_DEFECTO = "medium"
+# Traducir no necesita razonar mucho: con «medium», gemini-4-hydrogen gastaba en razonamiento
+# el 51 % de los tokens de una traducción (medido). «low» basta para una traducción fiel.
+NIVEL_POR_DEFECTO = "low"
 PROVEEDORES_VALIDOS = ("gemini", "openai", "anthropic")
 AL_AGOTAR_CUOTA = ("esperar", "detener")
 
@@ -54,6 +56,10 @@ class Ajustes:
     # vista previa mientras sigue el resto, y una interrupción nunca pierde tramos terminados.
     # 0 = todo el documento de una vez.
     paginas_por_tramo: int = 10
+    # Lotes de párrafos de BabelDOC que se juntan en una sola petición a la API (1 = no agrupar).
+    # Cada lote suelto viaja con ~900 tokens de instrucciones; juntarlos ahorra peticiones
+    # (lo que se agota en los planes gratuitos) y tokens.
+    lotes_por_peticion: int = 8
 
     def cadena(self) -> list[dict]:
         """Modelo principal seguido de los de respaldo (sin duplicados)."""
@@ -94,6 +100,8 @@ class Ajustes:
             raise ValueError("La espera máxima por petición debe estar entre 30 y 900 segundos.")
         if not 0 <= int(self.paginas_por_tramo) <= 500:
             raise ValueError("Las páginas por tramo deben estar entre 0 y 500.")
+        if not 1 <= int(self.lotes_por_peticion) <= 16:
+            raise ValueError("Los lotes por petición deben estar entre 1 y 16.")
 
 
 def _leer_env(ruta_env: Path) -> dict[str, str]:

@@ -18,7 +18,7 @@
   </div>
   <div class="cabecera-derecha">
     <div id="estado-conexion" class="estado-conexion" role="status"></div>
-    <button id="boton-tema" class="boton-icono" title="Cambiar tema (claro / oscuro / automático)" aria-label="Cambiar tema">🌓</button>
+    <button id="boton-tema" class="boton-icono" title="Cambiar entre modo claro y oscuro" aria-label="Cambiar entre modo claro y oscuro">🌓</button>
   </div>
 </header>
 
@@ -186,6 +186,8 @@
       <h2>Rendimiento</h2>
       <label class="campo">Peticiones simultáneas <input id="aj-concurrencia" type="number" min="1" max="32">
         <span class="tenue pequeno">Bloques de texto traducidos a la vez. Recomendado: 4.</span></label>
+      <label class="campo">Lotes de texto por petición <input id="aj-lotes" type="number" min="1" max="16">
+        <span class="tenue pequeno">Junta varios bloques de texto en una sola petición: gasta muchas menos peticiones y tokens. 1 = no juntar. Recomendado: 8.</span></label>
       <label class="campo">Máximo de peticiones por minuto <input id="aj-rpm" type="number" min="0" max="1000">
         <span class="tenue pequeno">0 = sin límite. Si el servicio pide calma, PyLore reduce el ritmo solo.</span></label>
       <label class="campo">Espera máxima por petición (segundos) <input id="aj-espera" type="number" min="30" max="900">

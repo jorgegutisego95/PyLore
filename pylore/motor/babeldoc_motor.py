@@ -266,6 +266,7 @@ class MotorBabelDOC:
                 ignore_cache=opciones.ignorar_cache,
                 parar=parar,
                 al_cambiar_modelo=al_cambiar,
+                lotes_por_peticion=ajustes.lotes_por_peticion,
             )
             objeto_glosario = None
             if opciones.usar_glosario:
@@ -332,7 +333,7 @@ class MotorBabelDOC:
             aviso(Progreso("Verificando", 99, paginas_hechas=sorted(traducidas), paginas_total=len(paginas)))
             resultado.verificacion = verificacion.verificar(pdf, resultado.mono or parcial, paginas, lang_in, opciones.lang_out)
             resultado.segundos = time.monotonic() - t0
-            resultado.metricas = traductor.metricas.como_dict() | {
+            resultado.metricas = traductor.metricas_completas() | {
                 "segundos_motor": round(resultado.segundos, 1),
                 "aciertos_cache": traductor.translate_cache_call_count,
                 "peticiones_totales": traductor.translate_call_count,
@@ -380,8 +381,10 @@ class MotorBabelDOC:
                 no_mono=False,  # el mono siempre se genera: lo usa la vista previa
                 no_dual=opciones.salida == "mono",
                 only_include_translated_page=True,
-                qps=max(ajustes.concurrencia, 4),
-                pool_max_workers=ajustes.concurrencia,
+                # Con el agrupador, BabelDOC necesita más hilos para tener lotes que juntar; las
+                # peticiones reales a la API las siguen limitando el agrupador y el límite por minuto.
+                qps=max(ajustes.concurrencia * ajustes.lotes_por_peticion, 4),
+                pool_max_workers=ajustes.concurrencia * max(1, ajustes.lotes_por_peticion),
                 use_rich_pbar=False,
                 report_interval=0.5,
                 watermark_output_mode=WatermarkOutputMode.NoWatermark,

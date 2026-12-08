@@ -9,7 +9,15 @@
 - Glosario por idioma de destino (tercera columna opcional `idioma`; sin ella, español).
 - README en inglés (`README.md`) y en español (`README.es.md`) con selector de idioma.
 
+### Corregido
+- El botón de tema alterna siempre entre claro y oscuro (antes, uno de cada tres clics no cambiaba nada).
+
 ### Cambiado
+- **Menos peticiones y tokens**: los lotes de párrafos que BabelDOC prepara a la vez se envían en
+  una sola petición (ajuste «Lotes de texto por petición», 8 por defecto). Medido en 10 páginas de
+  un manual: 71 → 18 peticiones (−75 %) y −59 % de tokens de entrada.
+- Razonamiento **bajo** por defecto: con «medio», el razonamiento era el 51 % de los tokens.
+  En 2 páginas con gemini-4-hydrogen: 7 → 1 petición y 15.641 → 3.495 tokens (−78 %).
 - Instrucciones de traducción en inglés y más compactas: 358 → 238 tokens por petición (−34 %).
 - Los PDF traducidos llevan el código del idioma en el nombre (`-es`, `-pt-br`, `-ja`…).
 - Compilación automática: acciones de GitHub actualizadas a versiones con Node 24 (Node 20 está

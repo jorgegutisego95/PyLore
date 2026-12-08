@@ -14,7 +14,7 @@ def test_env_con_finales_windows(carpeta_app):
 
 def test_valores_por_defecto(carpeta_app):
     a = config.cargar_ajustes()
-    assert (a.modelo, a.nivel_razonamiento) == ("gemini-4-hydrogen", "medium")
+    assert (a.modelo, a.nivel_razonamiento, a.lotes_por_peticion) == ("gemini-4-hydrogen", "low", 8)
 
 
 @pytest.mark.parametrize("nivel", ["minimal", "max", ""])
@@ -33,4 +33,10 @@ def test_guardar_y_cargar_ajustes(carpeta_app):
 def test_ajustes_corruptos_vuelven_a_valores_por_defecto(carpeta_app):
     (carpeta_app / "datos").mkdir(exist_ok=True)
     (carpeta_app / "datos" / "ajustes.json").write_text('{"nivel_razonamiento": "minimal"}', encoding="utf-8")
-    assert config.cargar_ajustes().nivel_razonamiento == "medium"
+    assert config.cargar_ajustes().nivel_razonamiento == "low"
+
+
+@pytest.mark.parametrize("lotes", [0, 17])
+def test_lotes_por_peticion_fuera_de_rango(lotes):
+    with pytest.raises(ValueError):
+        config.Ajustes(lotes_por_peticion=lotes).validar()
