@@ -1,8 +1,8 @@
 ; Instalador de Windows para PyLore (Inno Setup 6).
-; Uso: iscc /DVersion=2.1.0 empaquetado\instalador.iss   (tras compilar dist\PyLore con PyInstaller)
+; Uso: iscc /DVersion=2.2.0 empaquetado\instalador.iss   (tras compilar dist\PyLore con PyInstaller)
 
 #ifndef Version
-  #define Version "2.1.1"
+  #define Version "2.2.0"
 #endif
 
 [Setup]

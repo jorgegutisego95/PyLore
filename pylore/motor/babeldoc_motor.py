@@ -24,7 +24,7 @@ from pathlib import Path
 import pymupdf
 
 from .. import config, glosario, idiomas, ocr, pdfutil, prompt, rutas, verificacion
-from ..proveedores import ErrorCredenciales, ErrorCuotaAgotada, ErrorProveedor, crear_cliente, obtener_proveedor
+from ..proveedores import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, obtener_proveedor
 from ..textos import N_, tr
 from . import composicion
 from .traductor_llm import TraduccionCancelada, TraductorRolLLM

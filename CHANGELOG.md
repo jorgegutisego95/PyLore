@@ -1,6 +1,6 @@
 # Registro de cambios
 
-## [Sin publicar]
+## [2.2.0] — 2026-12-08
 ### Añadido
 - **Traducción a cualquier idioma**: selector «Traducir a» con 19 idiomas de destino (variantes
   regionales de español, portugués y chino incluidas) y detección automática del idioma de origen,
@@ -27,6 +27,8 @@
 - Los PDF traducidos llevan el código del idioma en el nombre (`-es`, `-pt-br`, `-ja`…).
 - Compilación automática: acciones de GitHub actualizadas a versiones con Node 24 (Node 20 está
   obsoleto en GitHub Actions).
+- Cada versión publicada lleva notas en inglés y castellano (`docs/versiones/vX.Y.Z.md`); el flujo
+  de publicación no compila si faltan.
 
 ## [2.1.1] — 2026-12-05
 ### Corregido
