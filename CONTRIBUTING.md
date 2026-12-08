@@ -33,4 +33,8 @@ En Windows, usa `.venv` y `.venv\Scripts\python.exe`.
 2. Asegúrate de que `pytest` pasa.
 3. Describe qué cambia y por qué; añade capturas si toca la interfaz.
 
+## Publicar una versión
+Cada versión lleva notas en **inglés y castellano** en `docs/versiones/vX.Y.Z.md` (formato en
+[docs/versiones/README.md](docs/versiones/README.md)). Sin ellas, el flujo «Publicar versión» no compila.
+
 Al contribuir aceptas que tu aportación se distribuya bajo la licencia AGPL-3.0 del proyecto.

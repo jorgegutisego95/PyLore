@@ -1,7 +1,8 @@
 name: Publicar versión
 
 # Compila el instalador de Windows y la AppImage de Linux. En una etiqueta vX.Y.Z crea la versión
-# en GitHub con ambos archivos; también se puede lanzar a mano (Actions → Publicar versión).
+# en GitHub con ambos archivos y con las notas bilingües de docs/versiones/vX.Y.Z.md (inglés y
+# castellano). También se puede lanzar a mano (Actions → Publicar versión) para compilar sin publicar.
 on:
   push:
     tags: ["v*"]
@@ -11,7 +12,24 @@ permissions:
   contents: write
 
 jobs:
+  notas:
+    # Antes de compilar (unos 20 min): en una etiqueta, las notas deben existir, estar en los dos
+    # idiomas y la versión del programa debe coincidir con la etiqueta.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Comprobar notas y versión
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          notas="docs/versiones/${GITHUB_REF_NAME}.md"
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' pylore/__init__.py)
+          test -f "$notas" || { echo "::error::Faltan las notas de la versión: $notas"; exit 1; }
+          grep -q '^## English' "$notas" || { echo "::error::$notas no tiene el apartado «## English»"; exit 1; }
+          grep -q '^## Español' "$notas" || { echo "::error::$notas no tiene el apartado «## Español»"; exit 1; }
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::pylore/__init__.py dice $version y la etiqueta es $GITHUB_REF_NAME"; exit 1; }
+
   windows:
+    needs: notas
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -36,6 +54,7 @@ jobs:
           path: dist/PyLore-*-Setup.exe
 
   linux:
+    needs: notas
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -58,6 +77,7 @@ jobs:
     needs: [windows, linux]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: artefactos
@@ -65,4 +85,5 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           files: artefactos/*
-          generate_release_notes: true
+          body_path: docs/versiones/${{ github.ref_name }}.md
+          generate_release_notes: true  # añade debajo la lista de cambios y el enlace «Full Changelog»
