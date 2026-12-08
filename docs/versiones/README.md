@@ -36,6 +36,9 @@ Formato (los dos apartados son obligatorios y van en este orden):
 - Windows: `PyLore-X.Y.Z-Setup.exe` · Linux: `PyLore-X.Y.Z-x86_64.AppImage`
 ```
 
+Antes de publicar conviene compilar y probar en local con `./Compilar_PyLore.sh` (Linux) o
+`Compilar_PyLore.bat` (Windows), que usan el mismo script que GitHub Actions.
+
 Pasos para publicar: actualizar `CHANGELOG.md`, la versión en `pylore/__init__.py` y
 `empaquetado/instalador.iss`, escribir `docs/versiones/vX.Y.Z.md`, hacer commit y crear la etiqueta
 `vX.Y.Z`.

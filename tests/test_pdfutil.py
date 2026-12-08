@@ -35,3 +35,15 @@ def test_es_pdf_valido(fabrica_pdf, tmp_path):
     roto.write_bytes(b"no es un pdf")
     assert not pdfutil.es_pdf_valido(roto)
     assert not pdfutil.es_pdf_valido(tmp_path / "no_existe.pdf")
+
+
+def test_la_estimacion_cuenta_la_agrupacion():
+    from pathlib import Path
+
+    from pylore import pdfutil
+
+    pdf = Path(__file__).resolve().parents[1] / "pruebas" / "regresion_rol.pdf"
+    sin = pdfutil.estimar_peticiones(pdf, [1, 2])["peticiones"]
+    con = pdfutil.estimar_peticiones(pdf, [1, 2], lotes_por_peticion=8)["peticiones"]
+    assert sin > 0
+    assert con == min(sin, -(-sin * 2 // 8) + 2) and con <= sin  # medido: 10 págs, 69 lotes → 19 peticiones

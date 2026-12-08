@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Crea dist/PyLore-<versión>-x86_64.AppImage a partir de la compilación de PyInstaller.
 #
+#   Normalmente se usa a través de empaquetado/compilar.py (o Compilar_PyLore.sh), que limpia antes.
 #   empaquetado/crear_appimage.sh            # compila con PyInstaller y empaqueta
 #   empaquetado/crear_appimage.sh --sin-compilar   # reutiliza dist/PyLore existente
 #

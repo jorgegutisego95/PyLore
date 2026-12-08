@@ -27,7 +27,8 @@ from .textos import tr
 
 log = logging.getLogger("pylore.iniciar")
 
-PUERTO_PREFERIDO = 8765
+# PYLORE_PUERTO permite abrir una segunda instancia (pruebas) sin chocar con la que está en uso.
+PUERTO_PREFERIDO = int(os.environ.get("PYLORE_PUERTO") or 8765)
 
 
 def _es_nuestro(puerto: int) -> bool:
@@ -57,7 +58,7 @@ def elegir_puerto() -> tuple[int, bool]:
             return p, True
         if _libre(p):
             return p, False
-    raise RuntimeError("No hay ningún puerto libre entre 8765 y 8789.")
+    raise RuntimeError(f"No hay ningún puerto libre entre {PUERTO_PREFERIDO} y {PUERTO_PREFERIDO + 24}.")
 
 
 def comprobar_ventana() -> int:
@@ -187,9 +188,43 @@ def _abrir_navegador_cuando_listo(servidor, url: str) -> None:
         log.warning("No se pudo abrir el navegador automáticamente. Abre esta dirección: %s", url)
 
 
+def _registrar_error_de_ventana(tipo, valor, traza) -> None:
+    """PyQt6 cierra el programa entero ante cualquier excepción sin capturar en la ventana (llama a
+    qFatal). Con un sys.excepthook propio se registra el error y la aplicación sigue funcionando."""
+    log.error("Error sin capturar en la ventana", exc_info=(tipo, valor, traza))
+
+
+def _parchear_permisos_qt() -> None:
+    """Corrige pywebview 6.2.1 con PyQt6 ≥ 6.10.
+
+    Su `WebPage.onFeaturePermissionRequested` llama a `setFeaturePermission(url, feature, 1|2)` con
+    un entero donde PyQt6 exige `QWebEnginePage.PermissionPolicy`: el TypeError cerraba PyLore en
+    cuanto la página pedía un permiso (p. ej. notificaciones, al primer clic). PyLore no necesita
+    cámara, micrófono ni notificaciones de la página (los avisos los da el sistema): se deniegan todos.
+    """
+    try:
+        from PyQt6.QtWebEngineCore import QWebEnginePage
+        from webview.platforms import qt as webview_qt
+    except Exception:  # noqa: BLE001 - otro backend o versión: no hay nada que corregir
+        return
+    pagina = getattr(getattr(webview_qt, "BrowserView", None), "WebPage", None)
+    if pagina is None or not hasattr(pagina, "onFeaturePermissionRequested"):
+        return
+
+    def denegar(self, origen, permiso) -> None:
+        try:
+            self.setFeaturePermission(origen, permiso, QWebEnginePage.PermissionPolicy.PermissionDeniedByUser)
+        except Exception:  # noqa: BLE001
+            log.exception("No se pudo responder a la petición de permiso de la página")
+
+    pagina.onFeaturePermissionRequested = denegar
+
+
 def _abrir_ventana(url: str, app, gestor) -> None:
     import webview
 
+    sys.excepthook = _registrar_error_de_ventana
+    _parchear_permisos_qt()
     log.info("Abriendo la ventana de PyLore (%s)", url)
     ventana = webview.create_window(
         NOMBRE_APP, url, width=1320, height=900, min_size=(900, 620), text_select=True, background_color="#f6f4ef"

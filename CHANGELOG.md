@@ -1,5 +1,22 @@
 # Registro de cambios
 
+## [2.2.1] — 2026-12-08
+### Corregido
+- **La ventana de PyLore se cerraba al primer clic** (AppImage, instalador de Windows y lanzadores):
+  pywebview 6.2.1 respondía a la petición de permiso de notificaciones con un tipo que PyQt6 6.12
+  rechaza, y PyQt6 cierra el programa ante cualquier error así. Se corrige esa respuesta, la ventana
+  ya no pide ese permiso y cualquier error inesperado de la ventana se registra sin cerrar PyLore.
+- La estimación de peticiones tiene en cuenta la agrupación de lotes (antes exageraba unas 4 veces:
+  26 páginas, 244 → 63).
+
+### Añadido
+- **👁 Vista previa** disponible desde que empieza la traducción (antes, solo al terminar el primer
+  tramo): muestra el original y cada tramo traducido en cuanto está listo.
+- `Compilar_PyLore.sh` / `Compilar_PyLore.bat` (`empaquetado/compilar.py`): compilan desde cero,
+  borran los restos de compilaciones anteriores, pasan las pruebas y dejan en `dist/` solo la
+  AppImage o el instalador. GitHub Actions usa el mismo script.
+- Variable `PYLORE_PUERTO` para abrir una segunda instancia en otro puerto (pruebas).
+
 ## [2.2.0] — 2026-12-08
 ### Añadido
 - **Traducción a cualquier idioma**: selector «Traducir a» con 19 idiomas de destino (variantes

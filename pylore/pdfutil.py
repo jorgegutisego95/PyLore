@@ -142,11 +142,13 @@ def texto_muestra(pdf: Path, paginas: list[int], max_chars: int = 6000) -> str:
     return "\n".join(trozos)[:max_chars]
 
 
-def estimar_peticiones(pdf: Path, paginas: list[int]) -> dict[str, int]:
+def estimar_peticiones(pdf: Path, paginas: list[int], lotes_por_peticion: int = 1) -> dict[str, int]:
     """Estimación orientativa del coste antes de traducir.
 
-    Calibrado con mediciones reales: ~2,5 bloques de texto de PyMuPDF por petición de BabelDOC
-    (las celdas de tabla cuentan como bloques sueltos).
+    Calibrado con mediciones reales: ~2,5 bloques de texto de PyMuPDF por lote de BabelDOC (las
+    celdas de tabla cuentan como bloques sueltos). Con el agrupador, cada petición junta de media la
+    mitad de `lotes_por_peticion` (los lotes llegan escalonados) más un par de reintentos sueltos:
+    10 páginas → 69 lotes → 19 peticiones medidas (estimación: 20).
     """
     bloques = caracteres = 0
     with pymupdf.open(pdf) as doc:
@@ -156,4 +158,9 @@ def estimar_peticiones(pdf: Path, paginas: list[int]) -> dict[str, int]:
                 if len(texto) >= 2:
                     bloques += 1
                     caracteres += len(texto)
-    return {"peticiones": max(1, round(bloques / 2.5 + 0.49)) if bloques else 0, "caracteres": caracteres, "paginas": len(paginas)}
+    lotes = max(1, round(bloques / 2.5 + 0.49)) if bloques else 0
+    if lotes and lotes_por_peticion > 1:
+        peticiones = min(lotes, -(-lotes * 2 // lotes_por_peticion) + 2)
+    else:
+        peticiones = lotes
+    return {"peticiones": peticiones, "caracteres": caracteres, "paginas": len(paginas)}

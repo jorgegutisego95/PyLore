@@ -155,11 +155,10 @@ uv venv --python 3.12 .venv-linux
 uv pip install --python .venv-linux/bin/python -r requirements-dev.txt
 .venv-linux/bin/python -m pytest                   # tests
 .venv-linux/bin/python -m pylore --navegador       # interface in the browser
-empaquetado/crear_appimage.sh                      # AppImage (Linux)
 ```
 
-- **Windows:** `pyinstaller empaquetado/PyLore.spec` + `iscc empaquetado/instalador.iss`.
-- **GitHub Actions** builds the AppImage and the installer on every `v*` tag (see [`.github/workflows`](.github/workflows)).
+- **Build:** `./Compilar_PyLore.sh` on Linux or `Compilar_PyLore.bat` on Windows (double-click). They delete leftovers from previous builds, run the tests and leave only the AppImage or the `.exe` installer in `dist/` (Windows needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)). Under the hood they run `python empaquetado/compilar.py` (`--help` for options).
+- **GitHub Actions** uses the same script to build the AppImage and the installer on every `v*` tag (see [`.github/workflows`](.github/workflows)).
 - **Real regression test** (spends quota): `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regresion_real.py`.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before proposing changes. The code and its documentation are written in Spanish.
 

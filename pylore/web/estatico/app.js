@@ -400,7 +400,8 @@ function pintarTrabajo(t) {
     acc.append(el("button", { class: "boton-icono", title: "Subir en la cola", onclick: accion("POST", `/api/trabajos/${t.id}/mover`, { delta: -1 }) }, "↑"),
       el("button", { class: "boton-icono", title: "Bajar en la cola", onclick: accion("POST", `/api/trabajos/${t.id}/mover`, { delta: 1 }) }, "↓"));
   }
-  if ((t.paginas_hechas && t.paginas_hechas.length) || t.mono) {
+  // Desde que empieza: muestra el original y cada tramo traducido en cuanto termina.
+  if ((t.paginas_hechas && t.paginas_hechas.length) || t.mono || [...ACTIVOS, "esperando_cuota"].includes(t.estado)) {
     acc.append(el("button", { class: "boton secundario", onclick: () => abrirVista(t.id) }, "👁 Vista previa"));
   }
   if (t.estado === "esperando_cuota") acc.append(el("button", { class: "boton secundario", onclick: accion("POST", `/api/trabajos/${t.id}/reanudar`) }, "▶ Reanudar ahora"));
@@ -915,7 +916,8 @@ $("#boton-apagar").addEventListener("click", async () => {
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); entrada.click(); }
 });
-if ("Notification" in window && Notification.permission === "default") {
+// En la ventana propia (Qt WebEngine) no se piden permisos: los avisos los da el sistema (notify-send).
+if ("Notification" in window && Notification.permission === "default" && !/QtWebEngine/.test(navigator.userAgent)) {
   document.addEventListener("click", () => Notification.requestPermission().catch(() => {}), { once: true });
 }
 

@@ -230,7 +230,7 @@ class GestorTrabajos:
         estimacion: dict = {}
         try:
             paginas = pdfutil.analizar_paginas(opciones.paginas, pdfutil.numero_paginas(pdf))
-            estimacion = pdfutil.estimar_peticiones(pdf, paginas)
+            estimacion = pdfutil.estimar_peticiones(pdf, paginas, config.cargar_ajustes().lotes_por_peticion)
         except Exception:  # noqa: BLE001 - la estimación es orientativa
             pass
         with self._lock:
