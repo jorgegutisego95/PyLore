@@ -228,6 +228,8 @@ __marimo__/
 .env.*
 !.env.example
 datos/
+# Perfil del navegador de la ventana propia (se crea al usar PyLore desde el código fuente)
+ventana/
 credenciales.json
 *.log
 *.log.*
