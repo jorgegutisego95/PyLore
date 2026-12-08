@@ -17,6 +17,8 @@ import json
 import locale
 import logging
 import os
+import re
+import sys
 import threading
 from functools import lru_cache
 
@@ -49,16 +51,34 @@ def catalogo(idioma: str) -> dict[str, str]:
     return {clave(k): v for k, v in datos.items() if not k.startswith("_")}
 
 
+def es_espanol(nombre: str) -> bool:
+    """«es_ES.UTF-8», «es-419», «Spanish_Spain» (nombre de Windows) o «Español» → True."""
+    n = nombre.strip().lower()
+    return bool(re.match(r"es(?:[_\-.@]|$)", n)) or n.startswith(("spanish", "español"))
+
+
+def _idioma_windows() -> str | None:
+    """Idioma de la interfaz de Windows (el que eligió el usuario), p. ej. «es_ES»."""
+    try:
+        import ctypes
+
+        return locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage())
+    except Exception:  # noqa: BLE001 - sin ctypes/windll (no es Windows) o idioma desconocido
+        return None
+
+
 def idioma_del_sistema() -> str:
     """'es' si el sistema está en español; si no, 'en'."""
     candidatos = [os.environ.get(v, "") for v in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE")]
+    if sys.platform.startswith("win"):
+        candidatos.append(_idioma_windows() or "")
     try:
         candidatos.append(locale.getlocale()[0] or "")
     except ValueError:
         pass
     for c in candidatos:
-        if c:
-            return "es" if c.lower().startswith("es") else "en"
+        if c and c not in ("C", "POSIX") and not c.startswith(("C.", "POSIX.")):
+            return "es" if es_espanol(c) else "en"
     return "es"
 
 

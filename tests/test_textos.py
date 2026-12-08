@@ -49,6 +49,27 @@ def test_tr_traduce_y_sustituye():
     assert textos.tr("Texto que no está en el catálogo") == "Texto que no está en el catálogo"
 
 
+@pytest.mark.parametrize("nombre", ["es_ES.UTF-8", "es-419", "Spanish_Spain", "spanish_Mexico.1252", "Español"])
+def test_reconoce_el_espanol_tambien_con_nombres_de_windows(nombre):
+    assert textos.es_espanol(nombre)
+
+
+@pytest.mark.parametrize("nombre", ["en_US.UTF-8", "English_United States", "Estonian_Estonia", "fr_FR"])
+def test_otros_idiomas(nombre):
+    assert not textos.es_espanol(nombre)  # «Estonian» también empieza por «es»
+
+
+def test_windows_en_espanol(monkeypatch):
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(textos.sys, "platform", "win32")
+    monkeypatch.setattr(textos, "_idioma_windows", lambda: "es_ES")
+    assert textos.idioma_del_sistema() == "es"
+    monkeypatch.setattr(textos, "_idioma_windows", lambda: None)
+    monkeypatch.setattr(textos.locale, "getlocale", lambda: ("Spanish_Spain", "cp1252"))
+    assert textos.idioma_del_sistema() == "es"
+
+
 @pytest.mark.parametrize(("lang", "esperado"), [("es_ES.UTF-8", "es"), ("en_GB.UTF-8", "en"), ("fr_FR.UTF-8", "en")])
 def test_idioma_automatico_segun_el_sistema(monkeypatch, lang, esperado):
     for var in ("LC_ALL", "LC_MESSAGES", "LANGUAGE"):

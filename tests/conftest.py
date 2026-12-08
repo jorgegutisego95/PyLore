@@ -71,3 +71,18 @@ def llavero():
     keyring.set_keyring(falso)
     yield falso
     keyring.set_keyring(anterior)
+
+
+@pytest.fixture(autouse=True)
+def idioma_espanol(monkeypatch):
+    """Las pruebas no dependen del idioma del equipo que las ejecuta (en GitHub Actions, inglés):
+    el idioma «automático» se resuelve siempre a español salvo que una prueba diga otra cosa."""
+    from pylore import textos
+
+    for var in ("LC_ALL", "LC_MESSAGES", "LANGUAGE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("LANG", "es_ES.UTF-8")
+    monkeypatch.setattr(textos, "_idioma_windows", lambda: None)
+    textos.fijar_idioma("es")
+    yield
+    textos.fijar_idioma("es")
