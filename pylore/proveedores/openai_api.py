@@ -12,6 +12,7 @@ import re
 import threading
 
 from .. import registro
+from ..textos import N_
 from .base import (
     ClienteLLM,
     Credenciales,
@@ -45,8 +46,8 @@ def traducir_error(exc: Exception) -> ErrorProveedor:
         if codigo == "insufficient_quota" or "insufficient_quota" in detalle:
             return ErrorCuotaAgotada(
                 detalle,
-                "Tu cuenta de OpenAI no tiene saldo o ha agotado su cuota. Revisa la facturación en "
-                "platform.openai.com o elige otro modelo en Ajustes.",
+                N_("Tu cuenta de OpenAI no tiene saldo o ha agotado su cuota. Revisa la facturación en "
+                "platform.openai.com o elige otro modelo en Ajustes."),
             )
         espera = None
         try:
@@ -57,7 +58,7 @@ def traducir_error(exc: Exception) -> ErrorProveedor:
     if isinstance(exc, (openai.AuthenticationError, openai.PermissionDeniedError)):
         return ErrorCredenciales(detalle)
     if isinstance(exc, openai.NotFoundError):
-        return ErrorPeticion(detalle, "El modelo indicado no existe o tu clave no tiene acceso a él. Revisa Ajustes.")
+        return ErrorPeticion(detalle, N_("El modelo indicado no existe o tu clave no tiene acceso a él. Revisa Ajustes."))
     if isinstance(exc, (openai.APITimeoutError, openai.APIConnectionError, openai.InternalServerError)):
         return ErrorServicio(detalle)
     if isinstance(exc, openai.APIStatusError):
@@ -131,10 +132,10 @@ class ProveedorOpenAI(Proveedor):
         tipos_credencial=(TipoCredencial.API_KEY,),
         niveles_razonamiento=("low", "medium", "high"),
         url_claves="https://platform.openai.com/api-keys",
-        pista_clave="Empieza por «sk-…»",
+        pista_clave=N_("Empieza por «sk-…»"),
         ayuda=(
-            "Crea una clave en la plataforma de OpenAI. La API se paga aparte de la suscripción "
-            "de ChatGPT: necesitas saldo en platform.openai.com."
+            N_("Crea una clave en la plataforma de OpenAI. La API se paga aparte de la suscripción "
+            "de ChatGPT: necesitas saldo en platform.openai.com.")
         ),
     )
 
@@ -142,7 +143,7 @@ class ProveedorOpenAI(Proveedor):
         self, credenciales: Credenciales, modelo: str, nivel_razonamiento: str | None, timeout_s: int = 120
     ) -> ClienteLLM:
         if not credenciales or not credenciales.secreto:
-            raise ErrorCredenciales("Falta la clave de OpenAI")
+            raise ErrorCredenciales(N_("Falta la clave de OpenAI"))
         return ClienteOpenAI(credenciales.secreto.revelar(), modelo, self.nivel_admitido(nivel_razonamiento), timeout_s)
 
     def listar_modelos(self, credenciales: Credenciales) -> list[str]:

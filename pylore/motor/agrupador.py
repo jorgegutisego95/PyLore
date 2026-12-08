@@ -214,6 +214,27 @@ class AgrupadorLotes:
         assert pendiente.respuesta is not None
         return pendiente.respuesta
 
+    @staticmethod
+    def es_definitivo(exc: BaseException) -> bool:
+        """Errores que no se arreglan reenviando por separado: cancelación, cuota agotada o clave
+        no válida en todos los modelos de la cadena (el traductor ya probó los de respaldo)."""
+        from .traductor_llm import TraduccionCancelada
+
+        return isinstance(exc, TraduccionCancelada) or bool(getattr(exc, "cambiar_de_modelo", False))
+
+    def _enviar_por_separado(self, grupo: list[_Pendiente]) -> None:
+        for p in grupo:
+            self.estadisticas.sueltos += 1
+            try:
+                p.respuesta = self.enviar(p.lote.original)
+            except BaseException as exc_lote:  # noqa: BLE001 - se entrega a su hilo
+                p.error = exc_lote
+                if self.es_definitivo(exc_lote):  # cuota agotada o cancelado: no seguir gastando
+                    for resto in grupo:
+                        if resto.respuesta is None and resto.error is None:
+                            resto.error = exc_lote
+                    return
+
     def _lleno(self, grupo: list[_Pendiente]) -> bool:
         return len(grupo) >= self.max_lotes or sum(p.lote.caracteres for p in grupo) >= self.max_caracteres
 
@@ -231,18 +252,18 @@ class AgrupadorLotes:
             self.estadisticas.peticiones += 1
             self.estadisticas.lotes += len(grupo)
             log.info("Petición conjunta: %d lotes, %d párrafos.", len(grupo), sum(len(m) for m in mapas))
-            respuesta = self.enviar(prompt)
             try:
+                respuesta = self.enviar(prompt)
                 for p, r in zip(grupo, repartir(respuesta, lotes, mapas), strict=True):
                     p.respuesta = r
-            except RespuestaNoRepartible as exc:
-                log.warning("La respuesta conjunta no se pudo repartir (%s); se envían los %d lotes por separado.", exc, len(grupo))
-                for p in grupo:
-                    self.estadisticas.sueltos += 1
-                    try:
-                        p.respuesta = self.enviar(p.lote.original)
-                    except BaseException as exc_lote:  # noqa: BLE001 - se entrega a su hilo
-                        p.error = exc_lote
+            except Exception as exc:  # noqa: BLE001 - se decide abajo si se reparte o se propaga
+                if self.es_definitivo(exc):
+                    raise
+                # Error pasajero de la petición conjunta (servicio saturado, respuesta cortada o mal
+                # formada, un fragmento bloqueado): se reenvía cada lote por separado. Si se dejara
+                # llegar el error a BabelDOC, retraduciría párrafo a párrafo (decenas de peticiones).
+                log.warning("La petición conjunta falló (%s); se envían los %d lotes por separado.", type(exc).__name__, len(grupo))
+                self._enviar_por_separado(grupo)
         except BaseException as exc:  # noqa: BLE001 - se entrega a todos los hilos del grupo
             for p in grupo:
                 if p.respuesta is None and p.error is None:

@@ -16,6 +16,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from . import rutas
+from .textos import N_, tr
 
 log = logging.getLogger("pylore.config")
 
@@ -60,6 +61,8 @@ class Ajustes:
     # Cada lote suelto viaja con ~900 tokens de instrucciones; juntarlos ahorra peticiones
     # (lo que se agota en los planes gratuitos) y tokens.
     lotes_por_peticion: int = 8
+    # Idioma de la interfaz: "auto" (el del sistema), "es" o "en".
+    idioma_interfaz: str = "auto"
 
     def cadena(self) -> list[dict]:
         """Modelo principal seguido de los de respaldo (sin duplicados)."""
@@ -75,33 +78,33 @@ class Ajustes:
 
     def validar(self) -> None:
         if self.proveedor not in PROVEEDORES_VALIDOS:
-            raise ValueError(f"Proveedor no válido: «{self.proveedor}».")
+            raise ValueError(tr("Proveedor no válido: «{p}».", p=self.proveedor))
         if self.nivel_razonamiento not in NIVELES_RAZONAMIENTO:
-            raise ValueError(
-                f"Nivel de razonamiento no válido: «{self.nivel_razonamiento}». "
-                f"Usa uno de: {', '.join(NIVELES_RAZONAMIENTO)}."
-            )
+            raise ValueError(tr("Nivel de razonamiento no válido: «{n}». Usa uno de: {lista}.",
+                                n=self.nivel_razonamiento, lista=", ".join(NIVELES_RAZONAMIENTO)))
         if not self.modelo.strip():
-            raise ValueError("El nombre del modelo no puede estar vacío.")
+            raise ValueError(N_("El nombre del modelo no puede estar vacío."))
         if not isinstance(self.respaldo, list) or len(self.respaldo) > 10:
-            raise ValueError("La lista de modelos de respaldo no es válida (máximo 10).")
+            raise ValueError(N_("La lista de modelos de respaldo no es válida (máximo 10)."))
         for e in self.respaldo:
             if not isinstance(e, dict) or e.get("proveedor") not in PROVEEDORES_VALIDOS or not str(e.get("modelo", "")).strip():
-                raise ValueError("Cada modelo de respaldo necesita proveedor y modelo.")
+                raise ValueError(N_("Cada modelo de respaldo necesita proveedor y modelo."))
             if e.get("nivel", NIVEL_POR_DEFECTO) not in NIVELES_RAZONAMIENTO:
-                raise ValueError(f"Nivel de razonamiento no válido en el respaldo: «{e.get('nivel')}».")
+                raise ValueError(tr("Nivel de razonamiento no válido en el respaldo: «{n}».", n=e.get("nivel")))
         if self.al_agotar_cuota not in AL_AGOTAR_CUOTA:
-            raise ValueError("Opción no válida para cuando se agote la cuota.")
+            raise ValueError(N_("Opción no válida para cuando se agote la cuota."))
         if not 1 <= int(self.concurrencia) <= 32:
-            raise ValueError("La concurrencia debe estar entre 1 y 32.")
+            raise ValueError(N_("La concurrencia debe estar entre 1 y 32."))
         if not 0 <= int(self.peticiones_por_minuto) <= 1000:
-            raise ValueError("Las peticiones por minuto deben estar entre 0 y 1000.")
+            raise ValueError(N_("Las peticiones por minuto deben estar entre 0 y 1000."))
         if not 30 <= int(self.espera_maxima_peticion) <= 900:
-            raise ValueError("La espera máxima por petición debe estar entre 30 y 900 segundos.")
+            raise ValueError(N_("La espera máxima por petición debe estar entre 30 y 900 segundos."))
         if not 0 <= int(self.paginas_por_tramo) <= 500:
-            raise ValueError("Las páginas por tramo deben estar entre 0 y 500.")
+            raise ValueError(N_("Las páginas por tramo deben estar entre 0 y 500."))
         if not 1 <= int(self.lotes_por_peticion) <= 16:
-            raise ValueError("Los lotes por petición deben estar entre 1 y 16.")
+            raise ValueError(N_("Los lotes por petición deben estar entre 1 y 16."))
+        if self.idioma_interfaz not in ("auto", "es", "en"):
+            raise ValueError(N_("Idioma de la interfaz no válido."))
 
 
 def _leer_env(ruta_env: Path) -> dict[str, str]:

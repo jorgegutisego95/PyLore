@@ -5,6 +5,60 @@
 const $ = (sel, raiz = document) => raiz.querySelector(sel);
 const $$ = (sel, raiz = document) => [...raiz.querySelectorAll(sel)];
 
+// ---------------------------------------------------------------- idioma de la interfaz
+// El texto original está en español y sirve de clave del catálogo (recursos/i18n/en.json), que
+// llega en /api/i18n.js antes que este archivo. Los textos fijos (HTML y los que el código pone en
+// pantalla) se traducen solos al entrar en el documento; los que llevan datos usan t("… {n} …").
+const IDIOMA_UI = window.PYLORE_IDIOMA || "es";
+const TEXTOS = window.PYLORE_TEXTOS || {};
+const LOCALE = IDIOMA_UI === "en" ? "en-GB" : "es-ES";
+const claveTexto = (s) => s.replace(/\s+/g, " ").trim();
+function t(texto, valores) {
+  let r = IDIOMA_UI === "es" ? texto : (TEXTOS[claveTexto(texto)] ?? texto);
+  if (valores) r = r.replace(/\{(\w+)\}/g, (m, k) => (k in valores ? valores[k] : m));
+  return r;
+}
+const tx = (...args) => t(...args); // alias para funciones donde «t» es un trabajo
+const ATRIBUTOS_TRADUCIBLES = ["title", "placeholder", "aria-label", "alt"];
+function traducirTexto(nodo) {
+  const original = nodo.data;
+  const clave = claveTexto(original);
+  const traducido = clave && TEXTOS[clave];
+  if (traducido && traducido !== clave) nodo.data = original.replace(clave, traducido);
+}
+function traducirElemento(e) {
+  if (e.closest && e.closest("[translate=no]")) return;
+  for (const a of ATRIBUTOS_TRADUCIBLES) {
+    const v = e.getAttribute && e.getAttribute(a);
+    if (v && TEXTOS[claveTexto(v)]) e.setAttribute(a, TEXTOS[claveTexto(v)]);
+  }
+}
+function traducirArbol(raiz) {
+  if (raiz.nodeType === Node.TEXT_NODE) {
+    if (!raiz.parentElement || !raiz.parentElement.closest("[translate=no], script, style")) traducirTexto(raiz);
+    return;
+  }
+  if (raiz.nodeType !== Node.ELEMENT_NODE || raiz.closest("[translate=no]")) return;
+  traducirElemento(raiz);
+  const filtro = { acceptNode: (n) => (n.nodeType === Node.ELEMENT_NODE && (n.getAttribute("translate") === "no" || ["SCRIPT", "STYLE"].includes(n.tagName))
+    ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) };
+  const recorrido = document.createTreeWalker(raiz, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, filtro);
+  for (let n = recorrido.nextNode(); n; n = recorrido.nextNode()) {
+    if (n.nodeType === Node.TEXT_NODE) traducirTexto(n); else traducirElemento(n);
+  }
+}
+if (IDIOMA_UI !== "es") {
+  document.documentElement.lang = IDIOMA_UI;
+  traducirArbol(document.body);
+  new MutationObserver((cambios) => {
+    for (const c of cambios) {
+      if (c.type === "childList") c.addedNodes.forEach(traducirArbol);
+      else if (c.type === "characterData") traducirArbol(c.target);
+      else if (c.type === "attributes") traducirElemento(c.target);
+    }
+  }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATRIBUTOS_TRADUCIBLES });
+}
+
 const NOMBRES_ESTADO = {
   en_cola: "En cola", traduciendo: "Traduciendo", verificando: "Verificando", esperando_cuota: "Esperando cuota",
   terminado: "Terminado", error: "Error", cancelado: "Cancelado",
@@ -73,8 +127,8 @@ function duracion(seg) {
   if (m < 60) return `${m} min ${String(s).padStart(2, "0")} s`;
   return `${Math.floor(m / 60)} h ${m % 60} min`;
 }
-const hora = (ts) => new Date(ts * 1000).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
-const fecha = (ts) => ts ? new Date(ts * 1000).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" }) : "";
+const hora = (ts) => new Date(ts * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+const fecha = (ts) => ts ? new Date(ts * 1000).toLocaleString(LOCALE, { dateStyle: "short", timeStyle: "short" }) : "";
 const pct = (x) => `${Math.round((x || 0) * 100)} %`;
 const tamano = (b) => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
 const nombreProveedor = (id) => (estadoApp.proveedores.find((p) => p.proveedor === id) || {}).nombre || id;
@@ -92,8 +146,13 @@ function aplicarTema(tema) {
   document.documentElement.dataset.tema = tema;
   localStorage.setItem("pylore-tema", tema);
   const siguiente = temaVisible(tema) === "oscuro" ? "claro" : "oscuro";
-  $("#boton-tema").title = `Cambiar a modo ${siguiente}`;
+  $("#boton-tema").title = siguiente === "oscuro" ? t("Cambiar a modo oscuro") : t("Cambiar a modo claro");
 }
+$("#idioma-interfaz").value = IDIOMA_UI;
+$("#idioma-interfaz").addEventListener("change", async (e) => {
+  try { await api("PUT", "/api/ajustes", { idioma_interfaz: e.target.value }); location.reload(); }
+  catch (err) { avisar(err.message, "error"); e.target.value = IDIOMA_UI; }
+});
 $("#boton-tema").addEventListener("click", () => {
   const actual = temaVisible(localStorage.getItem("pylore-tema") || "auto");
   aplicarTema(actual === "oscuro" ? "claro" : "oscuro");
@@ -177,10 +236,10 @@ async function subir(archivos) {
   const datos = new FormData();
   pdfs.forEach((f) => datos.append("archivos", f, f.name));
   datos.append("opciones", JSON.stringify(opciones));
-  avisar(`Subiendo ${pdfs.length} PDF…`, "info", 0);
+  avisar(t("Subiendo {n} PDF…", { n: pdfs.length }), "info", 0);
   try {
     const r = await api("POST", "/api/subir", datos, true);
-    avisar(`${r.anadidos.length} PDF añadido(s) a la cola.`, "ok");
+    avisar(t("{n} PDF añadido(s) a la cola.", { n: r.anadidos.length }), "ok");
   } catch (e) { avisar(e.message, "error"); }
 }
 
@@ -207,10 +266,10 @@ async function abrirCarpeta(ruta) {
   for (const e of r.entradas) {
     if (e.tipo === "carpeta") {
       lista.append(el("li", { class: "carpeta", tabindex: 0, onclick: () => abrirCarpeta(e.ruta),
-        onkeydown: (ev) => { if (ev.key === "Enter") abrirCarpeta(e.ruta); } }, "📁 ", e.nombre));
+        onkeydown: (ev) => { if (ev.key === "Enter") abrirCarpeta(e.ruta); } }, "📁 ", el("span", { translate: "no" }, e.nombre)));
     } else {
       const c = el("input", { type: "checkbox", value: e.ruta, onchange: actualizarSeleccion });
-      lista.append(el("li", {}, el("label", { class: "casilla" }, c, el("span", {}, "📄 ", e.nombre)), el("span", { class: "tam" }, tamano(e.tam))));
+      lista.append(el("li", {}, el("label", { class: "casilla" }, c, el("span", {}, "📄 ", el("span", { translate: "no" }, e.nombre))), el("span", { class: "tam" }, tamano(e.tam))));
     }
   }
   actualizarSeleccion();
@@ -219,7 +278,7 @@ async function abrirCarpeta(ruta) {
 function actualizarSeleccion() {
   const n = $$("#exp-lista input:checked").length;
   $("#exp-traducir-seleccion").disabled = n === 0;
-  $("#exp-traducir-seleccion").textContent = n ? `Traducir ${n} PDF marcado(s)` : "Traducir los PDF marcados";
+  $("#exp-traducir-seleccion").textContent = n ? t("Traducir {n} PDF marcado(s)", { n }) : t("Traducir los PDF marcados");
 }
 
 async function traducirRutas(rutas) {
@@ -228,7 +287,7 @@ async function traducirRutas(rutas) {
   try {
     const r = await api("POST", "/api/traducir-rutas", { rutas, recursivo: $("#exp-recursivo").checked, opciones });
     dialogoExplorar.close();
-    avisar(`${r.anadidos.length} PDF añadido(s) a la cola.`, "ok");
+    avisar(t("{n} PDF añadido(s) a la cola.", { n: r.anadidos.length }), "ok");
   } catch (e) { avisar(e.message, "error"); }
 }
 $("#exp-traducir-seleccion").addEventListener("click", () => traducirRutas($$("#exp-lista input:checked").map((c) => c.value)));
@@ -243,33 +302,33 @@ function estadoVisible(t) {
 function detalleTrabajo(t) {
   const partes = [];
   if (t.estado === "en_cola") {
-    partes.push(estadoApp.instantanea.pausada ? "Cola en pausa" : "Esperando turno");
-    if (t.estimacion && t.estimacion.peticiones) partes.push(`≈ ${t.estimacion.peticiones} peticiones a la IA para ${t.estimacion.paginas} página(s)`);
+    partes.push(estadoApp.instantanea.pausada ? tx("Cola en pausa") : tx("Esperando turno"));
+    if (t.estimacion && t.estimacion.peticiones) partes.push(tx("≈ {p} peticiones a la IA para {n} página(s)", { p: t.estimacion.peticiones, n: t.estimacion.paginas }));
   }
   if (ACTIVOS.includes(t.estado)) {
-    if (t.tramos > 1) partes.push(`tramo ${t.tramo} de ${t.tramos}`);
-    if (t.paginas_total) partes.push(`${(t.paginas_hechas || []).length} de ${t.paginas_total} páginas listas`);
-    let etapa = t.etapa || "";
+    if (t.tramos > 1) partes.push(tx("tramo {a} de {b}", { a: t.tramo, b: t.tramos }));
+    if (t.paginas_total) partes.push(tx("{a} de {b} páginas listas", { a: (t.paginas_hechas || []).length, b: t.paginas_total }));
+    let etapa = tx(t.etapa || "");
     if (t.etapa_total > 1) etapa += ` (${t.etapa_actual}/${t.etapa_total})`;
     partes.push(etapa, `${Math.round(t.porcentaje)} %`);
-    if (t.segundos_restantes) partes.push(`quedan unos ${duracion(t.segundos_restantes)}`);
-    if (t.inicio) partes.push(`llevas ${duracion(Date.now() / 1000 - t.inicio)}`);
+    if (t.segundos_restantes) partes.push(tx("quedan unos {d}", { d: duracion(t.segundos_restantes) }));
+    if (t.inicio) partes.push(tx("llevas {d}", { d: duracion(Date.now() / 1000 - t.inicio) }));
     if (t.modelo) partes.push(t.modelo);
   }
   if (t.estado === "esperando_cuota" && t.reanudar_en) {
-    partes.push(`se reanudará a las ${hora(t.reanudar_en)} (en ${duracion(t.reanudar_en - Date.now() / 1000)})`);
-    if (t.paginas_total) partes.push(`${(t.paginas_hechas || []).length} de ${t.paginas_total} páginas ya traducidas`);
+    partes.push(tx("se reanudará a las {h} (en {d})", { h: hora(t.reanudar_en), d: duracion(t.reanudar_en - Date.now() / 1000) }));
+    if (t.paginas_total) partes.push(tx("{a} de {b} páginas ya traducidas", { a: (t.paginas_hechas || []).length, b: t.paginas_total }));
   }
   if (t.estado === "terminado") {
-    if (t.paginas) partes.push(`${t.paginas} página(s)`);
-    if (t.inicio && t.fin && !t.omitido) partes.push(`en ${duracion(t.fin - t.inicio)}`);
-    if (t.idioma_origen) partes.push(`desde ${IDIOMAS[t.idioma_origen] || t.idioma_origen}`);
-    if (t.opciones && t.opciones.lang_out) partes.push(`a ${nombreDestino(t.opciones.lang_out).toLowerCase()}`);
-    if (t.ocr_aplicado) partes.push("con OCR");
-    if (t.metricas && t.metricas.llamadas_api !== undefined) partes.push(`${t.metricas.llamadas_api} petición(es) a la IA`);
+    if (t.paginas) partes.push(tx("{n} página(s)", { n: t.paginas }));
+    if (t.inicio && t.fin && !t.omitido) partes.push(tx("en {d}", { d: duracion(t.fin - t.inicio) }));
+    if (t.idioma_origen) partes.push(tx("desde {idioma}", { idioma: tx(IDIOMAS[t.idioma_origen] || t.idioma_origen) }));
+    if (t.opciones && t.opciones.lang_out) partes.push(tx("a {idioma}", { idioma: tx(nombreDestino(t.opciones.lang_out)) }));
+    if (t.ocr_aplicado) partes.push(tx("con OCR"));
+    if (t.metricas && t.metricas.llamadas_api !== undefined) partes.push(tx("{n} petición(es) a la IA", { n: t.metricas.llamadas_api }));
     if (t.metricas && t.metricas.modelo_final) partes.push(t.metricas.modelo_final);
   }
-  if (t.opciones && t.opciones.paginas) partes.push(`páginas ${t.opciones.paginas}`);
+  if (t.opciones && t.opciones.paginas) partes.push(tx("páginas {p}", { p: t.opciones.paginas }));
   return partes.filter(Boolean).join(" · ");
 }
 
@@ -286,7 +345,7 @@ async function guardarResultado(id, tipo) {
   if (estadoApp.ventanaPropia) {
     try {
       const r = await api("POST", `/api/trabajos/${id}/guardar-como/${tipo}`);
-      if (r.ok) tostada(`Guardado en ${r.ruta}`);
+      if (r.ok) tostada(t("Guardado en {ruta}", { ruta: r.ruta }));
     } catch (e) { avisar(e.message, "error"); }
   } else {
     const a = el("a", { href: `/api/trabajos/${id}/descargar/${tipo}`, download: "" });
@@ -295,7 +354,7 @@ async function guardarResultado(id, tipo) {
 }
 
 async function abrirCarpetaSalida(id) {
-  try { const r = await api("POST", `/api/trabajos/${id}/abrir-carpeta`); tostada(`Abriendo ${r.carpeta}`, "info"); }
+  try { const r = await api("POST", `/api/trabajos/${id}/abrir-carpeta`); tostada(t("Abriendo {ruta}", { ruta: r.carpeta }), "info"); }
   catch (e) { avisar(e.message, "error", 12); }
 }
 
@@ -319,7 +378,7 @@ function pintarVerificacion(v) {
     el("td", {}, el("span", { class: "mini-barra", title: pct(p.proporcion) }, el("div", { style: `width:${Math.min(100, Math.round(p.proporcion * 80))}%` }))),
     el("td", {}, pct(p.sin_traducir)),
     el("td", {}, p.motivos.length ? p.motivos.join(" ") : "Bien",
-      ...(p.sospechosa ? p.muestras_sin_traducir : []).slice(0, 2).map((m) => el("div", { class: "muestra" }, `«${m}»`))),
+      ...(p.sospechosa ? p.muestras_sin_traducir : []).slice(0, 2).map((m) => el("div", { class: "muestra", translate: "no" }, `«${m}»`))),
   ));
   caja.append(el("table", {},
     el("thead", {}, el("tr", {}, el("th", {}, "Pág."), el("th", {}, "Caracteres"), el("th", {}, "Longitud"), el("th", {}, "Sin traducir"), el("th", {}, "Estado"))),
@@ -413,7 +472,7 @@ function actualizarTitulo() {
 }
 
 async function cancelar(t) {
-  if (!confirm(`¿Cancelar la traducción de «${t.nombre}»?\nLo ya traducido se conserva si lo reintentas.`)) return;
+  if (!confirm(tx("¿Cancelar la traducción de «{nombre}»?\nLo ya traducido se conserva si lo reintentas.", { nombre: t.nombre }))) return;
   try { await api("POST", `/api/trabajos/${t.id}/cancelar`); } catch (e) { avisar(e.message, "error"); }
 }
 
@@ -428,9 +487,9 @@ function avisarCambios(inst) {
   for (const t of inst.trabajos) {
     const antes = estadosPrevios.get(t.id);
     if (antes && antes !== t.estado) {
-      if (t.estado === "terminado") notificar(`✅ «${t.nombre}» traducido`, t.mensaje);
-      else if (t.estado === "error") notificar(`⚠️ Error en «${t.nombre}»`, t.mensaje, "error");
-      else if (t.estado === "esperando_cuota") notificar(`⏳ «${t.nombre}» espera a que se renueve la cuota`, "", "info");
+      if (t.estado === "terminado") notificar(tx("✅ «{nombre}» traducido", { nombre: t.nombre }), tx(t.mensaje || ""));
+      else if (t.estado === "error") notificar(tx("⚠️ Error en «{nombre}»", { nombre: t.nombre }), tx(t.mensaje || ""), "error");
+      else if (t.estado === "esperando_cuota") notificar(tx("⏳ «{nombre}» espera a que se renueve la cuota", { nombre: t.nombre }), "", "info");
     }
     estadosPrevios.set(t.id, t.estado);
   }
@@ -484,10 +543,10 @@ async function cargarVista(primera = false) {
   catch (e) { avisar(e.message, "error"); dialogoVista.close(); return; }
   const d = vista.datos;
   $("#vista-nombre").textContent = d.nombre;
-  $("#vista-progreso").textContent = `${d.paginas_traducidas.length} página(s) traducida(s) de ${d.paginas_documento}`;
+  $("#vista-progreso").textContent = t("{a} página(s) traducida(s) de {b}", { a: d.paginas_traducidas.length, b: d.paginas_documento });
   const lista = paginasVista();
   if (primera || !lista.includes(vista.pagina)) vista.pagina = lista.length ? (primera ? lista[0] : lista[lista.length - 1]) : 1;
-  $("#vista-pagina").replaceChildren(...lista.map((p) => el("option", { value: p }, `Página ${p}${d.paginas_traducidas.includes(p) ? "" : " (sin traducir)"}`)));
+  $("#vista-pagina").replaceChildren(...lista.map((p) => el("option", { value: p }, d.paginas_traducidas.includes(p) ? t("Página {p}", { p }) : t("Página {p} (sin traducir)", { p }))));
   mostrarPagina();
 }
 
@@ -568,7 +627,7 @@ async function cargarHistorial() {
           el("button", { class: "boton secundario", onclick: async () => { await accion("POST", `/api/trabajos/${t.id}/reintentar`)(); irA("panel-traducir"); } }, "↻ Reintentar"));
       return el("tr", {},
         el("td", {}, fecha(t.fin || t.creado)),
-        el("td", { title: t.pdf }, t.nombre, t.opciones && t.opciones.paginas ? el("div", { class: "tenue pequeno" }, `páginas ${t.opciones.paginas}`) : null),
+        el("td", { title: t.pdf }, el("span", { translate: "no" }, t.nombre), t.opciones && t.opciones.paginas ? el("div", { class: "tenue pequeno" }, tx("páginas {p}", { p: t.opciones.paginas })) : null),
         el("td", {}, el("span", { class: `insignia ${clase}` }, texto)),
         el("td", {}, t.inicio && t.fin && !t.omitido ? duracion(t.fin - t.inicio) : ""),
         el("td", {}, acciones));
@@ -580,7 +639,7 @@ async function cargarHistorial() {
 }
 $("#filtro-historial").addEventListener("input", cargarHistorial);
 $("#boton-borrar-historial").addEventListener("click", async () => {
-  if (!confirm("¿Vaciar el historial? Los PDF traducidos no se borran.")) return;
+  if (!confirm(t("¿Vaciar el historial? Los PDF traducidos no se borran."))) return;
   await api("DELETE", "/api/historial").catch((e) => avisar(e.message, "error"));
   cargarHistorial();
 });
@@ -605,7 +664,7 @@ function pintarGlosario() {
         ...opcionesDestino(e.idioma || "es"))),
       el("td", {}, el("button", { class: "boton-icono", title: "Quitar", onclick: () => { glosario.splice(i, 1); pintarGlosario(); } }, "✕"))));
   $("#cuerpo-glosario").replaceChildren(...filas);
-  $("#resumen-glosario").textContent = `${glosario.length} término(s).`;
+  $("#resumen-glosario").textContent = t("{n} término(s).", { n: glosario.length });
 }
 $("#filtro-glosario").addEventListener("input", pintarGlosario);
 $("#boton-anadir-termino").addEventListener("click", () => {
@@ -615,7 +674,7 @@ $("#boton-anadir-termino").addEventListener("click", () => {
   $("#cuerpo-glosario input").focus();
 });
 $("#boton-guardar-glosario").addEventListener("click", async () => {
-  try { const r = await api("PUT", "/api/glosario", { entradas: glosario }); tostada(`Glosario guardado (${r.total} términos).`); cargarGlosario(); }
+  try { const r = await api("PUT", "/api/glosario", { entradas: glosario }); tostada(t("Glosario guardado ({n} términos).", { n: r.total })); cargarGlosario(); }
   catch (e) { avisar(e.message, "error"); }
 });
 
@@ -642,7 +701,7 @@ function pintarProveedores() {
   $("#aviso-llavero").classList.toggle("oculto", estadoApp.hayLlavero !== false);
   $("#tarjetas-proveedores").replaceChildren(...estadoApp.proveedores.map((p) => el("div", { class: `tarjeta-proveedor ${p.configurado ? "lista" : ""}` },
     el("h3", {}, p.nombre),
-    el("p", { class: p.configurado ? "estado-ok" : "tenue" }, p.configurado ? `✅ Clave guardada (${p.origen})` : "Sin clave"),
+    el("p", { class: p.configurado ? "estado-ok" : "tenue" }, p.configurado ? t("✅ Clave guardada ({origen})", { origen: t(p.origen) }) : t("Sin clave")),
     el("p", { class: "tenue pequeno" }, p.ayuda),
     el("div", { class: "botonera" },
       el("button", { class: "boton", onclick: () => abrirAsistenteClave(p.proveedor) }, p.configurado ? "Cambiar clave" : "Añadir clave"),
@@ -651,7 +710,7 @@ function pintarProveedores() {
 }
 
 async function quitarClave(p) {
-  if (!confirm(`¿Quitar la clave de ${p.nombre} de este equipo?`)) return;
+  if (!confirm(t("¿Quitar la clave de {nombre} de este equipo?", { nombre: p.nombre }))) return;
   try { await api("DELETE", `/api/proveedores/${p.proveedor}/clave`); delete estadoApp.modelos[p.proveedor]; await cargarEstado(); pintarAjustes(); tostada("Clave quitada.", "info"); }
   catch (e) { avisar(e.message, "error"); }
 }
@@ -753,7 +812,7 @@ function mostrarPasoClave(paso) {
 
 function pasoClave(proveedor) {
   proveedorAsistente = estadoApp.proveedores.find((p) => p.proveedor === proveedor);
-  $("#clave-titulo").textContent = `Clave de ${proveedorAsistente.nombre}`;
+  $("#clave-titulo").textContent = t("Clave de {nombre}", { nombre: proveedorAsistente.nombre });
   $("#clave-pista").textContent = proveedorAsistente.pista_clave || "";
   $("#clave-ayuda").textContent = proveedorAsistente.ayuda || "";
   $("#clave-valor").value = "";
@@ -800,7 +859,7 @@ $("#clave-terminar").addEventListener("click", async () => {
       estadoApp.ajustes = await api("PUT", "/api/ajustes", { respaldo: [...(a.respaldo || []), { proveedor: proveedorAsistente.proveedor, modelo, nivel: "low" }] });
     }
     dialogoClave.close();
-    tostada(`${proveedorAsistente.nombre} listo para traducir.`);
+    tostada(t("{nombre} listo para traducir.", { nombre: proveedorAsistente.nombre }));
     await cargarEstado();
     if (!$("#panel-ajustes").classList.contains("oculto")) pintarAjustes();
   } catch (e) { avisar(e.message, "error"); }
@@ -821,9 +880,9 @@ async function cargarEstado() {
     if (!$("#panel-ajustes").contains(document.activeElement)) estadoApp.ajustes = e.ajustes;
     const c = $("#estado-conexion");
     if (e.proveedor.configurado) {
-      c.textContent = `✅ ${e.ajustes.modelo} · ${NIVELES[e.ajustes.nivel_razonamiento]?.split(":")[0] || e.ajustes.nivel_razonamiento}`;
+      c.textContent = `✅ ${e.ajustes.modelo} · ${NIVELES[e.ajustes.nivel_razonamiento] ? t(NIVELES[e.ajustes.nivel_razonamiento]).split(":")[0] : e.ajustes.nivel_razonamiento}`;
       c.className = "estado-conexion ok";
-      c.title = `${nombreProveedor(e.ajustes.proveedor)}${e.ajustes.respaldo.length ? ` + ${e.ajustes.respaldo.length} de respaldo` : ""}`;
+      c.title = nombreProveedor(e.ajustes.proveedor) + (e.ajustes.respaldo.length ? t(" + {n} de respaldo", { n: e.ajustes.respaldo.length }) : "");
     } else {
       c.textContent = "⚠️ Falta una clave de IA";
       c.className = "estado-conexion mal";
@@ -844,8 +903,8 @@ $("#boton-github").addEventListener("click", () => abrirExterno("https://github.
 $("#boton-apagar").addEventListener("click", async () => {
   const ocupado = estadoApp.instantanea.trabajos.some((t) => [...ACTIVOS, "en_cola"].includes(t.estado));
   const pregunta = ocupado
-    ? "Hay traducciones en marcha. Si cierras ahora, se reanudarán la próxima vez que abras PyLore. ¿Cerrar?"
-    : "¿Cerrar PyLore?";
+    ? t("Hay traducciones en marcha. Si cierras ahora, se reanudarán la próxima vez que abras PyLore. ¿Cerrar?")
+    : t("¿Cerrar PyLore?");
   if (!confirm(pregunta)) return;
   await api("POST", "/api/apagar").catch(() => {});
   document.body.replaceChildren(el("main", {}, el("div", { class: "tarjeta estrecha" },

@@ -35,7 +35,7 @@
 
 ## Features
 
-- **Any language to any language.** Choose the target in **Traducir a** (*Translate into*); the source language is detected automatically, or you can set it yourself.
+- **Any language to any language.** Choose the target in **Translate into**; the source language is detected automatically, or you can set it yourself.
 - **Faithful, complete translation.** Strict instructions written for RPG manuals keep proper names, dice notation (`1d20`, `2d6+3`), stat abbreviations and numbers intact, and follow each language variant (for example, *vosotros* in Spanish from Spain).
 - **Italics and tables are translated too.** The [BabelDOC](https://github.com/funstory-ai/BabelDOC) engine rebuilds every page and also translates italic text and table contents.
 - **Three AI providers**, each through its official SDK. The reasoning level is configurable and the model list is fetched live from each provider's API.
@@ -51,13 +51,15 @@
 - **Glossary** editable from the app, with terms per target language.
 - **Local OCR** (RapidOCR) for scanned PDFs, without sending images anywhere.
 - **Keys in the system keyring** (Credential Manager on Windows, GNOME Keyring or KWallet on Linux). They are never shown or written to the log.
+- **Interface in English or Spanish**, switchable from the top-right corner (it follows your system language by default).
+- **Low usage:** paragraphs are grouped into as few requests as possible and reasoning stays low, so the free tiers go a long way (10 pages: 71 → 18 requests).
 - **Desktop app** with its own window, a Windows installer and a Linux AppImage.
 
-> The PyLore interface is in Spanish. The screenshots below show the Spanish labels.
+> The screenshots below show the Spanish interface.
 
 ## Languages
 
-**Target language** (chosen in **Traducir a**):
+**Target language** (chosen in **Translate into**):
 
 | | | | |
 |---|---|---|---|
@@ -100,11 +102,11 @@ You need [uv](https://docs.astral.sh/uv/). On **Linux** double-click `Iniciar_Py
 
 ## Getting started
 
-1. The first time you open PyLore a **wizard** appears. Choose a provider, click **Abrir la página de claves** (*Open the keys page*), create a key, paste it and click **Comprobar y guardar** (*Check and save*).
+1. The first time you open PyLore a **wizard** appears. Choose a provider, click **Open the keys page**, create a key, paste it and click **Check and save**. (If the interface is in Spanish, switch it to English with the **EN** selector at the top right.)
 2. Drag one or more PDFs into the window, or choose a folder.
-3. Pick the target in **Traducir a**. Leave the source on **Detectar automáticamente** (*Detect automatically*).
-4. Want to try first? Tick **Probar solo algunas páginas** (*Try only some pages*), for example `1-2`.
-5. Click **👁 Vista previa** (*Preview*) to compare while it translates.
+3. Pick the target in **Translate into**. Leave the source on **Detect automatically**.
+4. Want to try first? Tick **Try only some pages**, for example `1-2`.
+5. Click **👁 Preview** to compare while it translates.
 6. When it finishes, **save** the translated or bilingual PDF and review the **completeness check**.
 
 | Provider | Where to create the key |
@@ -118,13 +120,13 @@ You need [uv](https://docs.astral.sh/uv/). On **Linux** double-click `Iniciar_Py
 ## Quotas and costs
 
 - Every job shows a **request estimate** before it starts.
-- In **Ajustes → Si se agota la cuota** (*Settings → If the quota runs out*) you can order **fallback models** (from any provider) and choose whether PyLore **waits** for the quota to renew or **stops**.
+- In **Settings → If the quota runs out** you can order **fallback models** (from any provider) and choose whether PyLore **waits** for the quota to renew or **stops**.
 - Finished work is cached and saved per chunk: retrying or resuming does not spend requests again.
 - Gemini **free tier** keys have very low daily limits (for example, 20 requests per day on some models). For long manuals, enable billing on the Google Cloud project your key belongs to.
 
 ## Glossary
 
-In the **Glosario** tab you define equivalents the AI must always use (`hit points → puntos de golpe`). Each term says which target language it applies to, so you can keep `hit points → puntos de golpe` (Spanish) and `hit points → pontos de vida` (Brazilian Portuguese) side by side.
+In the **Glossary** tab you define equivalents the AI must always use (`hit points → puntos de golpe`). Each term says which target language it applies to, so you can keep `hit points → puntos de golpe` (Spanish) and `hit points → pontos de vida` (Brazilian Portuguese) side by side.
 
 PyLore also reads a `glosario.csv` placed next to your PDFs, in the format `source;translation;language`. The third column is optional; without it, the term applies to Spanish.
 

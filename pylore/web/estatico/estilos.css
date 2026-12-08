@@ -218,3 +218,8 @@ dialog.vista[open] { display: flex; }
 .vista-lado img { max-width: none; box-shadow: 0 2px 12px rgba(0,0,0,.18); background: #fff; }
 .vista-pendiente { margin-top: 30vh; color: var(--tenue); }
 .lista-respaldo li.tenue { list-style: none; margin-left: -1.4rem; border: 0; }
+
+/* Selector de idioma de la interfaz (cabecera) */
+.selector-idioma { font: inherit; font-size: .85rem; height: 2.2rem; padding: 0 .4rem; border: 1px solid var(--borde);
+  background: var(--tarjeta); color: var(--texto); border-radius: 8px; cursor: pointer; }
+.selector-idioma:hover { border-color: var(--primario); }

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import registro, rutas
+from .textos import N_
 
 log = logging.getLogger("pylore.credenciales")
 
@@ -97,17 +98,17 @@ def leer(proveedor: str) -> tuple[str | None, str]:
                 valor = k.get_password(SERVICIO, proveedor)
                 if valor:
                     registro.registrar_secreto(valor)
-                    return valor, "llavero del sistema"
+                    return valor, N_("llavero del sistema")
             except Exception as exc:  # noqa: BLE001
                 log.warning("No se pudo leer el llavero del sistema: %s", type(exc).__name__)
         valor = _leer_fichero().get(proveedor)
         if valor:
             registro.registrar_secreto(valor)
-            return valor, "archivo local"
+            return valor, N_("archivo local")
     valor = _de_entorno(proveedor)
     if valor:
         registro.registrar_secreto(valor)
-        return valor, "archivo .env"
+        return valor, N_("archivo .env")
     return None, ""
 
 
@@ -115,7 +116,7 @@ def guardar(proveedor: str, clave: str) -> str:
     """Guarda la clave y devuelve dónde se ha guardado."""
     clave = clave.strip()
     if not clave:
-        raise ValueError("La clave está vacía.")
+        raise ValueError(N_("La clave está vacía."))
     registro.registrar_secreto(clave)
     with _lock:
         k = _llavero()
@@ -125,13 +126,13 @@ def guardar(proveedor: str, clave: str) -> str:
                 datos = _leer_fichero()
                 if datos.pop(proveedor, None) is not None:
                     _escribir_fichero(datos)
-                return "llavero del sistema"
+                return N_("llavero del sistema")
             except Exception as exc:  # noqa: BLE001
                 log.warning("No se pudo guardar en el llavero (%s); se usa archivo local.", type(exc).__name__)
         datos = _leer_fichero()
         datos[proveedor] = clave
         _escribir_fichero(datos)
-        return "archivo local"
+        return N_("archivo local")
 
 
 def borrar(proveedor: str) -> None:

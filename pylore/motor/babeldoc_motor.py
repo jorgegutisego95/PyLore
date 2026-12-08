@@ -25,25 +25,26 @@ import pymupdf
 
 from .. import config, glosario, idiomas, ocr, pdfutil, prompt, rutas, verificacion
 from ..proveedores import ErrorCredenciales, ErrorCuotaAgotada, ErrorProveedor, crear_cliente, obtener_proveedor
+from ..textos import N_, tr
 from . import composicion
 from .traductor_llm import TraduccionCancelada, TraductorRolLLM
 
 log = logging.getLogger("pylore.motor")
 
 ETAPAS = {
-    "Parse PDF and Create Intermediate Representation": "Leyendo el PDF",
-    "DetectScannedFile": "Comprobando si es escaneado",
-    "Parse Page Layout": "Analizando la maquetación",
-    "Parse Paragraphs": "Detectando párrafos",
-    "Parse Formulas and Styles": "Detectando estilos y fórmulas",
-    "Remove Char Descent": "Preparando texto",
-    "Automatic Term Extraction": "Extrayendo terminología",
-    "Translate Paragraphs": "Traduciendo",
-    "Typesetting": "Componiendo las páginas",
-    "Add Fonts": "Añadiendo fuentes",
-    "Generate drawing instructions": "Dibujando las páginas",
-    "Subset font": "Optimizando fuentes",
-    "Save PDF": "Guardando el PDF",
+    "Parse PDF and Create Intermediate Representation": N_("Leyendo el PDF"),
+    "DetectScannedFile": N_("Comprobando si es escaneado"),
+    "Parse Page Layout": N_("Analizando la maquetación"),
+    "Parse Paragraphs": N_("Detectando párrafos"),
+    "Parse Formulas and Styles": N_("Detectando estilos y fórmulas"),
+    "Remove Char Descent": N_("Preparando texto"),
+    "Automatic Term Extraction": N_("Extrayendo terminología"),
+    "Translate Paragraphs": N_("Traduciendo"),
+    "Typesetting": N_("Componiendo las páginas"),
+    "Add Fonts": N_("Añadiendo fuentes"),
+    "Generate drawing instructions": N_("Dibujando las páginas"),
+    "Subset font": N_("Optimizando fuentes"),
+    "Save PDF": N_("Guardando el PDF"),
 }
 
 
@@ -94,6 +95,7 @@ class Progreso:
     paginas_total: int = 0
     modelo: str = ""
     parcial: str | None = None  # PDF parcial actualizado
+    cambio_modelo: str = ""  # aviso de cambio a un modelo de respaldo (se guarda en los avisos del trabajo)
 
 
 @dataclass
@@ -177,7 +179,7 @@ class MotorBabelDOC:
         resultado = ResultadoTraduccion(pdf_original=pdf)
 
         if not pdfutil.es_pdf_valido(pdf):
-            raise ErrorTraduccion("El archivo no es un PDF válido o está protegido con contraseña.")
+            raise ErrorTraduccion(N_("El archivo no es un PDF válido o está protegido con contraseña."))
         total = pdfutil.numero_paginas(pdf)
         try:
             paginas = pdfutil.analizar_paginas(opciones.paginas, total)
@@ -200,7 +202,7 @@ class MotorBabelDOC:
                 resultado.verificacion = verificacion.verificar(pdf, resultado.mono, paginas, opciones.lang_in, opciones.lang_out)
             return resultado
 
-        aviso(Progreso("Preparando el motor", 1, mensaje="" if self.preparado else "La primera vez descarga ~300 MB de modelos."))
+        aviso(Progreso(N_("Preparando el motor"), 1, mensaje="" if self.preparado else N_("La primera vez descarga ~300 MB de modelos.")))
         self.preparar()
         t0 = time.monotonic()
 
@@ -233,13 +235,13 @@ class MotorBabelDOC:
             if opciones.ocr == "si" or (analisis.escaneado and opciones.ocr == "auto"):
                 pdf_ocr = cw / "preocr.pdf"
                 if not pdfutil.es_pdf_valido(pdf_ocr):
-                    aviso(Progreso("Reconociendo texto (OCR)", 2, mensaje="La primera vez puede tardar unos minutos."))
+                    aviso(Progreso(N_("Reconociendo texto (OCR)"), 2, mensaje=N_("La primera vez puede tardar unos minutos.")))
                     try:
                         procesadas = ocr.aplicar_ocr(pdf, pdf_ocr, paginas, parar)
                     except InterruptedError as exc:
                         raise Cancelado() from exc
                     if not procesadas and analisis.escaneado:
-                        raise ErrorTraduccion("El PDF parece escaneado y el OCR no ha encontrado texto legible.")
+                        raise ErrorTraduccion(N_("El PDF parece escaneado y el OCR no ha encontrado texto legible."))
                 pdf_a_traducir, usar_ocr = pdf_ocr, True
             elif analisis.escaneado:
                 log.warning("PDF escaneado y OCR desactivado: es probable que no se traduzca casi nada.")
@@ -249,7 +251,7 @@ class MotorBabelDOC:
             clientes = crear_cadena_clientes(ajustes)
             if not clientes:
                 raise ErrorTraduccion(
-                    "No hay ningún proveedor de IA con clave. Añade una clave en Ajustes → Proveedores de IA."
+                    N_("No hay ningún proveedor de IA con clave. Añade una clave en Ajustes → Proveedores de IA.")
                 )
             estado = {"modelo": TraductorRolLLM.etiqueta(clientes[0]), "mensaje": ""}
 
@@ -298,7 +300,7 @@ class MotorBabelDOC:
                     def aviso_tramo(etapa: str, pct: float, actual: int, total_etapa: int, k=k, tramo=tramo) -> None:
                         aviso(Progreso(
                             etapa, 3 + (k + pct / 100) / len(tramos) * 94, actual, total_etapa,
-                            mensaje=estado["mensaje"], tramo=k + 1, tramos=len(tramos),
+                            mensaje=estado["mensaje"], cambio_modelo=estado["mensaje"], tramo=k + 1, tramos=len(tramos),
                             paginas_hechas=sorted(traducidas), paginas_total=len(paginas), modelo=estado["modelo"],
                         ))
 
@@ -314,13 +316,13 @@ class MotorBabelDOC:
                     duales.append(dual_k)
                 composicion.componer_mono(pdf, traducidas, parcial)
                 aviso(Progreso(
-                    f"Tramo {k + 1} de {len(tramos)} terminado", 3 + (k + 1) / len(tramos) * 94,
-                    mensaje=estado["mensaje"], tramo=k + 1, tramos=len(tramos), paginas_hechas=sorted(traducidas),
+                    tr("Tramo {k} de {n} terminado", k=k + 1, n=len(tramos)), 3 + (k + 1) / len(tramos) * 94,
+                    mensaje=estado["mensaje"], cambio_modelo=estado["mensaje"], tramo=k + 1, tramos=len(tramos), paginas_hechas=sorted(traducidas),
                     paginas_total=len(paginas), modelo=estado["modelo"], parcial=str(parcial),
                 ))
 
             # --- Resultado final ---
-            aviso(Progreso("Guardando el resultado", 97, tramo=len(tramos), tramos=len(tramos),
+            aviso(Progreso(N_("Guardando el resultado"), 97, tramo=len(tramos), tramos=len(tramos),
                            paginas_hechas=sorted(traducidas), paginas_total=len(paginas), modelo=estado["modelo"]))
             destino_mono.parent.mkdir(parents=True, exist_ok=True)
             if quiere_mono:
@@ -330,7 +332,7 @@ class MotorBabelDOC:
                 composicion.concatenar(duales, destino_dual)
                 resultado.bilingue = destino_dual
 
-            aviso(Progreso("Verificando", 99, paginas_hechas=sorted(traducidas), paginas_total=len(paginas)))
+            aviso(Progreso(N_("Verificando"), 99, paginas_hechas=sorted(traducidas), paginas_total=len(paginas)))
             resultado.verificacion = verificacion.verificar(pdf, resultado.mono or parcial, paginas, lang_in, opciones.lang_out)
             resultado.segundos = time.monotonic() - t0
             resultado.metricas = traductor.metricas_completas() | {
@@ -446,15 +448,15 @@ class MotorBabelDOC:
             if error_evento:
                 texto = error_evento[0]
                 if "Scanned" in texto:
-                    raise ErrorTraduccion("El PDF parece escaneado. Activa el modo OCR y vuelve a intentarlo.", texto)
-                raise ErrorTraduccion("El motor de traducción ha encontrado un error. Los detalles están en el registro.", texto)
+                    raise ErrorTraduccion(N_("El PDF parece escaneado. Activa el modo OCR y vuelve a intentarlo."), texto)
+                raise ErrorTraduccion(N_("El motor de traducción ha encontrado un error. Los detalles están en el registro."), texto)
             if not finalizado:
-                raise ErrorTraduccion("La traducción se interrumpió sin terminar.")
+                raise ErrorTraduccion(N_("La traducción se interrumpió sin terminar."))
 
             mono = next(iter(sorted((salida / "salida").glob("*.mono.pdf"))), None)
             dual = next(iter(sorted((salida / "salida").glob("*.dual.pdf"))), None)
             if mono is None or (opciones.salida != "mono" and dual is None):
-                raise ErrorTraduccion("El motor terminó sin generar los PDF esperados.", f"Salida: {list((salida / 'salida').glob('*'))}")
+                raise ErrorTraduccion(N_("El motor terminó sin generar los PDF esperados."), f"Salida: {list((salida / 'salida').glob('*'))}")
             # Se mueven al final y por orden: un tramo solo cuenta como hecho si su mono existe.
             if dual is not None:
                 shutil.move(str(dual), cw / f"tramo{k:04d}-dual.pdf")

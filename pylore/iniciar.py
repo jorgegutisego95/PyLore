@@ -23,6 +23,7 @@ import webbrowser
 from pathlib import Path
 
 from . import ID_APP, NOMBRE_APP, __version__, registro, rutas
+from .textos import tr
 
 log = logging.getLogger("pylore.iniciar")
 
@@ -138,7 +139,7 @@ def main(abrir_navegador: bool = True, ventana: bool = True) -> int:
     gestor = GestorTrabajos()
     gestor.al_terminar.append(
         lambda t: _notificar_sistema(
-            f"PyLore: «{t.nombre}»", t.mensaje or {"terminado": "Traducción terminada."}.get(t.estado.value, t.estado.value)
+            f"PyLore: «{t.nombre}»", t.mensaje or (tr("Traducción terminada.") if t.estado.value == "terminado" else t.estado.value)
         )
     )
     gestor.iniciar()
@@ -203,7 +204,7 @@ def _abrir_ventana(url: str, app, gestor) -> None:
     def al_cerrar() -> bool:
         if gestor.ocupado():
             return bool(ventana.create_confirmation_dialog(
-                "Cerrar PyLore", "Hay traducciones en marcha. Se reanudarán donde se quedaron la próxima vez que abras PyLore. ¿Cerrar?"
+                tr("Cerrar PyLore"), tr("Hay traducciones en marcha. Se reanudarán donde se quedaron la próxima vez que abras PyLore. ¿Cerrar?")
             ))
         return True
 

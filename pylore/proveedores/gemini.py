@@ -11,6 +11,7 @@ import logging
 import re
 
 from .. import registro
+from ..textos import N_, tr
 from .base import (
     ClienteLLM,
     Credenciales,
@@ -47,22 +48,21 @@ def _mensaje_cuota_diaria(detalle: str) -> str:
     limite = re.search(r'"quotaValue": "(\d+)"', detalle)
     modelo = re.search(r'"model": "([^"]+)"', detalle)
     if re.search(r"limit: 0\b", detalle) or (limite and limite.group(1) == "0"):
-        nombre = f"«{modelo.group(1)}» " if modelo else ""
-        return (
-            f"El modelo {nombre}no está incluido en tu plan de la API (cuota 0). "
-            "Elige otro modelo en Ajustes o activa la facturación en Google AI Studio."
+        return tr(
+            "El modelo «{modelo}» no está incluido en tu plan de la API (cuota 0). "
+            "Elige otro modelo en Ajustes o activa la facturación en Google AI Studio.",
+            modelo=modelo.group(1) if modelo else "?",
         )
     espera = _espera_sugerida(detalle)
-    partes = ["Se ha agotado la cuota diaria de la API"]
-    if modelo:
-        partes.append(f" para «{modelo.group(1)}»")
+    partes = [tr("Se ha agotado la cuota diaria de la API para «{modelo}».", modelo=modelo.group(1)) if modelo
+              else tr("Se ha agotado la cuota diaria de la API.")]
     if limite:
-        partes.append(f" ({limite.group(1)} peticiones al día en tu plan)")
-    partes.append(". Lo ya traducido queda guardado en caché y no se volverá a pagar.")
+        partes.append(tr("Tu plan permite {n} peticiones al día.", n=limite.group(1)))
+    partes.append(tr("Lo ya traducido queda guardado en caché y no se volverá a pagar."))
     if espera:
-        partes.append(f" La cuota se renueva en unas {max(1, round(espera / 3600))} h;")
-    partes.append(" mientras tanto puedes elegir otro modelo en Ajustes.")
-    return "".join(partes)
+        partes.append(tr("La cuota se renueva en unas {horas} h.", horas=max(1, round(espera / 3600))))
+    partes.append(tr("Mientras tanto puedes elegir otro modelo en Ajustes."))
+    return " ".join(partes)
 
 
 def traducir_error(exc: Exception) -> ErrorProveedor:
@@ -87,7 +87,7 @@ def traducir_error(exc: Exception) -> ErrorProveedor:
         if codigo in (500, 502, 503, 504) or codigo >= 500:
             return ErrorServicio(detalle)
         if codigo == 404:
-            return ErrorPeticion(detalle, "El modelo indicado no existe o tu clave no tiene acceso a él. Revisa Ajustes.")
+            return ErrorPeticion(detalle, N_("El modelo indicado no existe o tu clave no tiene acceso a él. Revisa Ajustes."))
         return ErrorPeticion(detalle)
     # Errores de red (httpx) y tiempos de espera.
     nombre = type(exc).__name__
@@ -153,15 +153,15 @@ class ProveedorGeminiApiKey(Proveedor):
         niveles_razonamiento=("low", "medium", "high", "xhigh"),
         modelo_recomendado="gemini-4-hydrogen",
         url_claves="https://aistudio.google.com/apikey",
-        pista_clave="Empieza por «AIza…»",
-        ayuda="Crea una clave en Google AI Studio. Para manuales largos activa la facturación del proyecto de la clave.",
+        pista_clave=N_("Empieza por «AIza…»"),
+        ayuda=N_("Crea una clave en Google AI Studio. Para manuales largos activa la facturación del proyecto de la clave."),
     )
 
     def crear_cliente(
         self, credenciales: Credenciales, modelo: str, nivel_razonamiento: str | None, timeout_s: int = 120
     ) -> ClienteLLM:
         if not credenciales or not credenciales.secreto:
-            raise ErrorCredenciales("Falta la clave de Gemini")
+            raise ErrorCredenciales(N_("Falta la clave de Gemini"))
         return ClienteGemini(credenciales.secreto.revelar(), modelo, self.nivel_admitido(nivel_razonamiento), timeout_s)
 
     def listar_modelos(self, credenciales: Credenciales) -> list[str]:

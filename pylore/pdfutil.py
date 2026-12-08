@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pymupdf
 
+from .textos import tr
+
 # Palabras muy frecuentes por idioma (para detectar el idioma de origen y texto sin traducir).
 PALABRAS_FRECUENTES: dict[str, frozenset[str]] = {
     "en": frozenset(
@@ -95,22 +97,22 @@ def analizar_paginas(especificacion: str | None, total: int) -> list[int]:
         if not trozo:
             continue
         if not re.fullmatch(r"\d*-?\d*", trozo) or trozo == "-":
-            raise ValueError(f"Rango de páginas no válido: «{trozo}». Usa algo como 1-3,5,8-10.")
+            raise ValueError(tr("Rango de páginas no válido: «{rango}». Usa algo como 1-3,5,8-10.", rango=trozo))
         if "-" in trozo:
             ini_s, fin_s = trozo.split("-", 1)
             ini = int(ini_s) if ini_s else 1
             fin = int(fin_s) if fin_s else total
             if ini < 1 or fin < ini:
-                raise ValueError(f"Rango de páginas no válido: «{trozo}».")
+                raise ValueError(tr("Rango de páginas no válido: «{rango}».", rango=trozo))
             elegidas.update(range(ini, min(fin, total) + 1))
         else:
             n = int(trozo)
             if n < 1:
-                raise ValueError(f"Número de página no válido: «{trozo}».")
+                raise ValueError(tr("Número de página no válido: «{n}».", n=trozo))
             if n <= total:
                 elegidas.add(n)
     if not elegidas:
-        raise ValueError(f"El rango «{especificacion}» no coincide con ninguna página (el PDF tiene {total}).")
+        raise ValueError(tr("El rango «{rango}» no coincide con ninguna página (el PDF tiene {total}).", rango=especificacion, total=total))
     return sorted(elegidas)
 
 

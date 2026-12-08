@@ -16,6 +16,7 @@ import logging
 import re
 
 from .. import registro
+from ..textos import N_
 from .base import (
     ClienteLLM,
     Credenciales,
@@ -58,13 +59,13 @@ def traducir_error(exc: Exception) -> ErrorProveedor:
     if isinstance(exc, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
         return ErrorCredenciales(detalle)
     if isinstance(exc, anthropic.NotFoundError):
-        return ErrorPeticion(detalle, "El modelo indicado no existe o tu clave no tiene acceso a él. Revisa Ajustes.")
+        return ErrorPeticion(detalle, N_("El modelo indicado no existe o tu clave no tiene acceso a él. Revisa Ajustes."))
     if isinstance(exc, anthropic.BadRequestError):
         if "credit balance" in detalle.lower() or "billing" in detalle.lower():
             return ErrorCuotaAgotada(
                 detalle,
-                "Tu cuenta de Anthropic no tiene saldo suficiente. Recarga créditos en la Claude Console "
-                "o elige otro modelo en Ajustes.",
+                N_("Tu cuenta de Anthropic no tiene saldo suficiente. Recarga créditos en la Claude Console "
+                "o elige otro modelo en Ajustes."),
             )
         return ErrorPeticion(detalle)
     if isinstance(exc, (anthropic.APITimeoutError, anthropic.APIConnectionError)):
@@ -131,10 +132,10 @@ class ProveedorAnthropic(Proveedor):
         niveles_razonamiento=("low", "medium", "high", "xhigh"),
         modelo_recomendado=MODELO_RECOMENDADO,
         url_claves="https://platform.claude.com/settings/keys",
-        pista_clave="Empieza por «sk-ant-…»",
+        pista_clave=N_("Empieza por «sk-ant-…»"),
         ayuda=(
-            "Crea una clave en la Claude Console. La API se paga aparte de la suscripción de Claude.ai: "
-            "necesitas créditos en la Console."
+            N_("Crea una clave en la Claude Console. La API se paga aparte de la suscripción de Claude.ai: "
+            "necesitas créditos en la Console.")
         ),
     )
 
@@ -142,7 +143,7 @@ class ProveedorAnthropic(Proveedor):
         self, credenciales: Credenciales, modelo: str, nivel_razonamiento: str | None, timeout_s: int = 120
     ) -> ClienteLLM:
         if not credenciales or not credenciales.secreto:
-            raise ErrorCredenciales("Falta la clave de Anthropic")
+            raise ErrorCredenciales(N_("Falta la clave de Anthropic"))
         return ClienteAnthropic(credenciales.secreto.revelar(), modelo, self.nivel_admitido(nivel_razonamiento), timeout_s)
 
     def listar_modelos(self, credenciales: Credenciales) -> list[str]:

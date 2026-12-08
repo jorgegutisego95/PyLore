@@ -8,6 +8,11 @@
   línea de comandos.
 - Glosario por idioma de destino (tercera columna opcional `idioma`; sin ella, español).
 - README en inglés (`README.md`) y en español (`README.es.md`) con selector de idioma.
+- **Interfaz en inglés**: selector ES/EN en la cabecera (por defecto, el idioma del sistema). Un
+  único catálogo (`pylore/recursos/i18n/en.json`) traduce la interfaz y los mensajes del servidor;
+  `empaquetado/extraer_textos.py` y una prueba avisan si falta algún texto por traducir.
+- Si una petición conjunta falla por un error pasajero (servicio saturado, respuesta cortada), se
+  reenvía cada lote por separado en lugar de que BabelDOC lo retraduzca párrafo a párrafo.
 
 ### Corregido
 - El botón de tema alterna siempre entre claro y oscuro (antes, uno de cada tres clics no cambiaba nada).

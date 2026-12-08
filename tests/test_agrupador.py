@@ -205,3 +205,24 @@ def test_lotes_escalonados_como_los_entrega_babeldoc():
     for h in hilos:
         h.join(10)
     assert len(resultados) == 6 and len(enviados) == 1
+
+
+def test_fallo_pasajero_de_la_conjunta_reenvia_por_separado():
+    """Un 503 que agota los reintentos en la petición conjunta no debe llegar a BabelDOC (que
+    retraduciría párrafo a párrafo): se reenvía cada lote por separado."""
+    from pylore.proveedores.base import ErrorServicio
+
+    enviados = []
+
+    def enviar(p):
+        enviados.append(p)
+        if len(enviados) == 1:
+            raise ErrorServicio("503 UNAVAILABLE high demand")
+        return traducir_eco(p)
+
+    agrupador = AgrupadorLotes(enviar, max_lotes=8, ventana=2.0)
+    prompts = [prompt_babeldoc([f"Frase {i}"]) for i in range(4)]
+    resultados, errores = lanzar_a_la_vez(agrupador, prompts)
+    assert errores == [None] * 4
+    assert len(enviados) == 5 and set(enviados[1:]) == set(prompts)
+    assert json.loads(resultados[3]) == [{"id": 0, "output": "ES Frase 3"}]

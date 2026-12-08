@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import config, pdfutil, rutas
 from .motor.babeldoc_motor import Cancelado, ErrorCuota, ErrorTraduccion, OpcionesTraduccion, Progreso, motor
+from .textos import N_, tr
 
 log = logging.getLogger("pylore.trabajos")
 
@@ -55,7 +56,7 @@ class Trabajo:
     inicio: float | None = None
     fin: float | None = None
     porcentaje: float = 0.0
-    etapa: str = "En cola"
+    etapa: str = N_("En cola")
     etapa_actual: int = 0
     etapa_total: int = 0
     segundos_restantes: float | None = None
@@ -160,7 +161,7 @@ class GestorTrabajos:
             if t.estado in ESTADOS_FINALES:
                 continue
             if t.estado != Estado.ESPERANDO_CUOTA:
-                t.estado, t.etapa = Estado.EN_COLA, "En cola (se reanuda donde se quedó)"
+                t.estado, t.etapa = Estado.EN_COLA, N_("En cola (se reanuda donde se quedó)")
             self._trabajos[t.id] = t
             self._orden.append(t.id)
             self._cancelaciones[t.id] = threading.Event()
@@ -251,9 +252,9 @@ class GestorTrabajos:
                 return False
             self._cancelaciones[id_trabajo].set()
             if t.estado in (Estado.EN_COLA, Estado.ESPERANDO_CUOTA):
-                self._finalizar(t, Estado.CANCELADO, "Cancelado. Lo ya traducido se conserva si lo reintentas.")
+                self._finalizar(t, Estado.CANCELADO, N_("Cancelado. Lo ya traducido se conserva si lo reintentas."))
             else:
-                t.etapa = "Cancelando…"
+                t.etapa = N_("Cancelando…")
                 self._tocar()
             return True
 
@@ -270,7 +271,7 @@ class GestorTrabajos:
                 self._orden.append(t.id)
             if t.estado not in ESTADOS_FINALES and t.estado != Estado.ESPERANDO_CUOTA:
                 return t
-            t.estado, t.etapa, t.mensaje, t.fin, t.reanudar_en = Estado.EN_COLA, "En cola", "", None, None
+            t.estado, t.etapa, t.mensaje, t.fin, t.reanudar_en = Estado.EN_COLA, N_("En cola"), "", None, None
             t.porcentaje, t.segundos_restantes = 0.0, None
             self._cancelaciones[t.id] = threading.Event()
             self._guardar_cola()
@@ -408,7 +409,7 @@ class GestorTrabajos:
         parar = self._cancelaciones[t.id]
         estimador = EstimadorTiempo()
         with self._lock:
-            t.estado, t.inicio, t.etapa, t.mensaje, t.reanudar_en = Estado.TRADUCIENDO, t.inicio or time.time(), "Empezando", "", None
+            t.estado, t.inicio, t.etapa, t.mensaje, t.reanudar_en = Estado.TRADUCIENDO, t.inicio or time.time(), N_("Empezando"), "", None
             self._guardar_cola()
             self._tocar()
 
@@ -430,9 +431,9 @@ class GestorTrabajos:
                     t.parcial = p.parcial
                 if p.mensaje:
                     t.mensaje = p.mensaje
-                    if p.mensaje not in t.avisos and "continúa con" in p.mensaje:
-                        t.avisos.append(p.mensaje)
-                if p.etapa == "Verificando":
+                if p.cambio_modelo and p.cambio_modelo not in t.avisos:
+                    t.avisos.append(p.cambio_modelo)
+                if p.etapa == N_("Verificando"):
                     t.estado = Estado.VERIFICANDO
                 t.segundos_restantes = estimador.actualizar(t.porcentaje)
                 self._tocar()
@@ -444,17 +445,17 @@ class GestorTrabajos:
             )
         except Cancelado:
             with self._lock:
-                self._finalizar(t, Estado.CANCELADO, "Traducción cancelada. Lo ya traducido se conserva si lo reintentas.")
+                self._finalizar(t, Estado.CANCELADO, N_("Traducción cancelada. Lo ya traducido se conserva si lo reintentas."))
             return
         except ErrorCuota as exc:
             with self._lock:
                 if ajustes.al_agotar_cuota == "esperar" and not exc.permanente:
                     espera = (exc.espera or ESPERA_CUOTA_POR_DEFECTO) + 60
                     t.estado, t.reanudar_en = Estado.ESPERANDO_CUOTA, time.time() + espera
-                    t.etapa = "Esperando a que se renueve la cuota"
+                    t.etapa = N_("Esperando a que se renueve la cuota")
                     t.mensaje = (
-                        "Se ha agotado la cuota de todos los modelos configurados. Lo traducido está guardado y "
-                        "la traducción seguirá sola cuando se renueve (deja el programa abierto) o al pulsar «Reanudar ahora»."
+                        N_("Se ha agotado la cuota de todos los modelos configurados. Lo traducido está guardado y "
+                        "la traducción seguirá sola cuando se renueve (deja el programa abierto) o al pulsar «Reanudar ahora».")
                     )
                     t.segundos_restantes = None
                     log.warning("Trabajo %s en espera de cuota durante %.0f s.", t.id, espera)
@@ -471,7 +472,7 @@ class GestorTrabajos:
         except Exception:  # noqa: BLE001 - el usuario ve un mensaje amable; el detalle va al .log
             log.exception("Error inesperado traduciendo %s", t.pdf)
             with self._lock:
-                self._finalizar(t, Estado.ERROR, "Ha ocurrido un error inesperado. Los detalles están en el registro técnico.")
+                self._finalizar(t, Estado.ERROR, N_("Ha ocurrido un error inesperado. Los detalles están en el registro técnico."))
             return
 
         with self._lock:
@@ -485,10 +486,10 @@ class GestorTrabajos:
                 if aviso not in t.avisos:
                     t.avisos.append(aviso)
             if res.omitido:
-                mensaje = "Ya estaba traducido: se reutiliza el resultado anterior."
+                mensaje = N_("Ya estaba traducido: se reutiliza el resultado anterior.")
             elif res.verificacion and res.verificacion.estado != "ok":
                 n = len(res.verificacion.sospechosas)
-                mensaje = f"Traducido. Revisa {n} página(s) marcadas en la verificación." if n else "Traducido con avisos."
+                mensaje = tr("Traducido. Revisa {n} página(s) marcadas en la verificación.", n=n) if n else tr("Traducido con avisos.")
             else:
-                mensaje = "Traducción completa y verificada."
+                mensaje = N_("Traducción completa y verificada.")
             self._finalizar(t, Estado.TERMINADO, mensaje)

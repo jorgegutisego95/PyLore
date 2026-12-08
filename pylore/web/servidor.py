@@ -24,14 +24,15 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import ID_APP, NOMBRE_APP, __version__, config, idiomas, pdfutil, rutas
+from .. import ID_APP, NOMBRE_APP, __version__, config, credenciales, idiomas, pdfutil, rutas, textos
+from .. import glosario as glosario_mod
 from ..motor.babeldoc_motor import OpcionesTraduccion
-from .. import credenciales, glosario as glosario_mod
 from ..proveedores import ErrorProveedor, crear_cliente, listar_modelos, obtener_proveedor, proveedores_disponibles
 from ..proveedores.base import Credenciales, Secreto, TipoCredencial
+from ..textos import N_, tr
 from ..trabajos import GestorTrabajos
 
 log = logging.getLogger("pylore.web")
@@ -42,20 +43,20 @@ CABECERA_CSRF = "x-pylore"
 def _opciones(datos: dict) -> OpcionesTraduccion:
     salida = datos.get("salida", "ambas")
     if salida not in ("mono", "bilingue", "ambas"):
-        raise HTTPException(400, "Tipo de salida no válido.")
+        raise HTTPException(400, N_("Tipo de salida no válido."))
     ocr = datos.get("ocr", "auto")
     if ocr not in ("auto", "si", "no"):
-        raise HTTPException(400, "Modo OCR no válido.")
+        raise HTTPException(400, N_("Modo OCR no válido."))
     lang = (datos.get("lang_in") or "auto").strip().lower()
     if not re.fullmatch(r"auto|[a-z]{2,3}(-[a-z]{2,4})?", lang):
-        raise HTTPException(400, "Código de idioma no válido.")
+        raise HTTPException(400, N_("Código de idioma no válido."))
     try:
         destino = idiomas.destino(datos.get("lang_out")).codigo
     except ValueError as exc:
-        raise HTTPException(400, "Idioma de destino no admitido.") from exc
+        raise HTTPException(400, N_("Idioma de destino no admitido.")) from exc
     paginas = (datos.get("paginas") or "").strip() or None
     if paginas and not re.fullmatch(r"[\d,\- ]+", paginas):
-        raise HTTPException(400, "El rango de páginas solo puede tener números, comas y guiones (p. ej. 1-3,5).")
+        raise HTTPException(400, N_("El rango de páginas solo puede tener números, comas y guiones (p. ej. 1-3,5)."))
     return OpcionesTraduccion(
         lang_in=lang,
         lang_out=destino,
@@ -86,7 +87,7 @@ def _guardar_subida(subida: UploadFile, carpeta: Path) -> Path:
             if primero and not trozo.startswith(b"%PDF"):
                 fh.close()
                 temporal.unlink(missing_ok=True)
-                raise HTTPException(400, f"«{subida.filename}» no es un PDF.")
+                raise HTTPException(400, tr("«{nombre}» no es un PDF.", nombre=subida.filename))
             primero = False
             h.update(trozo)
             fh.write(trozo)
@@ -146,14 +147,15 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     app.state.dialogo_guardar = None  # en la ventana propia: función (nombre) -> ruta elegida o None
     app.state.al_apagar = None  # en la ventana propia: cierra la ventana
     cache_paginas: dict[tuple, bytes] = {}
+    textos.fijar_idioma(config.cargar_ajustes().idioma_interfaz)
     hosts_validos = {f"127.0.0.1:{puerto}", f"localhost:{puerto}", "127.0.0.1", "localhost", "testserver"}
 
     @app.middleware("http")
     async def seguridad(request: Request, call_next):
         if request.headers.get("host", "") not in hosts_validos:
-            return JSONResponse({"detail": "Host no permitido."}, status_code=403)
+            return JSONResponse({"detail": tr("Host no permitido.")}, status_code=403)
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get(CABECERA_CSRF) != "1":
-            return JSONResponse({"detail": "Petición no permitida."}, status_code=403)
+            return JSONResponse({"detail": tr("Petición no permitida.")}, status_code=403)
         respuesta = await call_next(request)
         respuesta.headers["X-Content-Type-Options"] = "nosniff"
         respuesta.headers.setdefault("Cache-Control", "no-store")
@@ -162,7 +164,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     @app.exception_handler(Exception)
     async def error_inesperado(_request: Request, exc: Exception):
         log.exception("Error en la interfaz web: %s", exc)
-        return JSONResponse({"detail": "Ha ocurrido un error inesperado. Los detalles están en el registro."}, status_code=500)
+        return JSONResponse({"detail": tr("Ha ocurrido un error inesperado. Los detalles están en el registro.")}, status_code=500)
 
     estaticos = rutas.recurso("web", "estatico")
     app.mount("/estatico", StaticFiles(directory=str(estaticos)), name="estatico")
@@ -170,6 +172,19 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     @app.get("/")
     def inicio():
         return FileResponse(estaticos / "index.html")
+
+    @app.get("/api/i18n.js")
+    def textos_interfaz():
+        """Idioma y catálogo de la interfaz, como script: se carga antes que app.js (sin parpadeo)."""
+        idioma = textos.idioma_actual()
+        cuerpo = (f"window.PYLORE_IDIOMA={json.dumps(idioma)};"
+                  f"window.PYLORE_TEXTOS={json.dumps(textos.catalogo(idioma), ensure_ascii=False)};")
+        return Response(cuerpo, media_type="application/javascript", headers={"Cache-Control": "no-store"})
+
+    @app.exception_handler(HTTPException)
+    async def error_traducido(request: Request, exc: HTTPException):
+        detalle = tr(exc.detail) if isinstance(exc.detail, str) else exc.detail
+        return JSONResponse({"detail": detalle}, status_code=exc.status_code, headers=exc.headers)
 
     @app.get("/api/salud")
     def salud():
@@ -222,7 +237,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             ruta = _guardar_subida(a, rutas.carpeta_biblioteca())
             anadidos.append(gestor.anadir(ruta, opts).id)
         if not anadidos:
-            raise HTTPException(400, "No se ha recibido ningún PDF.")
+            raise HTTPException(400, N_("No se ha recibido ningún PDF."))
         return {"anadidos": anadidos}
 
     @app.post("/api/traducir-rutas")
@@ -231,7 +246,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         opts = _opciones(datos.get("opciones", {}))
         pdfs = recoger_pdfs(list(datos.get("rutas", [])), bool(datos.get("recursivo", False)))
         if not pdfs:
-            raise HTTPException(400, "No se han encontrado PDFs en lo que has elegido.")
+            raise HTTPException(400, N_("No se han encontrado PDFs en lo que has elegido."))
         return {"anadidos": [gestor.anadir(p, opts).id for p in pdfs]}
 
     @app.get("/api/explorar")
@@ -242,7 +257,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             ruta = str(Path.home())
         p = Path(ruta).expanduser()
         if not p.is_dir():
-            raise HTTPException(404, "Esa carpeta no existe.")
+            raise HTTPException(404, N_("Esa carpeta no existe."))
         entradas = []
         try:
             for x in sorted(p.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower())):
@@ -256,14 +271,14 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
                 except OSError:
                     continue
         except PermissionError as exc:
-            raise HTTPException(403, "No tienes permiso para abrir esa carpeta.") from exc
+            raise HTTPException(403, N_("No tienes permiso para abrir esa carpeta.")) from exc
         padre = str(p.parent) if p.parent != p else ("" if sys.platform.startswith("win") else None)
         return {"ruta": str(p), "padre": padre, "entradas": entradas, "inicio": str(Path.home())}
 
     @app.post("/api/trabajos/{id_trabajo}/cancelar")
     def cancelar(id_trabajo: str):
         if not gestor.cancelar(id_trabajo):
-            raise HTTPException(409, "Ese trabajo ya no se puede cancelar.")
+            raise HTTPException(409, N_("Ese trabajo ya no se puede cancelar."))
         return {"ok": True}
 
     @app.delete("/api/trabajos/{id_trabajo}")
@@ -274,10 +289,10 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     def _ruta_resultado(id_trabajo: str, tipo: str) -> Path:
         t = gestor.buscar_en_historial(id_trabajo)
         if not t:
-            raise HTTPException(404, "No se encuentra ese trabajo.")
+            raise HTTPException(404, N_("No se encuentra ese trabajo."))
         valor = {"mono": t.get("mono"), "bilingue": t.get("bilingue"), "original": t.get("pdf")}.get(tipo)
         if not valor or not Path(valor).is_file():
-            raise HTTPException(404, "El archivo ya no existe (¿se ha movido o borrado?).")
+            raise HTTPException(404, N_("El archivo ya no existe (¿se ha movido o borrado?)."))
         return Path(valor)
 
     @app.get("/api/trabajos/{id_trabajo}/descargar/{tipo}")
@@ -294,7 +309,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     def abrir_carpeta(id_trabajo: str):
         t = gestor.buscar_en_historial(id_trabajo)
         if not t:
-            raise HTTPException(404, "No se encuentra ese trabajo.")
+            raise HTTPException(404, N_("No se encuentra ese trabajo."))
         carpeta = Path(t.get("mono") or t.get("bilingue") or t["pdf"]).parent
         if not carpeta.is_dir():
             carpeta = Path(t["pdf"]).parent
@@ -302,7 +317,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             _abrir_en_sistema(carpeta)
         except OSError as exc:
             log.warning("No se pudo abrir la carpeta %s: %s", carpeta, exc)
-            raise HTTPException(500, f"No se pudo abrir la carpeta. Está en: {carpeta}") from exc
+            raise HTTPException(500, tr("No se pudo abrir la carpeta. Está en: {ruta}", ruta=carpeta)) from exc
         return {"ok": True, "carpeta": str(carpeta)}
 
     @app.get("/api/historial")
@@ -330,12 +345,15 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             config.guardar_ajustes(nuevos)
         except (TypeError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
+        textos.fijar_idioma(nuevos.idioma_interfaz)
         return asdict(nuevos)
 
     @app.post("/api/ajustes/restablecer")
     def restablecer_ajustes():
         config.ruta_ajustes().unlink(missing_ok=True)
-        return asdict(config.cargar_ajustes())
+        ajustes = config.cargar_ajustes()
+        textos.fijar_idioma(ajustes.idioma_interfaz)
+        return asdict(ajustes)
 
     @app.post("/api/ajustes/probar")
     async def probar_conexion(request: Request):
@@ -351,7 +369,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             return {"ok": False, "mensaje": exc.mensaje_usuario}
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"ok": True, "mensaje": f"Conexión correcta con {modelo} ({time.monotonic() - t0:.1f} s).", "respuesta": r.texto[:40]}
+        return {"ok": True, "mensaje": tr("Conexión correcta con {modelo} ({s} s).", modelo=modelo, s=f"{time.monotonic() - t0:.1f}"), "respuesta": r.texto[:40]}
 
     # --- Proveedores y claves ---------------------------------------------------------
     @app.get("/api/proveedores")
@@ -370,14 +388,14 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         prov = _proveedor_o_404(id_proveedor)
         clave = str((await request.json()).get("clave", "")).strip()
         if not clave or len(clave) > 400 or any(c.isspace() for c in clave):
-            raise HTTPException(400, "Pega la clave completa, sin espacios.")
+            raise HTTPException(400, N_("Pega la clave completa, sin espacios."))
         try:
             modelos = prov.listar_modelos(Credenciales(prov.info.id, TipoCredencial.API_KEY, Secreto(clave)))
         except ErrorProveedor as exc:
             log.warning("Clave rechazada para %s: %s", id_proveedor, type(exc).__name__)
             mensaje = exc.mensaje_usuario
             if type(exc).__name__ == "ErrorCredenciales":
-                mensaje = "La clave no es válida. Comprueba que la has copiado entera y que está activa."
+                mensaje = N_("La clave no es válida. Comprueba que la has copiado entera y que está activa.")
             return JSONResponse({"ok": False, "mensaje": mensaje}, status_code=400)
         donde = credenciales.guardar(prov.info.id, clave)
         return {"ok": True, "donde": donde, "modelos": modelos, "recomendado": prov.info.modelo_recomendado}
@@ -405,7 +423,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             "https://aistudio.google.com/usage", "https://platform.openai.com/usage", "https://platform.claude.com/usage",
         }
         if url not in permitidas:
-            raise HTTPException(400, "Enlace no permitido.")
+            raise HTTPException(400, N_("Enlace no permitido."))
         import webbrowser
 
         webbrowser.open(url)
@@ -415,13 +433,13 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     @app.post("/api/trabajos/{id_trabajo}/reintentar")
     def reintentar(id_trabajo: str):
         if gestor.reintentar(id_trabajo) is None:
-            raise HTTPException(404, "No se encuentra ese trabajo.")
+            raise HTTPException(404, N_("No se encuentra ese trabajo."))
         return {"ok": True}
 
     @app.post("/api/trabajos/{id_trabajo}/reanudar")
     def reanudar(id_trabajo: str):
         if not gestor.reanudar_ahora(id_trabajo):
-            raise HTTPException(409, "Ese trabajo no está esperando cuota.")
+            raise HTTPException(409, N_("Ese trabajo no está esperando cuota."))
         return {"ok": True}
 
     @app.post("/api/trabajos/{id_trabajo}/mover")
@@ -444,7 +462,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     def guardar_como(id_trabajo: str, tipo: str):
         """Ventana propia: diálogo nativo «Guardar como» (en el navegador se usa la descarga normal)."""
         if app.state.dialogo_guardar is None:
-            raise HTTPException(409, "Solo disponible en la ventana de PyLore.")
+            raise HTTPException(409, N_("Solo disponible en la ventana de PyLore."))
         origen = _ruta_resultado(id_trabajo, tipo)
         destino = app.state.dialogo_guardar(origen.name)
         if not destino:
@@ -456,7 +474,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     def _fuentes_vista(id_trabajo: str) -> tuple[Path, Path | None, list[int], dict]:
         t = gestor.buscar_en_historial(id_trabajo)
         if not t:
-            raise HTTPException(404, "No se encuentra ese trabajo.")
+            raise HTTPException(404, N_("No se encuentra ese trabajo."))
         original = Path(t["pdf"])
         traducido = next((Path(v) for v in (t.get("mono"), t.get("parcial")) if v and Path(v).is_file()), None)
         hechas = list(t.get("paginas_hechas") or [])
@@ -472,7 +490,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     def vista(id_trabajo: str):
         original, traducido, hechas, t = _fuentes_vista(id_trabajo)
         if not original.is_file():
-            raise HTTPException(404, "El PDF original ya no existe.")
+            raise HTTPException(404, N_("El PDF original ya no existe."))
         return {
             "nombre": t.get("nombre"),
             "paginas_documento": pdfutil.numero_paginas(original),
@@ -490,7 +508,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         original, traducido, hechas, _t = _fuentes_vista(id_trabajo)
         if lado == "traducido":
             if traducido is None or numero not in hechas:
-                raise HTTPException(404, "Esta página aún no está traducida.")
+                raise HTTPException(404, N_("Esta página aún no está traducida."))
             fuente = traducido
         else:
             fuente = original
@@ -499,7 +517,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         if clave not in cache_paginas:
             with pymupdf.open(fuente) as doc:
                 if not 1 <= numero <= doc.page_count:
-                    raise HTTPException(404, "Esa página no existe.")
+                    raise HTTPException(404, N_("Esa página no existe."))
                 pag = doc[numero - 1]
                 escala = ancho / pag.rect.width
                 cache_paginas[clave] = pag.get_pixmap(matrix=pymupdf.Matrix(escala, escala), alpha=False).tobytes("png")
@@ -550,5 +568,5 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
 def comprobar_espacio(carpeta: Path, minimo_gb: float = 3.0) -> str | None:
     libre = shutil.disk_usage(carpeta).free / 1024**3
     if libre < minimo_gb:
-        return f"Queda poco espacio en disco ({libre:.1f} GB). La traducción necesita al menos {minimo_gb:.0f} GB libres."
+        return tr("Queda poco espacio en disco ({libre} GB). La traducción necesita al menos {minimo} GB libres.", libre=f"{libre:.1f}", minimo=f"{minimo_gb:.0f}")
     return None

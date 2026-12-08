@@ -51,6 +51,8 @@
 - **Glosario editable** desde la interfaz, con términos por idioma de destino.
 - **OCR local** (RapidOCR) para PDF escaneados, sin enviar imágenes a internet.
 - **Claves en el llavero del sistema** (Credential Manager en Windows, GNOME Keyring o KWallet en Linux). Nunca se muestran ni se escriben en el registro.
+- **Interfaz en español o en inglés**, con un selector arriba a la derecha (por defecto, el idioma del sistema).
+- **Consumo bajo:** los párrafos se agrupan en el menor número de peticiones posible y el razonamiento es bajo, así los planes gratuitos dan para mucho más (10 páginas: de 71 a 18 peticiones).
 - **Aplicación de escritorio** con ventana propia, instalador para Windows y AppImage para Linux.
 
 ## Idiomas
@@ -70,7 +72,6 @@
 - Los PDF traducidos se guardan con el código del idioma en el nombre: `Manual-es.pdf`, `Manual-pt-br-bilingue.pdf`, `Manual-ja.pdf`…
 - Para chino, japonés y coreano se usan automáticamente tipografías CJK.
 - Los idiomas que se escriben de derecha a izquierda (árabe, hebreo…) aún no están disponibles porque el motor de maquetación no los compone bien.
-- La interfaz de PyLore está en español.
 
 ## Capturas
 

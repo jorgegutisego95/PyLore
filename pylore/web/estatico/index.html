@@ -18,6 +18,9 @@
   </div>
   <div class="cabecera-derecha">
     <div id="estado-conexion" class="estado-conexion" role="status"></div>
+    <select id="idioma-interfaz" class="selector-idioma" translate="no" aria-label="Idioma de la interfaz / Interface language" title="Idioma de la interfaz / Interface language">
+      <option value="es">ES · Español</option><option value="en">EN · English</option>
+    </select>
     <button id="boton-tema" class="boton-icono" title="Cambiar entre modo claro y oscuro" aria-label="Cambiar entre modo claro y oscuro">🌓</button>
   </div>
 </header>
@@ -45,9 +48,9 @@
           <p class="tenue">o pulsa para elegirlos (puedes elegir varios)</p>
           <input id="entrada-archivos" type="file" accept="application/pdf,.pdf" multiple hidden>
         </div>
-        <p class="tenue pequeno">Se guardan en <span id="ruta-biblioteca" class="ruta"></span> y la traducción en su subcarpeta <em>traducidos</em>.</p>
+        <p class="tenue pequeno">Se guardan en <span id="ruta-biblioteca" class="ruta" translate="no"></span> y la traducción en su subcarpeta <em translate="no">traducidos</em>.</p>
         <button id="boton-explorar" class="boton secundario ancho">📁 Elegir PDF o carpeta de mi equipo…</button>
-        <p class="tenue pequeno">Con esta opción la traducción se guarda en una carpeta <em>traducidos</em> junto al PDF original.</p>
+        <p class="tenue pequeno">Con esta opción la traducción se guarda en una carpeta <em translate="no">traducidos</em> junto al PDF original.</p>
       </div>
 
       <div class="tarjeta">
@@ -127,7 +130,7 @@
           <button id="boton-guardar-glosario" class="boton">Guardar</button>
         </div>
       </div>
-      <p class="tenue pequeno">Equivalencias que la IA debe respetar siempre (por ejemplo <em>hit points → puntos de golpe</em>). Cada término se aplica al traducir al idioma indicado, y solo se envían a la IA los que aparecen en cada fragmento. Archivo: <span id="ruta-glosario" class="ruta"></span></p>
+      <p class="tenue pequeno">Equivalencias que la IA debe respetar siempre (por ejemplo <em>hit points → puntos de golpe</em>). Cada término se aplica al traducir al idioma indicado, y solo se envían a la IA los que aparecen en cada fragmento. Archivo: <span id="ruta-glosario" class="ruta" translate="no"></span></p>
       <table class="tabla-glosario">
         <thead><tr><th>Término original</th><th>Traducción</th><th>Para traducir a</th><th></th></tr></thead>
         <tbody id="cuerpo-glosario"></tbody>
@@ -227,7 +230,7 @@
 </main>
 
 <footer class="pie">
-  <span id="version" class="tenue"></span>
+  <span id="version" class="tenue" translate="no"></span>
   <button id="boton-apagar" class="boton enlace">Cerrar PyLore</button>
 </footer>
 
@@ -238,7 +241,7 @@
     <div class="fila-ruta">
       <button type="button" id="exp-subir" class="boton secundario" title="Carpeta superior">⬆️ Subir</button>
       <button type="button" id="exp-inicio" class="boton secundario" title="Mi carpeta personal">🏠 Inicio</button>
-      <span id="exp-ruta" class="ruta"></span>
+      <span id="exp-ruta" class="ruta" translate="no"></span>
     </div>
     <ul id="exp-lista" class="lista-explorar"></ul>
     <label class="casilla"><input type="checkbox" id="exp-recursivo"> <span>Incluir también los PDF de las subcarpetas</span></label>
@@ -289,7 +292,7 @@
 <!-- Vista previa comparativa -->
 <dialog id="dialogo-vista" class="dialogo vista">
   <div class="vista-barra">
-    <strong id="vista-nombre" class="vista-nombre"></strong>
+    <strong id="vista-nombre" class="vista-nombre" translate="no"></strong>
     <span id="vista-progreso" class="tenue pequeno"></span>
     <div class="vista-controles">
       <button id="vista-anterior" class="boton-icono" title="Página anterior (←)" aria-label="Página anterior">◀</button>
@@ -315,7 +318,7 @@
 <template id="plantilla-trabajo">
   <article class="trabajo">
     <div class="trabajo-cabecera">
-      <div class="trabajo-nombre"></div>
+      <div class="trabajo-nombre" translate="no"></div>
       <span class="insignia"></span>
     </div>
     <div class="barra" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="barra-relleno"></div></div>
@@ -327,6 +330,7 @@
   </article>
 </template>
 
+<script src="/api/i18n.js"></script>
 <script src="/estatico/app.js"></script>
 </body>
 </html>

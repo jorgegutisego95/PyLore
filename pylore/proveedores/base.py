@@ -11,6 +11,8 @@ import abc
 from dataclasses import dataclass, field
 from enum import Enum
 
+from ..textos import N_
+
 
 class TipoCredencial(str, Enum):
     API_KEY = "api_key"
@@ -61,7 +63,7 @@ class RespuestaLLM:
 class ErrorProveedor(Exception):
     """Error base. `mensaje_usuario` es apto para la interfaz (en español, sin detalles técnicos)."""
 
-    mensaje_usuario = "Ha fallado la conexión con el servicio de traducción."
+    mensaje_usuario = N_("Ha fallado la conexión con el servicio de traducción.")
     reintentable = False
     # Para el siguiente modelo de la cadena de respaldo: ¿merece la pena probar otro modelo?
     cambiar_de_modelo = False
@@ -75,7 +77,7 @@ class ErrorProveedor(Exception):
 
 class ErrorCredenciales(ErrorProveedor):
     cambiar_de_modelo = True
-    mensaje_usuario = "La clave de la API no es válida o falta. Revísala en Ajustes → Proveedores de IA."
+    mensaje_usuario = N_("La clave de la API no es válida o falta. Revísala en Ajustes → Proveedores de IA.")
 
 
 class ErrorCuotaAgotada(ErrorProveedor):
@@ -85,8 +87,8 @@ class ErrorCuotaAgotada(ErrorProveedor):
     # True si el modelo no tiene cuota en el plan (esperar no sirve de nada).
     permanente = False
     mensaje_usuario = (
-        "Se ha agotado la cuota diaria de la API para este modelo. Lo ya traducido queda guardado "
-        "en caché: vuelve a intentarlo cuando se renueve la cuota o elige otro modelo en Ajustes."
+        N_("Se ha agotado la cuota diaria de la API para este modelo. Lo ya traducido queda guardado "
+        "en caché: vuelve a intentarlo cuando se renueve la cuota o elige otro modelo en Ajustes.")
     )
 
 
@@ -94,7 +96,7 @@ class ErrorLimiteTemporal(ErrorProveedor):
     """Límite por minuto o saturación momentánea: se reintenta con espera."""
 
     reintentable = True
-    mensaje_usuario = "El servicio está limitando las peticiones; reintentando…"
+    mensaje_usuario = N_("El servicio está limitando las peticiones; reintentando…")
 
     def __init__(self, detalle: str = "", espera_sugerida: float | None = None) -> None:
         super().__init__(detalle, espera_sugerida=espera_sugerida)
@@ -104,7 +106,7 @@ class ErrorServicio(ErrorProveedor):
     """Errores 5xx o de red: se reintenta con espera."""
 
     reintentable = True
-    mensaje_usuario = "El servicio de traducción no responde; reintentando…"
+    mensaje_usuario = N_("El servicio de traducción no responde; reintentando…")
 
 
 class ErrorPeticion(ErrorProveedor):
@@ -112,15 +114,15 @@ class ErrorPeticion(ErrorProveedor):
 
     cambiar_de_modelo = True
 
-    mensaje_usuario = "El servicio ha rechazado la petición. Revisa el modelo y el nivel de razonamiento en Ajustes."
+    mensaje_usuario = N_("El servicio ha rechazado la petición. Revisa el modelo y el nivel de razonamiento en Ajustes.")
 
 
 class ErrorRespuestaIncompleta(ErrorProveedor):
-    mensaje_usuario = "El modelo devolvió una respuesta incompleta (se cortó por longitud)."
+    mensaje_usuario = N_("El modelo devolvió una respuesta incompleta (se cortó por longitud).")
 
 
 class ErrorContenidoBloqueado(ErrorProveedor):
-    mensaje_usuario = "El servicio ha bloqueado un fragmento por sus filtros de contenido."
+    mensaje_usuario = N_("El servicio ha bloqueado un fragmento por sus filtros de contenido.")
 
 
 # --- Interfaces --------------------------------------------------------------------------

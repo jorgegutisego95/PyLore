@@ -18,6 +18,7 @@ from pathlib import Path
 import pymupdf
 
 from . import idiomas, pdfutil
+from .textos import N_, tr
 
 RE_MARCADORES = re.compile(r"\{\s*v\s*\d+\s*\}|<\s*/?\s*style[^>]*>|</?b\d+>")
 RE_GUION_FINAL = re.compile(r"(\w)[-­]\s*\n\s*(\w)")
@@ -146,22 +147,22 @@ def analizar_pagina(
     muestras = _muestras(original, comunes) if comunes else []
     motivos: list[str] = []
     if co >= MIN_CHARS_PAGINA and ct == 0:
-        motivos.append("La página traducida está vacía aunque el original tiene texto.")
+        motivos.append(N_("La página traducida está vacía aunque el original tiene texto."))
     elif co >= 200 and proporcion < UMBRAL_TRUNCADO and not _es_cjk(lang_out):  # en chino/japonés/coreano ocupa menos
-        motivos.append(f"Posible truncamiento: el texto traducido ocupa el {proporcion:.0%} del original.")
+        motivos.append(tr("Posible truncamiento: el texto traducido ocupa el {p} del original.", p=f"{proporcion:.0%}"))
     if len(comunes) >= 3 and sin_traducir >= UMBRAL_SIN_TRADUCIR:
-        motivos.append(f"Queda texto en el idioma original (≈{sin_traducir:.0%} de la página).")
+        motivos.append(tr("Queda texto en el idioma original (≈{p} de la página).", p=f"{sin_traducir:.0%}"))
     elif any(_parece_frase(m, lang_in) for m in muestras):
-        motivos.append("Hay al menos una frase completa sin traducir.")
+        motivos.append(N_("Hay al menos una frase completa sin traducir."))
     else:
         vocab = pdfutil.PALABRAS_FRECUENTES.get(lang_in)
         ps = pdfutil.palabras(traducido)
         if vocab and not idiomas.mismo_idioma(lang_in, lang_out) and len(ps) >= 40:
             ratio = sum(p in vocab for p in ps) / len(ps)
             if ratio >= 0.10:
-                motivos.append(f"Muchas palabras típicas del idioma original ({ratio:.0%}).")
+                motivos.append(tr("Muchas palabras típicas del idioma original ({p}).", p=f"{ratio:.0%}"))
     if marcadores:
-        motivos.append(f"{marcadores} marcador(es) interno(s) sin resolver (p. ej. {{v1}}).")
+        motivos.append(tr("{n} marcador(es) interno(s) sin resolver (p. ej. {{v1}}).", n=marcadores))
 
     return MetricaPagina(
         pagina=numero,
@@ -185,13 +186,13 @@ def verificar(
         metricas: list[MetricaPagina] = []
         avisos: list[str] = []
         if n_orig != n_trad:
-            avisos.append(f"El número de páginas no coincide: original {n_orig}, traducido {n_trad}.")
+            avisos.append(tr("El número de páginas no coincide: original {o}, traducido {t}.", o=n_orig, t=n_trad))
         total_comunes = total_gramas = 0
         for n in objetivo:
             t_orig = d_orig[n - 1].get_text("text")
             if n > n_trad:
                 metricas.append(
-                    MetricaPagina(n, len(t_orig.strip()), 0, 0.0, 1.0, 0, ["Falta esta página en el PDF traducido."])
+                    MetricaPagina(n, len(t_orig.strip()), 0, 0.0, 1.0, 0, [N_("Falta esta página en el PDF traducido.")])
                 )
                 continue
             m = analizar_pagina(n, t_orig, d_trad[n - 1].get_text("text"), lang_in, lang_out)

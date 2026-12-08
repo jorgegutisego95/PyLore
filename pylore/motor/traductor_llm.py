@@ -26,6 +26,7 @@ from babeldoc.utils.atomic_integer import AtomicInteger
 
 from ..proveedores import ClienteLLM, ErrorProveedor
 from ..proveedores.base import ErrorContenidoBloqueado, ErrorLimiteTemporal
+from ..textos import tr
 from .agrupador import AgrupadorLotes
 
 log = logging.getLogger("pylore.motor.llm")
@@ -170,9 +171,9 @@ class TraductorRolLLM(BaseTranslator):
             if self._indice + 1 >= len(self.clientes):
                 return False
             self._indice += 1
-            texto = (
-                f"«{self.etiqueta(fallido)}» no está disponible ({type(exc).__name__}); "
-                f"se continúa con «{self.etiqueta(self.cliente)}»."
+            texto = tr(
+                "«{fallido}» no está disponible ({motivo}); se continúa con «{siguiente}».",
+                fallido=self.etiqueta(fallido), motivo=type(exc).__name__, siguiente=self.etiqueta(self.cliente),
             )
             self.cambios_de_modelo.append(texto)
         log.warning(texto)
