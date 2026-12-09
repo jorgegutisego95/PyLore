@@ -3,6 +3,48 @@
 PyLore aún no tiene una versión definitiva: a partir de aquí se numera 0.x. Las versiones publicadas
 antes como 2.x se retiran de GitHub.
 
+## [Sin publicar]
+### Añadido
+- **Términos del manual** (botón «🔎 Términos» en cada trabajo): busca en local, sin gastar cuota, los
+  nombres propios que se repiten (lugares, dioses, facciones…) y los añade arriba en el glosario,
+  resaltados y con cuántas veces aparecen, para fijar su traducción antes de traducir. Descarta
+  palabras corrientes, abreviaturas de fichas, créditos, textos legales y la marca de agua de la
+  tienda con el nombre del comprador.
+- **Buscador en el visor**: busca a la vez en el original y en la traducción, dice cuántas veces
+  aparece en cada página y salta a ella (Intro para buscar, Escape para cerrar).
+- **Exportar a EPUB** (botón «📚 EPUB»): libro electrónico con el texto traducido para el móvil o un
+  lector, con índice a partir de los títulos, sin cabeceras ni pies repetidos y con las palabras
+  partidas unidas.
+- **Retraducir una sola página** desde el visor («↻ Retraducir esta página»): se encola solo esa
+  página, sin caché, y al terminar se sustituye en el PDF traducido y en el bilingüe.
+- **Previsión de cuota**: al preparar un trabajo se dice si cabe en la cuota de hoy o cuántos días
+  tardará, con el **límite diario aprendido** de cada modelo (el que indica Gemini al agotarse, o lo
+  gastado ese día). En Ajustes, **gráfica de peticiones por día** y **desglose de errores** por causa
+  (servicio saturado, límite por minuto, cuota, clave…).
+
+### Mejorado
+- **Mucho menos gasto cuando el modelo gratuito está saturado** (503 «high demand»): antes cada
+  hilo reintentaba por su cuenta, cada fallo partía la petición conjunta en 8 y BabelDOC acababa
+  pidiendo párrafo a párrafo. Ahora hay un freno común: todas las peticiones esperan juntas (5 s,
+  10 s, 20 s… hasta 2 min), durante la racha solo sale una petición de prueba, y tras 10 minutos se
+  pasa al modelo de respaldo o el trabajo se pausa 15 minutos y se reanuda solo.
+- **Lotes más grandes**: 12 bloques por petición en vez de 8 (un tercio menos de peticiones). Los
+  ajustes que tenían el valor por defecto anterior se actualizan solos.
+- **Tablas**: cada celda se divide en sus elementos (listas de dioses, armas…), la última fila llega
+  hasta el marco de la tabla y cada columna usa un único tamaño de letra.
+
+### Cambiado
+- **Estructura del proyecto en inglés y con menos archivos** (120 → 97): `pylore/engine/`
+  (`pipeline`, `llm`, `layout`, `dropcaps`, `tables`), `pylore/providers/`, `system.py`, `i18n.py`,
+  `pdftools.py`, `jobs.py`, `usage.py`, `glossary.py`, `web/server.py`, `web/static/`, `resources/`,
+  `packaging/`, `docs/releases/` y pruebas agrupadas por tema.
+- **Un solo lanzador por sistema**: `pylore.sh` / `pylore.bat` abren PyLore; `build` compila y
+  `clean` limpia el equipo (sustituyen a Iniciar_, Compilar_ y Limpiar_PyLore).
+- **Datos con nombres en inglés** (`data/`, `jobs/`, `settings.json`, `queue.json`, `history.json`,
+  `usage.json`, `window/`, `glossary.csv`). Las carpetas y archivos de versiones anteriores se
+  renombran solos al arrancar y la cola y el historial se corrigen: los trabajos a medias siguen
+  donde estaban. Un `glosario.csv` junto a los PDF se sigue usando.
+
 ## [0.3.0-beta.2] — 2026-12-09 (beta)
 ### Corregido
 - **AppImage: el navegador no se abría.** PyLore lanzaba el navegador (y el visor de PDF o el
