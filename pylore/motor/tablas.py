@@ -39,6 +39,7 @@ class Celda:
     original: str  # HTML con <i>/<b>
     tamano: float
     color: int
+    elemento: int = 0  # varios elementos en una celda (lista de nombres, «Law» + sus dioses…)
 
 
 @dataclass
@@ -120,6 +121,60 @@ def _partir_por_columnas(ln: dict, columnas: list[float]) -> list[dict]:
     return salida
 
 
+def _texto(ln: dict) -> str:
+    return "".join(sp["text"] for sp in ln["spans"]).strip()
+
+
+def _continua(previa: dict, ln: dict, derecha: float, ancho: float, parrafo: bool) -> bool:
+    """¿`ln` sigue el texto de `previa` (misma frase partida) o empieza un elemento nuevo de la celda?"""
+    antes, ahora = _texto(previa), _texto(ln)
+    if not antes or not ahora:
+        return True
+    alto = previa["bbox"][3] - previa["bbox"][1]
+    if ln["bbox"][1] - previa["bbox"][3] > alto * 0.6:
+        return False  # hueco vertical: otro elemento
+    if antes.endswith(("-", "\u00ad", ",", ";", "(", "/", "\u2014", "\u2013", "&")) or ahora[0].islower():
+        return True
+    if ahora[0] in "([\"\u201c\u00ab" or not ahora[0].isalpha() and not antes.endswith((".", ":", "!", "?")):
+        return True
+    ultima_palabra = antes.split()[-1]
+    if ultima_palabra.isalpha() and ultima_palabra.islower() and len(ultima_palabra) <= 3:
+        return True  # «Ball of» / «Yarn»: una línea no acaba en «of», «the», «and»…
+    # En una celda con forma de párrafo, una línea llena que no acaba en punto sigue en la siguiente
+    # (un nombre propio a principio de línea). En una lista, cada línea en mayúscula es otro elemento.
+    return parrafo and _llena(previa, derecha, ancho) and not antes.endswith((".", ":", "!", "?"))
+
+
+def _llena(ln: dict, derecha: float, ancho: float) -> bool:
+    # Un tabulador al final ensancha la caja de la línea hasta el borde: no cuenta como texto.
+    if "".join(sp["text"] for sp in ln["spans"]).rstrip(" ").endswith("\t"):
+        return False
+    return ln["bbox"][2] >= derecha - max(12.0, ancho * 0.15)
+
+
+def _elementos(lns: list[dict], derecha: float, ancho: float) -> list[list[dict]]:
+    """Parte las líneas de una celda en elementos (cada uno se traduce y se coloca por separado)."""
+    salida: list[list[dict]] = []
+    lns = sorted(lns, key=lambda ln: (ln["bbox"][1], ln["bbox"][0]))
+    parrafo = len(lns) >= 2 and sum(_llena(ln, derecha, ancho) for ln in lns[:-1]) >= (len(lns) - 1) * 0.6
+    for ln in lns:
+        if salida and _continua(salida[-1][-1], ln, derecha, ancho, parrafo):
+            salida[-1].append(ln)
+        else:
+            salida.append([ln])
+    return salida
+
+
+def _marco(pagina: pymupdf.Page, x0: float, x1: float, y_ultimo: float) -> float | None:
+    """Fondo del recuadro que encierra la tabla (si lo hay): el último grupo de filas llega hasta él."""
+    fondos = []
+    for d in pagina.get_drawings():
+        r = d["rect"]
+        if r.x0 <= x0 + TOLERANCIA and r.x1 >= x1 - TOLERANCIA and r.y0 < y_ultimo and r.y1 > y_ultimo + 6 and r.height > 20:
+            fondos.append(r.y1)
+    return min(fondos) if fondos else None
+
+
 def detectar(pagina: pymupdf.Page) -> list[dict]:
     """Tablas con filetes horizontales de una página: filas, columnas y las líneas de cada celda."""
     lineas = texto_pdf.lineas(pagina)
@@ -141,9 +196,16 @@ def detectar(pagina: pymupdf.Page) -> list[dict]:
                              key=lambda ln: ln["bbox"][1])
         fondo = ys[-1]
         ultima: list[dict] = []
-        for ln in posteriores:
+        marco = _marco(pagina, x0f, x1f, ys[-1])
+        if marco is not None:
+            # Tabla enmarcada: todo lo que hay entre el último filete y el marco es la última fila.
+            ultima = [ln for ln in posteriores if ln["bbox"][3] <= marco + 1]
+            fondo = max([fondo, *(ln["bbox"][3] for ln in ultima)])
+        for ln in posteriores if marco is None else []:
             alineada = any(abs(ln["bbox"][0] - c) <= TOLERANCIA or abs(ln["bbox"][0] - c - 1) <= TOLERANCIA for c in columnas)
-            if not alineada or ln["bbox"][1] - fondo > 3:
+            # El primer renglón puede quedar algo separado del filete; luego van seguidos.
+            hueco = alto * 1.2 if not ultima else 3
+            if not alineada or ln["bbox"][1] - fondo > hueco:
                 break
             ultima.append(ln)
             fondo = max(fondo, ln["bbox"][3])
@@ -180,14 +242,17 @@ def preparar(pdf: Path, destino: Path, paginas: list[int]) -> list[Tabla]:
                 t = Tabla(pagina=n, caja=tuple(h["caja"]))
                 lim, cols = h["limites"], h["columnas"]
                 for (fila, col), lns in sorted(h["celdas"].items()):
-                    lns = sorted(lns, key=lambda ln: ln["bbox"][1])
                     derecha = cols[col + 1] - 3 if col + 1 < len(cols) else h["borde_derecho"]
-                    spans = [sp for ln in lns for sp in ln["spans"]]
-                    t.celdas.append(Celda(
-                        fila=fila, columna=col, caja=(cols[col], lim[fila] + 0.5, derecha, lim[fila + 1] - 0.5),
-                        original=texto_pdf.a_html(lns), tamano=round(statistics.median(sp["size"] for sp in spans), 1),
-                        color=statistics.mode(sp["color"] for sp in spans),
-                    ))
+                    elementos = _elementos(lns, derecha, derecha - cols[col])
+                    for e, grupo in enumerate(elementos):
+                        arriba = lim[fila] + 0.5 if e == 0 else grupo[0]["bbox"][1] - 0.5
+                        abajo = elementos[e + 1][0]["bbox"][1] - 0.5 if e + 1 < len(elementos) else lim[fila + 1] - 0.5
+                        spans = [sp for ln in grupo for sp in ln["spans"]]
+                        t.celdas.append(Celda(
+                            fila=fila, columna=col, caja=(cols[col], arriba, derecha, max(abajo, arriba + 4)),
+                            original=texto_pdf.a_html(grupo), tamano=round(statistics.median(sp["size"] for sp in spans), 1),
+                            color=statistics.mode(sp["color"] for sp in spans), elemento=e,
+                        ))
                 for ln in h["lineas"]:
                     pagina.add_redact_annot(pymupdf.Rect(ln["bbox"]))
                 tablas.append(t)
@@ -216,14 +281,14 @@ def cargar(ruta: Path) -> list[Tabla]:
 
 # --- Traducción (una petición por tramo) ---------------------------------------------------
 def _id(t: Tabla, c: Celda) -> str:
-    return f"{t.clave}-f{c.fila}-c{c.columna}"
+    return f"{t.clave}-f{c.fila}-c{c.columna}" + (f"-e{c.elemento}" if c.elemento else "")
 
 
 def prompt_traduccion(tablas: list[Tabla], nombre_destino: str) -> str:
     entradas = [{"id": _id(t, c), "input": c.original} for t in tablas for c in t.celdas]
     return (
         f"Translate each item's 'input' into {nombre_destino}, following all the rules above. The items are the cells "
-        "of a table (a header row and rows such as 'roll | result'); translate each cell on its own, keep it as short "
+        "of a table (a header row and rows such as 'roll | result'; a cell holding a list has one item per entry); translate each item on its own, keep it as short "
         "as the original, and keep the <i> and <b> tags around the same words. "
         'Return only a JSON array: [{"id": "...", "output": "..."}, ...], one item per input, same ids.\n\n'
         + json.dumps(entradas, ensure_ascii=False)
@@ -259,15 +324,21 @@ def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], tr
             tamano_pagina = statistics.median(tamanos) if tamanos else None
             for t in tablas:
                 try:
+                    # Tamaño que cabe en cada celda; luego cada columna usa el menor de los suyos, para
+                    # que una lista no salga con letras de tamaños distintos.
+                    escala: dict[int, float] = {}
                     for c in t.celdas:
                         texto = traducciones.get(_id(t, c)) or c.original
-                        caja = pymupdf.Rect(c.caja)
                         tamano = min(c.tamano, tamano_pagina or c.tamano)
                         while tamano > c.tamano * REDUCCION_MAXIMA and not texto_pdf.cabe(
-                                texto_pdf.html_parrafo(texto, tamano, c.color, css, alineacion="left"), [caja], carpeta):
+                                texto_pdf.html_parrafo(texto, tamano, c.color, css, alineacion="left"), [pymupdf.Rect(c.caja)], carpeta):
                             tamano -= 0.25
+                        escala[c.columna] = min(escala.get(c.columna, 1.0), tamano / c.tamano)
+                    for c in t.celdas:
+                        texto = traducciones.get(_id(t, c)) or c.original
+                        tamano = round(c.tamano * escala[c.columna], 2)
                         texto_pdf.dibujar_texto(pagina, texto_pdf.html_parrafo(texto, tamano, c.color, css, alineacion="left"),
-                                                [caja], carpeta)
+                                                [pymupdf.Rect(c.caja)], carpeta)
                     hechas += 1
                 except Exception:  # noqa: BLE001 - una tabla que falla no estropea la página
                     log.exception("No se pudo componer la tabla de la página %d", t.pagina)
