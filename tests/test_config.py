@@ -14,7 +14,7 @@ def test_env_con_finales_windows(carpeta_app):
 
 def test_valores_por_defecto(carpeta_app):
     a = config.cargar_ajustes()
-    assert (a.modelo, a.nivel_razonamiento, a.lotes_por_peticion) == ("gemini-3.5-flash-lite", "low", 8)
+    assert (a.modelo, a.nivel_razonamiento, a.lotes_por_peticion) == ("gemini-3.5-flash-lite", "low", 12)
 
 
 @pytest.mark.parametrize("nivel", ["minimal", "max", ""])
@@ -50,3 +50,19 @@ def test_cadena_con_respaldo_ligero():
     assert [e["modelo"] for e in a.cadena("gemini-3.5-flash-lite")] == ["gemini-4-hydrogen", "gpt-x"]
     a.respaldo_ligero, a.modelo = True, "gemini-3.5-flash-lite"
     assert [e["modelo"] for e in a.cadena("gemini-3.5-flash-lite")] == ["gemini-3.5-flash-lite", "gpt-x"]  # sin duplicar
+
+
+def test_ajustes_antiguos_pasan_a_12_lotes(tmp_path):
+    import json
+
+    from pylore import config
+
+    (tmp_path / "datos").mkdir()
+    archivo = tmp_path / "datos" / "ajustes.json"
+    archivo.write_text(json.dumps({"lotes_por_peticion": 8, "modelo": "gemini-3.5-flash"}), encoding="utf-8")
+    a = config.cargar_ajustes(tmp_path)
+    assert a.lotes_por_peticion == 12 and a.version == 2 and a.modelo == "gemini-3.5-flash"
+    archivo.write_text(json.dumps({"lotes_por_peticion": 5}), encoding="utf-8")  # elegido a mano: se respeta
+    assert config.cargar_ajustes(tmp_path).lotes_por_peticion == 5
+    archivo.write_text(json.dumps({"lotes_por_peticion": 8, "version": 2}), encoding="utf-8")  # ya en versión 2
+    assert config.cargar_ajustes(tmp_path).lotes_por_peticion == 8

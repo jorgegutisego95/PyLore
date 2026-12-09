@@ -65,9 +65,12 @@ class Ajustes:
     # Lotes de párrafos de BabelDOC que se juntan en una sola petición a la API (1 = no agrupar).
     # Cada lote suelto viaja con ~900 tokens de instrucciones; juntarlos ahorra peticiones
     # (lo que se agota en los planes gratuitos) y tokens.
-    lotes_por_peticion: int = 8
+    # 12 desde la versión 2 de los ajustes (antes 8): un tercio menos de peticiones al día.
+    lotes_por_peticion: int = 12
     # Idioma de la interfaz: "auto" (el del sistema), "es" o "en".
     idioma_interfaz: str = "auto"
+    # Versión del formato de los ajustes guardados (para actualizar valores por defecto antiguos).
+    version: int = 2
 
     def cadena(self, ligero: str = "") -> list[dict]:
         """Modelo principal seguido de los de respaldo (sin duplicados) y, si `respaldo_ligero` está
@@ -149,6 +152,11 @@ def cargar_ajustes(carpeta: Path | None = None) -> Ajustes:
     if archivo.is_file():
         try:
             guardados = json.loads(archivo.read_text(encoding="utf-8"))
+            if int(guardados.get("version", 1)) < 2:
+                # Versión 1: 8 lotes por petición era el valor por defecto; si no se cambió, pasa a 12.
+                if guardados.get("lotes_por_peticion") == 8:
+                    guardados["lotes_por_peticion"] = 12
+                guardados["version"] = 2
             nombres = {f.name for f in fields(Ajustes)}
             for clave, valor in guardados.items():
                 if clave in nombres:

@@ -206,7 +206,8 @@ class TraductorRolLLM(BaseTranslator):
         self.metricas = Metricas()
         self.error_fatal: ErrorProveedor | None = None
         self.agrupador = (
-            AgrupadorLotes(lambda p: self._llamar(p, sistema=None, formato_json=True), max_lotes=lotes_por_peticion, parar=self.parar)
+            AgrupadorLotes(lambda p: self._llamar(p, sistema=None, formato_json=True), max_lotes=lotes_por_peticion,
+                           max_caracteres=1500 * lotes_por_peticion, parar=self.parar)
             if lotes_por_peticion > 1 else None
         )
         # Contadores que BabelDOC lee para su resumen de tokens.
