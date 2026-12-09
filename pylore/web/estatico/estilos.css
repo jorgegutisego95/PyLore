@@ -267,3 +267,8 @@ dialog.vista[open] { display: flex; }
 @keyframes destacar { from { box-shadow: inset 0 0 0 4px var(--primario); } to { box-shadow: inset 0 0 0 0 transparent; } }
 /* Glosario: términos sugeridos desde un PDF */
 .tabla-glosario tr.sugerido td { background: var(--aviso-claro); }
+
+/* Visor: retraducir una página */
+.vista-con-accion { position: relative; display: inline-block; }
+.vista-retraducir { position: absolute; top: .5rem; right: .5rem; opacity: 0; transition: opacity .15s; }
+.vista-con-accion:hover .vista-retraducir, .vista-retraducir:focus { opacity: 1; }

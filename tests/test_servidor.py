@@ -268,3 +268,38 @@ def test_epub_del_traducido(cliente, fabrica_pdf):
         assert z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED
         textos = " ".join(z.read(n).decode() for n in z.namelist() if n.startswith("OEBPS/p"))
     assert "Segunda página del libro." in textos
+
+
+def test_retraducir_una_pagina_la_sustituye(cliente, fabrica_pdf, monkeypatch):
+    import pymupdf
+
+    from pylore.motor.babeldoc_motor import ResultadoTraduccion
+
+    c, gestor = cliente
+    pdf = fabrica_pdf("manual.pdf", ["uno", "dos", "tres"])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {"salida": "mono"}}).json()["anadidos"][0]
+    assert c.post(f"/api/trabajos/{i}/retraducir-pagina", headers=CABECERA, json={"pagina": 2}).status_code == 400  # sin terminar
+    original = gestor.obtener(i)
+    original.mono = str(fabrica_pdf("manual-es.pdf", ["UNO viejo", "DOS mal", "TRES viejo"]))
+    original.estado = original.estado.__class__.TERMINADO
+    assert c.post(f"/api/trabajos/{i}/retraducir-pagina", headers=CABECERA, json={"pagina": 9}).status_code == 400
+    r = c.post(f"/api/trabajos/{i}/retraducir-pagina", headers=CABECERA, json={"pagina": 2})
+    assert r.status_code == 200
+    nuevo = gestor.obtener(r.json()["id"])
+    assert nuevo.sustituye == {"trabajo": i, "pagina": 2} and nuevo.opciones["paginas"] == "2"
+    assert nuevo.opciones["forzar"] and nuevo.opciones["ignorar_cache"] and "página 2" in nuevo.nombre
+
+    # Simula que el motor termina la página: se sustituye en el PDF del trabajo original.
+    pieza = fabrica_pdf("manual.p2-es.pdf", ["DOS bien"])
+
+    class MotorFalso:
+        def traducir(self, *a, **k):
+            return ResultadoTraduccion(pdf_original=pdf, mono=pieza, bilingue=None, paginas_traducidas=1)
+
+    import pylore.trabajos as tr_mod
+
+    monkeypatch.setattr(tr_mod, "motor", lambda: MotorFalso())
+    gestor._procesar(nuevo)
+    with pymupdf.open(original.mono) as doc:
+        assert [p.get_text().strip() for p in doc] == ["UNO viejo", "DOS bien", "TRES viejo"]
+    assert not pieza.exists() and nuevo.mono == original.mono and "sustituida" in nuevo.mensaje

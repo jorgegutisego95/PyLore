@@ -538,6 +538,15 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             "version": gestor.version,
         }
 
+    @app.post("/api/trabajos/{id_trabajo}/retraducir-pagina")
+    async def retraducir_pagina(id_trabajo: str, request: Request):
+        try:
+            pagina = int((await request.json()).get("pagina"))
+            t = gestor.retraducir_pagina(id_trabajo, pagina)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400, tr(str(exc)) if str(exc) else N_("Página no válida.")) from exc
+        return {"ok": True, "id": t.id}
+
     @app.get("/api/trabajos/{id_trabajo}/buscar")
     def buscar(id_trabajo: str, q: str = ""):
         """Páginas donde aparece `q` en el original y en la traducción (para el buscador del visor)."""

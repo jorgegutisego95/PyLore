@@ -95,6 +95,9 @@ class Trabajo:
     auto_reanudar: bool = True  # al renovarse la cuota, seguir solo (casilla «Retomar automáticamente»)
     cuota: dict = field(default_factory=dict)  # detalle del consumo cuando se agotó la cuota (para la interfaz)
     ya_traducido: bool = False  # al añadirlo ya existía su traducción: se pregunta antes de sobrescribirla
+    # Retraducción de una sola página de otro trabajo: {"trabajo": id, "pagina": n}. Al terminar,
+    # esa página se sustituye en los PDF de aquel trabajo y los archivos de esta se borran.
+    sustituye: dict | None = None
 
     def publico(self) -> dict:
         d = asdict(self)
@@ -316,6 +319,60 @@ class GestorTrabajos:
                 t.etapa = N_("Cancelando…")
                 self._tocar()
             return True
+
+    def retraducir_pagina(self, id_trabajo: str, pagina: int) -> Trabajo:
+        """Encola la retraducción de UNA página de un trabajo terminado (sin caché, con las mismas
+        opciones). Al terminar, la página nueva sustituye a la vieja en sus PDF."""
+        original = self.buscar_en_historial(id_trabajo)
+        if not original or not original.get("mono") or not Path(original["mono"]).is_file():
+            raise ValueError(N_("Ese trabajo no tiene una traducción terminada."))
+        opciones = dict(original.get("opciones") or {})
+        total = pdfutil.numero_paginas(Path(original["pdf"]))
+        if pagina not in pdfutil.analizar_paginas(opciones.get("paginas"), total):
+            raise ValueError(N_("Esa página no forma parte de la traducción."))
+        opciones.update(paginas=str(pagina), forzar=True, ignorar_cache=True)
+        t = self.anadir(Path(original["pdf"]), opciones_desde_dict(opciones))
+        with self._lock:
+            t.sustituye = {"trabajo": id_trabajo, "pagina": pagina}
+            t.nombre = tr("{nombre} · página {n}", nombre=original.get("nombre") or Path(original["pdf"]).name, n=pagina)
+            self._guardar_cola()
+            self._tocar()
+        return t
+
+    def _sustituir_pagina(self, t: Trabajo) -> str | None:
+        """Pone la página retraducida en los PDF del trabajo original. Devuelve el mensaje final."""
+        import pymupdf
+
+        datos = self.buscar_en_historial(t.sustituye["trabajo"]) if t.sustituye else None
+        pagina = (t.sustituye or {}).get("pagina")
+        if not datos or not pagina:
+            return None
+        hechas = pdfutil.analizar_paginas((datos.get("opciones") or {}).get("paginas"), pdfutil.numero_paginas(Path(datos["pdf"])))
+        indice = hechas.index(pagina)
+        hechos = []
+        for tipo, nuevo in (("mono", t.mono), ("bilingue", t.bilingue)):
+            destino = Path(datos.get(tipo) or "")
+            if not nuevo or not destino.is_file() or not Path(nuevo).is_file():
+                continue
+            try:
+                with pymupdf.open(destino) as doc, pymupdf.open(nuevo) as pieza:
+                    if doc.page_count != len(hechas) or pieza.page_count != 1:
+                        log.warning("No se sustituye la página %d en %s (páginas distintas).", pagina, destino.name)
+                        continue
+                    doc.delete_page(indice)
+                    doc.insert_pdf(pieza, start_at=indice)
+                    temporal = destino.with_suffix(".tmp.pdf")
+                    doc.save(temporal, garbage=3, deflate=True)
+                temporal.replace(destino)
+                Path(nuevo).unlink(missing_ok=True)
+                hechos.append(destino)
+                setattr(t, tipo, str(destino))  # los botones del trabajo abren el documento completo
+            except Exception:  # noqa: BLE001 - si falla, se queda la página nueva aparte
+                log.exception("No se pudo sustituir la página %d en %s", pagina, destino)
+        if not hechos:
+            return tr("Página {n} retraducida, pero no se pudo sustituir en el PDF: está aparte en la carpeta de traducciones.", n=pagina)
+        log.info("Página %d sustituida en %s.", pagina, ", ".join(p.name for p in hechos))
+        return tr("Página {n} retraducida y sustituida en «{archivo}».", n=pagina, archivo=hechos[0].name)
 
     def reintentar(self, id_trabajo: str) -> Trabajo | None:
         """Vuelve a poner en cola un trabajo con error o cancelado; continúa desde sus tramos guardados."""
@@ -588,4 +645,6 @@ class GestorTrabajos:
                 mensaje = tr("Traducido. Revisa {n} página(s) marcadas en la verificación.", n=n) if n else tr("Traducido con avisos.")
             else:
                 mensaje = N_("Traducción completa y verificada.")
+            if t.sustituye:
+                mensaje = self._sustituir_pagina(t) or mensaje
             self._finalizar(t, Estado.TERMINADO, mensaje)

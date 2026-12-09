@@ -672,9 +672,21 @@ function paginasVista() {
 function ladoTraducido(p) {
   const d = vista.datos;
   if (d.hay_traduccion && d.paginas_traducidas.includes(p)) {
-    return el("img", { loading: "lazy", alt: t("Página traducida"), src: urlPagina(p, "traducido") });
+    const imagen = el("img", { loading: "lazy", alt: t("Página traducida"), src: urlPagina(p, "traducido") });
+    if (d.estado !== "terminado") return imagen;
+    return el("div", { class: "vista-con-accion" }, imagen,
+      el("button", { class: "boton secundario vista-retraducir", title: t("Vuelve a traducir solo esta página y la sustituye en el PDF traducido."),
+        onclick: () => retraducirPagina(p) }, "↻ Retraducir esta página"));
   }
   return el("div", { class: "vista-pendiente" }, t("Esta página aún no está traducida."));
+}
+
+async function retraducirPagina(p) {
+  if (!confirm(t("¿Volver a traducir la página {p}? Gasta unas pocas peticiones y, al terminar, sustituye esa página en el PDF traducido (y en el bilingüe).", { p }))) return;
+  try {
+    await api("POST", `/api/trabajos/${vista.id}/retraducir-pagina`, { pagina: p });
+    tostada(t("Página {p} añadida a la cola: verás el resultado aquí cuando termine.", { p }));
+  } catch (e) { avisar(e.message, "error"); }
 }
 
 function crearFila(p) {
@@ -748,10 +760,20 @@ const observadorPagina = new IntersectionObserver((entradas) => {
 
 function refrescarVistaSiAbierta(inst) {
   if (!dialogoVista.open || !vista.id) return;
+  // Páginas retraducidas y ya sustituidas en este documento: se vuelven a pedir sus imágenes.
+  const sustituidas = inst.trabajos.filter((x) => x.sustituye && x.sustituye.trabajo === vista.id && x.estado === "terminado")
+    .map((x) => x.sustituye.pagina);
   const t = inst.trabajos.find((x) => x.id === vista.id);
-  if (!t) return;
-  const firma = `${(t.paginas_hechas || []).length}-${t.estado}`;
-  if (firma !== vista.firma) { vista.firma = firma; cargarVista(false); }
+  const firma = `${t ? (t.paginas_hechas || []).length : ""}-${t ? t.estado : ""}-${sustituidas.join(",")}`;
+  if (firma === vista.firma) return;
+  const antes = new Set((vista.firma.split("-")[2] || "").split(",").filter(Boolean).map(Number));
+  vista.firma = firma;
+  cargarVista(false).then(() => {
+    for (const p of sustituidas) {
+      const fila = vista.filas.get(p);
+      if (fila && !antes.has(p)) $('[data-lado="traducido"]', fila).replaceChildren(ladoTraducido(p));
+    }
+  });
 }
 
 // Buscador del visor: páginas donde aparece el texto en el original y en la traducción.
