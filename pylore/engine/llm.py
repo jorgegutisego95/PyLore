@@ -66,6 +66,7 @@ MARCA_GLOSARIO = "## Glossary Tables"
 _RE_REGLAS_GLOSARIO = re.compile(r"\n## Glossary\n.*?(?=\n## |\Z)", re.DOTALL)
 _RE_NUMERO = re.compile(r"^\d+\.\s+")
 _RE_VALLA = re.compile(r"^```(?:json)?\s*|\s*```$")
+_RE_PALABRA_PROSA = re.compile(r"\b[a-záéíóúñàèçäöüß]{3,}\b")  # palabras en minúscula: señal de prosa
 
 
 class RespuestaNoRepartible(ValueError):
@@ -418,6 +419,7 @@ class Metricas:
     reintentos: int = 0
     errores: int = 0
     saturaciones: int = 0  # respuestas «servicio saturado» / «demasiadas peticiones»
+    sin_cambios_evitadas: int = 0  # peticiones sueltas contestadas en local (ver `_sin_cambios`)
     tokens_entrada: int = 0
     tokens_razonamiento: int = 0
     tokens_salida: int = 0
@@ -469,6 +471,10 @@ class TraductorRolLLM(BaseTranslator):
         self.freno = Freno(concurrencia, self.PACIENCIA_SATURACION)
         self.parar = parar or threading.Event()
         self.metricas = Metricas()
+        # Textos que el modelo devolvió IGUALES dentro de un lote (nombres, títulos de obras, créditos,
+        # índices, celdas con números…). BabelDOC toma «salida = entrada» como fallo y vuelve a pedir
+        # cada uno por separado, a veces varias veces: esas peticiones se contestan aquí sin gastar.
+        self._sin_cambios: set[str] = set()
         self.error_fatal: ErrorProveedor | None = None
         self.agrupador = (
             AgrupadorLotes(lambda p: self._llamar(p, sistema=None, formato_json=True), max_lotes=lotes_por_peticion,
@@ -662,9 +668,40 @@ class TraductorRolLLM(BaseTranslator):
             return None
         # BabelDOC ya incluye nuestro prompt de sistema (custom_system_prompt) en `text`.
         json_pedido = bool(rate_limit_params and rate_limit_params.get("request_json_mode"))
-        if json_pedido and self.agrupador is not None:
-            return self.agrupador.traducir(text)
-        return self._llamar(text, sistema=None, formato_json=json_pedido)
+        if json_pedido:
+            respuesta = self.agrupador.traducir(text) if self.agrupador is not None else self._llamar(text, sistema=None, formato_json=True)
+            self._anotar_sin_cambios(text, respuesta)
+            return respuesta
+        suelto = self._parrafo_suelto(text)
+        if suelto is not None and suelto.strip() in self._sin_cambios:
+            self.metricas.sin_cambios_evitadas += 1
+            return suelto
+        return self._llamar(text, sistema=None, formato_json=False)
+
+    MARCA_SUELTO = "Now translate the following text:"
+
+    @classmethod
+    def _parrafo_suelto(cls, prompt: str) -> str | None:
+        """Texto de una petición de un solo párrafo de BabelDOC (lo que va tras su marca final)."""
+        if prompt.count(cls.MARCA_SUELTO) != 1:
+            return None
+        return prompt.split(cls.MARCA_SUELTO, 1)[1].lstrip("\n")
+
+    def _anotar_sin_cambios(self, prompt: str, respuesta: str) -> None:
+        lote = desmontar(prompt)
+        if lote is None:
+            return
+        try:
+            salidas = {d["id"]: d["output"] for d in json.loads(_RE_VALLA.sub("", respuesta.strip()))
+                       if isinstance(d, dict) and isinstance(d.get("output"), str)}
+        except (ValueError, TypeError, KeyError):
+            return
+        for e in lote.entradas:
+            entrada = str(e.get("input", "")).strip()
+            # Solo textos cortos: un párrafo de prosa que vuelve igual puede ser un descuido del
+            # modelo y merece la segunda oportunidad que le da BabelDOC.
+            if entrada and len(_RE_PALABRA_PROSA.findall(entrada)) < 6 and salidas.get(e.get("id"), "").strip() == entrada:
+                self._sin_cambios.add(entrada)
 
     def metricas_completas(self) -> dict[str, int]:
         datos = self.metricas.como_dict()
@@ -677,6 +714,9 @@ class TraductorRolLLM(BaseTranslator):
         """Ruta sencilla (un párrafo suelto). BabelDOC la usa como reserva."""
         from ..prompt import prompt_parrafo
 
+        if text and text.strip() in self._sin_cambios:
+            self.metricas.sin_cambios_evitadas += 1
+            return text
         return self._llamar(prompt_parrafo(self.lang_out_pylore, text), sistema=self.prompt_sistema, formato_json=False)
 
     def __del__(self):  # BaseTranslator escribe en el log al destruirse; no hace falta aquí

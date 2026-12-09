@@ -497,3 +497,22 @@ def test_el_consumo_explica_por_que_fallaron(tmp_path, monkeypatch):
     TraductorRolLLM(cliente, "S", "en", ignore_cache=True).do_llm_translate("x")
     m = usage.de_hoy(tmp_path)["gemini:lento"]
     assert (m["peticiones"], m["errores"], m["tipos_error"]) == (2, 1, {"saturado": 1})
+
+
+def test_los_textos_que_el_modelo_dejo_igual_no_se_vuelven_a_pedir():
+    """BabelDOC toma «salida = entrada» como fallo y repite la petición párrafo a párrafo. Con nombres,
+    créditos o líneas de índice el modelo los deja igual con razón: esas repeticiones se contestan en local.
+    La prosa que vuelve igual sí se repite (puede ser un descuido del modelo)."""
+    nombre = "Doug Kovacs"
+    prosa = "The ghouls of Nehwon speak the language of scholars and nobles in the old city."
+    respuesta_lote = json.dumps([{"id": 0, "output": nombre}, {"id": 1, "output": prosa},
+                                 {"id": 2, "output": "Traducido"}])
+    t = _traductor([respuesta_lote, "Los gules de Nehwon…"], lotes_por_peticion=1)
+    t.do_llm_translate(prompt_babeldoc([nombre, prosa, "Something else"]), {"request_json_mode": True})
+    suelto = "Output ONLY the translated es text.\n\nNow translate the following text:\n\n"
+    assert t.do_llm_translate(suelto + nombre) == nombre
+    assert t.do_translate(nombre) == nombre
+    assert len(t.cliente.llamadas) == 1  # ninguna petición más para el nombre
+    assert t.do_llm_translate(suelto + prosa) == "Los gules de Nehwon…"
+    assert len(t.cliente.llamadas) == 2
+    assert t.metricas.como_dict()["sin_cambios_evitadas"] == 2
