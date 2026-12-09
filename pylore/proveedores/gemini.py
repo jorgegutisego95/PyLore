@@ -157,7 +157,7 @@ class ProveedorGeminiApiKey(Proveedor):
         plan_gratuito=True,
         url_claves="https://aistudio.google.com/apikey",
         pista_clave=N_("Empieza por «AIza…»"),
-        ayuda=N_("Crea una clave en Google AI Studio. Para manuales largos activa la facturación del proyecto de la clave."),
+        ayuda=N_("Crea una clave gratuita en Google AI Studio con tu cuenta de Google."),
     )
 
     def crear_cliente(

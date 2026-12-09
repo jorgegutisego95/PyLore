@@ -99,3 +99,14 @@ def test_eleccion_del_modelo_ligero():
     assert obtener_proveedor("openai").elegir_ligero(["modelo-grande", "modelo-mini", "modelo-nano"]) == "modelo-nano"
     assert obtener_proveedor("openai").elegir_ligero([]) == ""  # sin reserva fija
     assert gemini.info.plan_gratuito and not obtener_proveedor("openai").info.plan_gratuito
+
+
+def test_motivo_legible_sin_nombres_de_clase():
+    from pylore.proveedores.base import ErrorCuotaAgotada, ErrorServicio, motivo_legible
+
+    assert motivo_legible(ErrorCuotaAgotada("x")) == "ha agotado su límite diario de peticiones"
+    plan = ErrorCuotaAgotada("x")
+    plan.permanente = True
+    assert motivo_legible(plan) == "no está incluido en tu plan"
+    assert motivo_legible(ErrorServicio("x")) == "no responde o está saturado"
+    assert "Error" not in motivo_legible(RuntimeError("x"))

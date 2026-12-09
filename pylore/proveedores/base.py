@@ -60,6 +60,22 @@ class RespuestaLLM:
 # --- Errores normalizados (independientes del proveedor) ---------------------------------
 
 
+def motivo_legible(exc: BaseException) -> str:
+    """Por qué un modelo deja de estar disponible, en palabras (sin nombres de clases de Python).
+    Devuelve el texto en español marcado para el catálogo; quien lo muestra lo pasa por tr()."""
+    nombre = type(exc).__name__
+    if nombre == "ErrorCuotaAgotada":
+        return N_("no está incluido en tu plan") if getattr(exc, "permanente", False) else N_("ha agotado su límite diario de peticiones")
+    return {
+        "ErrorCredenciales": N_("su clave no es válida o falta"),
+        "ErrorPeticion": N_("ha rechazado la petición (modelo o ajustes no admitidos)"),
+        "ErrorLimiteTemporal": N_("está limitando las peticiones"),
+        "ErrorServicio": N_("no responde o está saturado"),
+        "ErrorRespuestaIncompleta": N_("ha devuelto respuestas incompletas"),
+        "ErrorContenidoBloqueado": N_("ha bloqueado el contenido con sus filtros"),
+    }.get(nombre, N_("ha fallado"))
+
+
 class ErrorProveedor(Exception):
     """Error base. `mensaje_usuario` es apto para la interfaz (en español, sin detalles técnicos)."""
 

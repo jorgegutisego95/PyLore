@@ -242,3 +242,8 @@ dialog.vista[open] { display: flex; }
 .insignia.preparado { background: var(--primario); color: #fff; }
 @keyframes resaltar { 0%, 100% { box-shadow: none; } 30% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--primario) 45%, transparent); } }
 .trabajo.recien-anadido { animation: resaltar 1.6s ease-in-out 2; }
+
+/* Asistente de clave: explicación del plan gratuito */
+.pasos-compactos { margin: .3rem 0 .6rem 1.2rem; padding: 0; }
+.pasos-compactos li { margin: .2rem 0; }
+.insignia.gratis { background: var(--ok); color: #fff; margin-left: .5rem; font-size: .7rem; vertical-align: middle; }

@@ -911,9 +911,28 @@ let proveedorAsistente = null;
 
 function abrirAsistenteClave(proveedor = null) {
   $("#clave-opciones").replaceChildren(...estadoApp.proveedores.map((p) => el("button", { class: "tarjeta-proveedor opcion", type: "button", onclick: () => pasoClave(p.proveedor) },
-    el("h3", {}, p.nombre), el("p", { class: "tenue pequeno" }, p.ayuda), p.configurado ? el("p", { class: "estado-ok" }, "✅ Ya configurado") : null)));
+    el("h3", {}, p.nombre, p.plan_gratuito ? el("span", { class: "insignia gratis" }, t("Gratis")) : null),
+    el("p", { class: "tenue pequeno" }, p.plan_gratuito ? t("Plan gratuito con tu cuenta de Google: un manual al día sin pagar.") : t("De pago por uso (sin plan gratuito de API).")),
+    p.configurado ? el("p", { class: "estado-ok" }, "✅ Ya configurado") : null)));
   if (proveedor) pasoClave(proveedor); else mostrarPasoClave("proveedor");
   if (!dialogoClave.open) dialogoClave.showModal();
+}
+
+// Gemini gratis, explicado paso a paso y con lo que implica (lo ve quien no ha usado nunca una API).
+function explicacionGratuito(p) {
+  return [
+    el("strong", {}, t("Gratis con tu cuenta de Google")),
+    el("ol", { class: "pasos-compactos" },
+      el("li", {}, t("Pulsa «🔑 Abrir la página de claves» e inicia sesión con tu cuenta de Google (la de Gmail sirve).")),
+      el("li", {}, t("La primera vez, acepta las condiciones de Google AI Studio.")),
+      el("li", {}, t("Pulsa «Crear clave de API» (Create API key). No pide tarjeta.")),
+      el("li", {}, t("Copia la clave y pulsa «📋 Pegar» aquí. Después PyLore ya no necesita tu sesión de Google."))),
+    el("strong", {}, t("Qué implica el plan gratuito")),
+    el("ul", { class: "pasos-compactos" },
+      el("li", {}, t("Tiene un límite de peticiones al día. Con el modelo ligero ({m}), unas 500: un manual entero al día. Si se agota, PyLore espera a que se renueve (a medianoche en California, las 9:00 en España) y sigue solo.", { m: p.modelo_ligero })),
+      el("li", {}, t("Según sus condiciones, Google puede usar el texto que envías para mejorar sus productos, y puede leerlo una persona. No traduzcas documentos confidenciales con el plan gratuito.")),
+      el("li", {}, t("No te cobrarán nada mientras no actives la facturación en ese proyecto de Google.")),
+      el("li", {}, t("Requisitos de Google: ser mayor de edad y estar en un país donde AI Studio esté disponible (España lo está).")))];
 }
 
 function mostrarPasoClave(paso) {
@@ -925,9 +944,9 @@ function pasoClave(proveedor) {
   $("#clave-titulo").textContent = t("Clave de {nombre}", { nombre: proveedorAsistente.nombre });
   $("#clave-pista").textContent = proveedorAsistente.pista_clave || "";
   $("#clave-ayuda").textContent = proveedorAsistente.ayuda || "";
-  $("#clave-plan").textContent = proveedorAsistente.plan_gratuito
-    ? t("Este proveedor tiene plan gratuito: PyLore usará su modelo ligero ({m}), que da para un manual entero al día sin pagar.", { m: proveedorAsistente.modelo_ligero })
-    : t("Este proveedor no tiene plan gratuito de API: cada petición se paga (con el modelo ligero, muy poco). Si quieres traducir gratis, usa Gemini.");
+  $("#clave-plan").replaceChildren(...(proveedorAsistente.plan_gratuito ? explicacionGratuito(proveedorAsistente) : [
+    el("strong", {}, t("Sin plan gratuito.")), " ",
+    t("La API de este proveedor se paga por uso desde la primera petición (con su modelo ligero, muy poco), aunque uses su chat gratis: son productos distintos. Si quieres traducir sin pagar, usa Google Gemini.")]));
   $("#clave-valor").value = "";
   $("#clave-valor").type = "password";
   $("#clave-resultado").classList.add("oculto");
