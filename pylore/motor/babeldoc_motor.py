@@ -26,7 +26,7 @@ import pymupdf
 from .. import config, glosario, idiomas, ocr, pdfutil, prompt, rutas, verificacion
 from ..proveedores import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, modelo_ligero, obtener_proveedor
 from ..textos import N_, tr
-from . import capitales, composicion, tablas
+from . import capitales, composicion, guiones, tablas
 from .traductor_llm import TraduccionCancelada, TraductorRolLLM
 
 log = logging.getLogger("pylore.motor")
@@ -347,6 +347,10 @@ class MotorBabelDOC:
                         pdf_a_traducir, cw, k, tramo, lang_in, opciones, ajustes, traductor, objeto_glosario,
                         usar_ocr, analisis.escaneado, aviso_tramo, parar,
                     )
+                try:
+                    guiones.reparar(mono_k)
+                except Exception:  # noqa: BLE001 - un guion que falta no debe parar la traducción
+                    log.exception("No se pudieron añadir los guiones de las palabras partidas.")
                 if lista_capitales:
                     self._componer_capitales(mono_k, tramo, lista_capitales, cw, traductor, opciones)
                 if lista_tablas:

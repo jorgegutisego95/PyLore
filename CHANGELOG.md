@@ -29,6 +29,10 @@ antes como 2.x se retiran de GitHub.
   mezclado. Ahora PyLore las detecta por sus filetes, las traduce celda a celda (una petición por
   tramo) y escribe cada celda en su sitio, reduciendo la letra si no cabe. En el DCC 101 hay cinco
   (págs. 6, 7, 9, 12 y 18).
+- **Palabras partidas sin guion**: cuando la traducción no cabe ni con la letra al mínimo, BabelDOC
+  parte palabras por cualquier letra («de s / u propia», «aq / uí»). PyLore localiza esos cortes
+  (la línea no acaba en espacio y la palabra unida existe en el documento) y añade el guion que
+  falta. En el DCC 101 eran 28.
 
 ### Cambiado
 - La traducción usa una letra con o sin remates según el original (Noto Serif / Noto Sans), en vez
