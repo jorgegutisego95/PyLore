@@ -254,3 +254,16 @@ dialog.vista[open] { display: flex; }
 .barra-dia { flex: 1; height: 100%; display: flex; align-items: flex-end; cursor: default; }
 .barra-dia span { display: block; width: 100%; max-width: 14px; margin: 0 auto; background: var(--tenue); opacity: .55; border-radius: 4px 4px 0 0; }
 .barra-dia.actual span, .barra-dia:hover span, .barra-dia:focus span { background: var(--primario); opacity: 1; }
+
+/* Buscador del visor */
+.vista-busqueda { position: relative; }
+.vista-busqueda input { width: 15rem; }
+.vista-resultados { position: absolute; top: calc(100% + 4px); right: 0; z-index: 5; width: min(34rem, 90vw); max-height: 60vh; overflow: auto;
+  background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 8px; box-shadow: var(--sombra); padding: .4rem; }
+.vista-resultado { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--borde);
+  padding: .4rem .3rem; color: var(--texto); cursor: pointer; font: inherit; }
+.vista-resultado:hover, .vista-resultado:focus { background: var(--primario-claro); }
+.vista-fila.destacada { animation: destacar 1.6s ease-out; }
+@keyframes destacar { from { box-shadow: inset 0 0 0 4px var(--primario); } to { box-shadow: inset 0 0 0 0 transparent; } }
+/* Glosario: términos sugeridos desde un PDF */
+.tabla-glosario tr.sugerido td { background: var(--aviso-claro); }

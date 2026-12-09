@@ -61,7 +61,7 @@ def textos_html() -> set[str]:
 
 
 # Literales de app.js que no son texto visible (clases CSS, cabeceras, teclas, métodos HTTP…).
-_RUIDO = {"(prefers-color-scheme: dark)", "ArrowLeft", "ArrowRight", "Content-Type", "DELETE", "Enter", "GET", "POST", "PUT",
+_RUIDO = {"Escape", "(prefers-color-scheme: dark)", "ArrowLeft", "ArrowRight", "Content-Type", "DELETE", "Enter", "GET", "POST", "PUT",
           "Notification", "SCRIPT", "STYLE", "PyLore", "use strict", "boton enlace", "boton peligro", "boton secundario",
           "botonera compacta", "estado-conexion mal", "estado-conexion ok", "nota error", "nota info", "nota ok",
           "tarjeta estrecha", "tarjeta-proveedor opcion", "tenue pequeno", "recien-anadido", "0px 0px -70% 0px", "insignia gratis"}

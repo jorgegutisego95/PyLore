@@ -230,7 +230,8 @@ def _abrir_ventana(url: str, app, gestor) -> None:
     )
 
     def dialogo_guardar(nombre: str) -> str | None:
-        r = ventana.create_file_dialog(webview.FileDialog.SAVE, save_filename=nombre, file_types=("Documentos PDF (*.pdf)",))
+        tipos = ("Libros electrónicos (*.epub)",) if nombre.lower().endswith(".epub") else ("Documentos PDF (*.pdf)",)
+        r = ventana.create_file_dialog(webview.FileDialog.SAVE, save_filename=nombre, file_types=tipos)
         if not r:
             return None
         return r if isinstance(r, str) else r[0]

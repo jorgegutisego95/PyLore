@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import csv
 import logging
+import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,3 +88,73 @@ def a_glosario_babeldoc(entradas: list[EntradaGlosario], lang_out: str = idiomas
     from babeldoc.glossary import Glossary, GlossaryEntry
 
     return Glossary(nombre, [GlossaryEntry(e.original, e.traduccion, lang_out) for e in utiles])
+
+
+# --- Términos del manual (sugerencias para el glosario, sin gastar cuota) ---------------------
+_PALABRA = r"[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'’]+(?:-[A-Za-zÀ-ÿ'’]+)*"
+_RE_NOMBRE = re.compile(rf"(?<![\w'’-]){_PALABRA}(?:\s+(?:(?:of|the|de|del|la|el|von|van)\s+){{0,2}}{_PALABRA}){{0,3}}")
+# Palabras que empiezan con mayúscula por estar al principio de una frase o ser de uso general.
+_COMUNES = {
+    "the", "a", "an", "this", "these", "that", "those", "in", "on", "at", "as", "if", "when", "but", "and", "or",
+    "it", "its", "each", "all", "any", "some", "for", "from", "with", "by", "to", "of", "his", "her", "their",
+    "they", "he", "she", "we", "you", "your", "our", "there", "here", "what", "which", "who", "how", "why", "while",
+    "after", "before", "once", "then", "also", "however", "although", "because", "since", "so", "no", "not",
+    "page", "table", "chapter", "figure", "appendix", "note", "example", "see", "one", "two", "three", "four",
+    "five", "six", "seven", "eight", "nine", "ten", "first", "second", "third", "level", "roll", "result",
+}
+
+
+def sugerir_terminos(pdf: Path, paginas: list[int] | None = None, conocidos: Iterable[str] = (), maximo: int = 80) -> list[dict]:
+    """Nombres propios que se repiten en el PDF (lugares, dioses, facciones…), para fijar su
+    traducción en el glosario y que todo el manual los trate igual. Se hace en local: no gasta cuota.
+
+    Un término cuenta si aparece al menos 3 veces (2 de ellas en mitad de una frase, para no
+    confundirlo con la primera palabra de una oración) y casi nunca en minúsculas."""
+    import pymupdf
+
+    textos = []
+    with pymupdf.open(pdf) as doc:
+        for n in (paginas or range(1, doc.page_count + 1))[:400]:
+            textos.append(doc[n - 1].get_text())
+    texto = re.sub(r"-\n(?=[a-z])", "", "\n".join(textos))
+    texto = re.sub(r"\s+", " ", texto)
+    total: Counter[str] = Counter()
+    en_medio: Counter[str] = Counter()
+    contexto: dict[str, str] = {}
+    corrientes = set(re.findall(r"(?<![\w'’-])[a-zß-öø-ÿ]+", texto))  # palabras que se usan en minúscula
+    for m in _RE_NOMBRE.finditer(texto):
+        previo = texto[max(0, m.start() - 2):m.start()].strip()
+        al_inicio = not previo or previo[-1] in ".!?:\"“”«»(—–•"
+        palabras = m.group(0).split()
+        n_palabras = len(palabras)
+        while palabras and palabras[0].lower() in _COMUNES:  # «The Rat God» → «Rat God»
+            palabras.pop(0)
+        while palabras and palabras[-1].lower() in _COMUNES:  # «General The» → «General»
+            palabras.pop()
+        if al_inicio and len(palabras) > 1 and palabras[0].lower() in corrientes:
+            palabras.pop(0)  # «Later Fafhrd»: «Later» solo va en mayúscula por abrir la frase
+            while palabras and palabras[0].lower() in _COMUNES:  # «Gods of Lankhmar» → no «of Lankhmar»
+                palabras.pop(0)
+        if len(palabras) < n_palabras and palabras and m.group(0).split()[0] != palabras[0]:
+            al_inicio = False  # lo que abría la frase era la palabra quitada, no el nombre
+        if palabras:
+            palabras[-1] = re.sub(r"['’]s?$", "", palabras[-1])  # «Leiber’s» cuenta como «Leiber»
+        termino = " ".join(palabras)
+        if len(termino) < 3 or termino.lower() in _COMUNES:
+            continue
+        total[termino] += 1
+        if not al_inicio:
+            en_medio[termino] += 1
+        contexto.setdefault(termino, texto[max(0, m.start() - 60):m.end() + 60].strip())
+    vistos = {c.strip().lower() for c in conocidos}
+    salida = []
+    for termino, veces in total.most_common():
+        if veces < 3 or en_medio[termino] < 2 or termino.lower() in vistos:
+            continue
+        minusculas = len(re.findall(rf"(?<![\w-]){re.escape(termino.lower())}(?![\w-])", texto))
+        if minusculas > veces * 0.3:
+            continue  # palabra corriente («Law» / «law»)
+        salida.append({"original": termino, "veces": veces, "contexto": contexto[termino]})
+        if len(salida) >= maximo:
+            break
+    return salida

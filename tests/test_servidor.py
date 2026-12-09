@@ -203,3 +203,68 @@ def test_ya_traducido_se_pregunta_y_se_sobrescribe(cliente, fabrica_pdf):
     t = gestor.obtener(ids[0])
     assert not mono.exists() and not t.ya_traducido
     assert t.opciones["forzar"] and t.opciones["ignorar_cache"]
+
+
+# --- Funciones nuevas: buscador del visor, términos del manual y EPUB -------------------------
+TEXTO_NEHWON = [
+    "The city of Lankhmar stands by the Inner Sea. Travellers reach Lankhmar by ship. The Gray Mouser lives in Lankhmar.",
+    "In Nehwon, the Gray Mouser and Fafhrd fight. Many say Lankhmar is old. The Inner Sea is wide and the Inner Sea is deep.",
+    "Fafhrd drinks in Lankhmar. Later Fafhrd sails to Nehwon again, and Nehwon smiles. The law of the city is the law, later.",
+]
+
+
+def test_buscar_en_el_visor(cliente, fabrica_pdf):
+    c, gestor = cliente
+    pdf = fabrica_pdf("buscar.pdf", TEXTO_NEHWON)
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {}}).json()["anadidos"][0]
+    r = c.get(f"/api/trabajos/{i}/buscar", params={"q": "fafhrd"}).json()
+    assert [x["pagina"] for x in r["resultados"]] == [2, 3]
+    assert r["resultados"][1]["original"] == 2 and r["resultados"][1]["traduccion"] == 0
+    assert "Fafhrd" in r["resultados"][0]["extracto"]
+    assert c.get(f"/api/trabajos/{i}/buscar", params={"q": "x"}).json()["resultados"] == []  # demasiado corta
+    assert c.get("/api/trabajos/noexiste/buscar", params={"q": "abc"}).status_code == 404
+
+
+def test_buscar_tambien_en_la_traduccion(cliente, fabrica_pdf):
+    c, gestor = cliente
+    pdf = fabrica_pdf("orig.pdf", ["uno", "dos", "tres"])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {}}).json()["anadidos"][0]
+    parcial = fabrica_pdf("parcial.pdf", ["la espada de Lankhmar"])  # traducida solo la página 3
+    t = gestor.obtener(i)
+    t.parcial, t.paginas_hechas = str(parcial), [3]
+    r = c.get(f"/api/trabajos/{i}/buscar", params={"q": "espada"}).json()["resultados"]
+    assert r == [{"pagina": 3, "original": 0, "traduccion": 1, "extracto": "la espada de Lankhmar…"}]
+
+
+def test_terminos_del_manual(cliente, fabrica_pdf):
+    c, _ = cliente
+    pdf = fabrica_pdf("nehwon.pdf", TEXTO_NEHWON)
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {"lang_out": "fr"}}).json()["anadidos"][0]
+    r = c.get(f"/api/trabajos/{i}/terminos").json()
+    nombres = {x["original"]: x["veces"] for x in r["terminos"]}
+    assert r["lang_out"] == "fr"
+    assert nombres == {"Lankhmar": 5, "Nehwon": 3, "Inner Sea": 3, "Fafhrd": 3}  # Gray Mouser: solo 2 veces
+    assert "The" not in nombres and "Law" not in nombres and "Many" not in nombres  # palabras corrientes
+    # Lo que ya está en el glosario no se vuelve a proponer.
+    c.put("/api/glosario", headers=CABECERA, json={"entradas": [{"original": "Lankhmar", "traduccion": "Lankhmar", "idioma": "fr"}]})
+    assert "Lankhmar" not in {x["original"] for x in c.get(f"/api/trabajos/{i}/terminos").json()["terminos"]}
+
+
+def test_epub_del_traducido(cliente, fabrica_pdf):
+    import zipfile
+
+    c, gestor = cliente
+    pdf = fabrica_pdf("libro.pdf", ["Capítulo de prueba"])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {}}).json()["anadidos"][0]
+    assert c.get(f"/api/trabajos/{i}/descargar/epub").status_code == 404  # aún no hay traducción
+    mono = fabrica_pdf("libro-es.pdf", ["La espada y la bru-\njería de Lankhmar.", "Segunda página del libro."])
+    gestor.obtener(i).mono = str(mono)
+    r = c.get(f"/api/trabajos/{i}/descargar/epub")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/epub+zip"
+    destino = mono.with_suffix(".epub")
+    assert destino.is_file()
+    with zipfile.ZipFile(destino) as z:
+        assert z.namelist()[0] == "mimetype" and z.read("mimetype") == b"application/epub+zip"
+        assert z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED
+        textos = " ".join(z.read(n).decode() for n in z.namelist() if n.startswith("OEBPS/p"))
+    assert "Segunda página del libro." in textos

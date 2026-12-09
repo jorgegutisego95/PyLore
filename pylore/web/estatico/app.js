@@ -409,6 +409,7 @@ function botonesResultado(t) {
   if (t.mono) b.push(el("button", { class: "boton", onclick: () => guardarResultado(t.id, "mono") }, "⬇️ Guardar traducido"));
   if (t.bilingue) b.push(el("button", { class: "boton secundario", onclick: () => guardarResultado(t.id, "bilingue") }, "⬇️ Guardar bilingüe"));
   if (t.mono) b.push(el("button", { class: "boton secundario", onclick: () => api("POST", `/api/trabajos/${t.id}/abrir/mono`).catch((e) => avisar(e.message, "error")) }, "📖 Abrir PDF"));
+  if (t.mono) b.push(el("button", { class: "boton secundario", title: t("Libro electrónico con el texto traducido, para leerlo en el móvil o en un lector de libros (sin la maquetación del PDF)."), onclick: () => guardarResultado(t.id, "epub") }, "📚 EPUB"));
   b.push(el("button", { class: "boton secundario", onclick: () => abrirCarpetaSalida(t.id) }, "📂 Abrir carpeta"));
   return b;
 }
@@ -511,6 +512,7 @@ function pintarTrabajo(t) {
   if (t.estado === "esperando_cuota") acc.append(el("button", { class: "boton secundario", onclick: accion("POST", `/api/trabajos/${t.id}/reanudar`) }, "▶ Reanudar ahora"));
   if ([...ACTIVOS, "en_cola", "esperando_cuota"].includes(t.estado)) acc.append(el("button", { class: "boton peligro", onclick: () => cancelar(t) }, "✖ Cancelar"));
   if (t.estado === "terminado") acc.append(...botonesResultado(t));
+  if (["preparado", "en_cola", "terminado"].includes(t.estado)) acc.append(el("button", { class: "boton secundario", title: t("Busca nombres propios que se repiten (lugares, dioses…) para fijar su traducción en el glosario. No gasta cuota."), onclick: () => sugerirTerminos(t) }, "🔎 Términos"));
   if (["error", "cancelado"].includes(t.estado)) acc.append(el("button", { class: "boton", onclick: accion("POST", `/api/trabajos/${t.id}/reintentar`) }, "↻ Reintentar"));
   if (t.verificacion) {
     const abierta = verificacionesAbiertas.has(t.id);
@@ -752,6 +754,31 @@ function refrescarVistaSiAbierta(inst) {
   if (firma !== vista.firma) { vista.firma = firma; cargarVista(false); }
 }
 
+// Buscador del visor: páginas donde aparece el texto en el original y en la traducción.
+const cajaResultados = $("#vista-resultados");
+async function buscarEnVista() {
+  const q = $("#vista-buscar").value.trim();
+  if (q.length < 2) { cajaResultados.classList.add("oculto"); return; }
+  let r;
+  try { r = await api("GET", `/api/trabajos/${vista.id}/buscar?q=${encodeURIComponent(q)}`); }
+  catch (e) { avisar(e.message, "error"); return; }
+  const filas = r.resultados.map((x) => el("button", { class: "vista-resultado", role: "option", onclick: () => saltarAResultado(x.pagina) },
+    el("strong", {}, t("Página {p}", { p: x.pagina })), " ",
+    el("span", { class: "tenue pequeno" }, [x.original ? t("original: {n}", { n: x.original }) : "", x.traduccion ? t("traducción: {n}", { n: x.traduccion }) : ""].filter(Boolean).join(" · ")),
+    el("div", { class: "pequeno", translate: "no" }, x.extracto)));
+  cajaResultados.replaceChildren(el("div", { class: "tenue pequeno" }, t("{n} página(s) con «{q}»", { n: r.resultados.length, q })), ...filas);
+  cajaResultados.classList.remove("oculto");
+}
+async function saltarAResultado(p) {
+  cajaResultados.classList.add("oculto");
+  if (!paginasVista().includes(p)) { $("#vista-solo-traducidas").checked = false; await cargarVista(false); }
+  irAPagina(p);
+  const fila = vista.filas.get(p);
+  if (fila) { fila.classList.remove("destacada"); void fila.offsetWidth; fila.classList.add("destacada"); }
+}
+$("#vista-buscar").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); buscarEnVista(); } if (e.key === "Escape" && !cajaResultados.classList.contains("oculto")) { e.preventDefault(); e.stopPropagation(); cajaResultados.classList.add("oculto"); } });
+$("#vista-buscar").addEventListener("search", () => { if (!$("#vista-buscar").value) cajaResultados.classList.add("oculto"); });
+
 $("#vista-anterior").addEventListener("click", () => moverPagina(-1));
 $("#vista-siguiente").addEventListener("click", () => moverPagina(1));
 $("#vista-pagina").addEventListener("change", (e) => irAPagina(Number(e.target.value)));
@@ -819,7 +846,7 @@ async function cargarGlosario() {
 function pintarGlosario() {
   const filtro = $("#filtro-glosario").value.trim().toLowerCase();
   const filas = glosario.map((e, i) => ({ e, i })).filter(({ e }) => !filtro || `${e.original} ${e.traduccion}`.toLowerCase().includes(filtro))
-    .map(({ e, i }) => el("tr", {},
+    .map(({ e, i }) => el("tr", e.sugerido ? { class: "sugerido", title: t("Aparece {n} veces: «{c}»", { n: e.veces, c: e.contexto }) } : {},
       el("td", {}, el("input", { value: e.original, "aria-label": "Término original", oninput: (ev) => { glosario[i].original = ev.target.value; } })),
       el("td", {}, el("input", { value: e.traduccion, "aria-label": "Traducción", oninput: (ev) => { glosario[i].traduccion = ev.target.value; } })),
       el("td", {}, el("select", { "aria-label": "Idioma de destino", onchange: (ev) => { glosario[i].idioma = ev.target.value; } },
@@ -829,6 +856,21 @@ function pintarGlosario() {
   $("#resumen-glosario").textContent = t("{n} término(s).", { n: glosario.length });
 }
 $("#filtro-glosario").addEventListener("input", pintarGlosario);
+// Términos del manual: nombres propios que se repiten, propuestos arriba del glosario (por defecto,
+// sin traducir); el usuario cambia los que quiera y guarda.
+async function sugerirTerminos(trabajo) {
+  tostada(t("Buscando nombres propios en «{pdf}»…", { pdf: trabajo.nombre }), "info");
+  let r;
+  try { r = await api("GET", `/api/trabajos/${trabajo.id}/terminos`); }
+  catch (e) { avisar(e.message, "error"); return; }
+  irA("panel-glosario");
+  await cargarGlosario();
+  if (!r.terminos.length) { tostada(t("No hay nombres propios nuevos en «{pdf}»: ya están todos en el glosario.", { pdf: r.nombre })); return; }
+  glosario.unshift(...r.terminos.map((x) => ({ original: x.original, traduccion: x.original, idioma: r.lang_out, sugerido: true, veces: x.veces, contexto: x.contexto })));
+  $("#filtro-glosario").value = "";
+  pintarGlosario();
+  avisar(t("{n} nombres propios de «{pdf}» añadidos arriba (resaltados). Por defecto se dejan sin traducir: cambia la traducción de los que quieras, quita los que sobren con ✕ y pulsa «Guardar».", { n: r.terminos.length, pdf: r.nombre }), "info", 14);
+}
 $("#boton-anadir-termino").addEventListener("click", () => {
   glosario.unshift({ original: "", traduccion: "", idioma: $("#op-destino").value || "es" });
   $("#filtro-glosario").value = "";

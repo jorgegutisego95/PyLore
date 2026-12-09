@@ -303,15 +303,31 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         t = gestor.buscar_en_historial(id_trabajo)
         if not t:
             raise HTTPException(404, N_("No se encuentra ese trabajo."))
+        if tipo == "epub":
+            return _epub(t)
         valor = {"mono": t.get("mono"), "bilingue": t.get("bilingue"), "original": t.get("pdf")}.get(tipo)
         if not valor or not Path(valor).is_file():
             raise HTTPException(404, N_("El archivo ya no existe (¿se ha movido o borrado?)."))
         return Path(valor)
 
+    def _epub(t: dict) -> Path:
+        """EPUB del PDF traducido, junto a él; se rehace si el PDF es más reciente."""
+        from .. import epub
+
+        mono = Path(t.get("mono") or "")
+        if not mono.is_file():
+            raise HTTPException(404, N_("El archivo ya no existe (¿se ha movido o borrado?)."))
+        destino = mono.with_suffix(".epub")
+        if not destino.is_file() or destino.stat().st_mtime < mono.stat().st_mtime:
+            idioma = (t.get("opciones") or {}).get("lang_out") or idiomas.DESTINO_POR_DEFECTO
+            epub.crear_epub(mono, destino, Path(t.get("nombre") or mono.name).stem, idioma)
+        return destino
+
     @app.get("/api/trabajos/{id_trabajo}/descargar/{tipo}")
     def descargar(id_trabajo: str, tipo: str):
         ruta = _ruta_resultado(id_trabajo, tipo)
-        return FileResponse(ruta, media_type="application/pdf", filename=ruta.name)
+        tipo_mime = "application/epub+zip" if ruta.suffix == ".epub" else "application/pdf"
+        return FileResponse(ruta, media_type=tipo_mime, filename=ruta.name)
 
     @app.get("/api/trabajos/{id_trabajo}/ver/{tipo}")
     def ver(id_trabajo: str, tipo: str):
@@ -521,6 +537,55 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             "estado": t.get("estado"),
             "version": gestor.version,
         }
+
+    @app.get("/api/trabajos/{id_trabajo}/buscar")
+    def buscar(id_trabajo: str, q: str = ""):
+        """Páginas donde aparece `q` en el original y en la traducción (para el buscador del visor)."""
+        import pymupdf
+
+        consulta = q.strip()
+        if len(consulta) < 2:
+            return {"consulta": consulta, "resultados": []}
+        original, traducido, hechas, _t = _fuentes_vista(id_trabajo)
+        if not original.is_file():
+            raise HTTPException(404, N_("El PDF original ya no existe."))
+        encontrados: dict[int, dict] = {}
+
+        def recorrer(ruta: Path, paginas: list[tuple[int, int]], lado: str) -> None:
+            with pymupdf.open(ruta) as doc:
+                for indice, numero in paginas:
+                    if indice >= doc.page_count:
+                        continue
+                    texto = " ".join(doc[indice].get_text().split())
+                    posiciones = [m.start() for m in re.finditer(re.escape(consulta), texto, re.IGNORECASE)]
+                    if posiciones:
+                        r = encontrados.setdefault(numero, {"pagina": numero, "original": 0, "traduccion": 0, "extracto": ""})
+                        r[lado] = len(posiciones)
+                        if not r["extracto"] or lado == "traduccion":
+                            i = posiciones[0]
+                            r["extracto"] = ("…" if i > 50 else "") + texto[max(0, i - 50):i + len(consulta) + 70] + "…"
+
+        total = pdfutil.numero_paginas(original)
+        recorrer(original, [(n - 1, n) for n in range(1, min(total, 2000) + 1)], "original")
+        if traducido is not None:
+            recorrer(traducido, list(enumerate(hechas)), "traduccion")
+        return {"consulta": consulta, "resultados": sorted(encontrados.values(), key=lambda r: r["pagina"])[:300]}
+
+    @app.get("/api/trabajos/{id_trabajo}/terminos")
+    def terminos(id_trabajo: str):
+        """Nombres propios que se repiten en el PDF y aún no están en el glosario (sin gastar cuota)."""
+        _original, _traducido, _hechas, t = _fuentes_vista(id_trabajo)
+        pdf = Path(t["pdf"])
+        if not pdf.is_file():
+            raise HTTPException(404, N_("El PDF original ya no existe."))
+        opciones = t.get("opciones") or {}
+        try:
+            paginas = pdfutil.analizar_paginas(opciones.get("paginas"), pdfutil.numero_paginas(pdf))
+        except ValueError:
+            paginas = None
+        conocidos = [e.original for e in glosario_mod.cargar_glosario(glosario_mod.rutas_glosario_para(pdf))]
+        return {"lang_out": opciones.get("lang_out") or idiomas.DESTINO_POR_DEFECTO, "nombre": t.get("nombre"),
+                "terminos": glosario_mod.sugerir_terminos(pdf, paginas, conocidos)}
 
     @app.get("/api/trabajos/{id_trabajo}/pagina/{numero}")
     def pagina(id_trabajo: str, numero: int, lado: str = "original", ancho: int = 900):
