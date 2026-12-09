@@ -19,10 +19,9 @@ import sys
 import threading
 import time
 import urllib.request
-import webbrowser
 from pathlib import Path
 
-from . import ID_APP, NOMBRE_APP, __version__, registro, rutas
+from . import ID_APP, NOMBRE_APP, __version__, registro, rutas, sistema
 from .textos import tr
 
 log = logging.getLogger("pylore.iniciar")
@@ -129,7 +128,7 @@ def main(abrir_navegador: bool = True, ventana: bool = True) -> int:
     if en_marcha:
         log.info("PyLore ya estaba abierto en %s; se abre su interfaz.", url)
         if abrir_navegador:
-            webbrowser.open(url)
+            sistema.abrir_url(url)
         return 0
 
     import uvicorn
@@ -184,7 +183,7 @@ def _abrir_navegador_cuando_listo(servidor, url: str) -> None:
         if getattr(servidor, "started", False):
             break
         time.sleep(0.1)
-    if not webbrowser.open(url):
+    if not sistema.abrir_url(url):
         log.warning("No se pudo abrir el navegador automáticamente. Abre esta dirección: %s", url)
 
 

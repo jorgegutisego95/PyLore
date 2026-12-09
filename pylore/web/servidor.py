@@ -16,7 +16,6 @@ import os
 import platform
 import re
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -27,7 +26,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import ID_APP, NOMBRE_APP, __version__, config, consumo, credenciales, idiomas, pdfutil, rutas, textos
+from .. import ID_APP, NOMBRE_APP, __version__, config, consumo, credenciales, idiomas, pdfutil, rutas, sistema, textos
 from .. import glosario as glosario_mod
 from ..motor.babeldoc_motor import OpcionesTraduccion
 from ..proveedores import ErrorProveedor, crear_cliente, listar_modelos, obtener_proveedor, proveedores_disponibles
@@ -105,12 +104,7 @@ def _guardar_subida(subida: UploadFile, carpeta: Path) -> Path:
 
 
 def _abrir_en_sistema(ruta: Path) -> None:
-    if sys.platform.startswith("win"):
-        os.startfile(str(ruta))  # type: ignore[attr-defined]  # noqa: S606
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", str(ruta)])  # noqa: S603, S607
-    else:
-        subprocess.Popen(["xdg-open", str(ruta)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603, S607
+    sistema.abrir_ruta(ruta)
 
 
 def _unidades_windows() -> list[dict]:
@@ -444,9 +438,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         }
         if url not in permitidas:
             raise HTTPException(400, N_("Enlace no permitido."))
-        import webbrowser
-
-        webbrowser.open(url)
+        sistema.abrir_url(url)
         return {"ok": True}
 
     # --- Cola ---------------------------------------------------------------------------

@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -64,7 +65,8 @@ def limpiar() -> None:
 
 def ejecutar(orden: list[str], **kwargs) -> None:
     print("    $ " + " ".join(str(o) for o in orden), flush=True)
-    subprocess.run(orden, cwd=RAIZ, check=True, **kwargs)
+    kwargs.setdefault("cwd", RAIZ)
+    subprocess.run(orden, check=True, **kwargs)
 
 
 def version() -> str:
@@ -79,10 +81,32 @@ def pruebas() -> None:
     ejecutar([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"])
 
 
+LIBXCB_CURSOR = RAIZ / "empaquetado" / "linux-lib" / "libxcb-cursor.so.0"
+
+
+def obtener_libxcb_cursor() -> None:
+    """Qt 6 necesita libxcb-cursor para abrir la ventana y muchas distribuciones no la traen. Se baja
+    el paquete oficial de la distribución (sin instalarlo) ANTES de PyInstaller, que la mete en el paquete."""
+    if LIBXCB_CURSOR.is_file():
+        return
+    paso("Obteniendo libxcb-cursor0 (paquete oficial, sin instalarlo)")
+    with tempfile.TemporaryDirectory() as tmp:
+        ejecutar(["apt-get", "download", "libxcb-cursor0"], cwd=tmp)
+        deb = next(Path(tmp).glob("libxcb-cursor0_*.deb"))
+        ejecutar(["dpkg-deb", "-x", str(deb), str(Path(tmp) / "x")])
+        origen = next((Path(tmp) / "x").rglob("libxcb-cursor.so.0"))
+        LIBXCB_CURSOR.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(origen.resolve(), LIBXCB_CURSOR)
+
+
 def pyinstaller() -> None:
+    if not ES_WINDOWS:
+        obtener_libxcb_cursor()
     paso("Compilando con PyInstaller")
     ejecutar([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
               "--distpath", str(DIST), "--workpath", str(BUILD / "pyinstaller"), "empaquetado/PyLore.spec"])
+    if not ES_WINDOWS and not list((DIST / "PyLore").rglob("libxcb-cursor.so.0")):
+        raise SystemExit("ERROR: libxcb-cursor.so.0 no ha entrado en el paquete: la ventana no abriría.")
 
 
 def comprimir_portatil(carpeta: Path, destino: Path) -> Path:

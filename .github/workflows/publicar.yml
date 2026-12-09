@@ -59,6 +59,8 @@ jobs:
           cache-dependency-path: requirements*.txt
       - name: Instalar dependencias
         run: python -m pip install -r requirements-dev.txt
+      - name: Actualizar la lista de paquetes (para descargar libxcb-cursor0)
+        run: sudo apt-get update
       - name: Compilar la AppImage (mismo script que en local)
         run: python empaquetado/compilar.py
       - uses: actions/upload-artifact@v7

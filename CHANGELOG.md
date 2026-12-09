@@ -3,6 +3,14 @@
 PyLore aún no tiene una versión definitiva: a partir de aquí se numera 0.x. Las versiones publicadas
 antes como 2.x se retiran de GitHub.
 
+## [0.3.0-beta.2] — 2026-12-09 (beta)
+### Corregido
+- **AppImage: el navegador no se abría.** PyLore lanzaba el navegador (y el visor de PDF o el
+  explorador) con las bibliotecas internas de la AppImage, y flatpak fallaba con «symbol lookup
+  error». Ahora los programas del sistema se abren con el entorno limpio (`pylore/sistema.py`).
+- **AppImage: la ventana propia no se abría** (código -6, falta `xcb-cursor0`). La biblioteca
+  `libxcb-cursor` se obtiene antes de compilar y la compilación se detiene si no queda dentro.
+
 ## [0.3.0-beta.1] — 2026-12-09 (beta)
 ### Añadido
 - **Contador de consumo real**: peticiones (correctas y con error) y tokens de entrada, razonamiento
