@@ -34,6 +34,9 @@ antes como 2.x se retiran de GitHub.
 - **Traducción que ya existe**: al pulsar «▶ Traducir» (o «Traducir todo») se pregunta si se
   sobrescribe. Si se acepta, se borra la anterior y se traduce desde cero, sin usar la caché. Sustituye
   a la casilla «Volver a traducir aunque ya esté traducido».
+- **Script de limpieza** (`Limpiar_PyLore.sh` / `.bat`): borra, preguntando grupo a grupo, lo que
+  PyLore deja en el equipo (datos, caché del motor, entorno, accesos directos, versiones antiguas).
+  Nunca toca los PDF ni sus traducciones.
 
 ### Cambiado
 - El progreso dice «Traduciendo párrafos: 3 de 154» en lugar de «Traduciendo (3/154)».
