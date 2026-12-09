@@ -3,7 +3,7 @@
 PyLore aún no tiene una versión definitiva: a partir de aquí se numera 0.x. Las versiones publicadas
 antes como 2.x se retiran de GitHub.
 
-## [Sin publicar]
+## [0.3.0-beta.3] — 2026-12-10 (beta)
 ### Añadido
 - **Términos del manual** (botón «🔎 Términos» en cada trabajo): busca en local, sin gastar cuota, los
   nombres propios que se repiten (lugares, dioses, facciones…) y los añade arriba en el glosario,
