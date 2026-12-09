@@ -242,7 +242,8 @@ credenciales.json
 .herramientas/
 .cache/
 .codegraph/
-.claude/
+.claude/*
+!.claude/settings.json
 .pytest_cache/
 .ruff_cache/
 

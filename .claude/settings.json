@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Read(./.git/**)",
+      "Read(./node_modules/**)",
+      "Read(./dist/**)",
+      "Read(./build/**)",
+      "Read(./.venv/**)",
+      "Read(./.venv-*/**)",
+      "Read(./.uv_cache/**)",
+      "Read(./.uv_python/**)",
+      "Read(./.cache/**)",
+      "Read(./.codegraph/**)",
+      "Read(./**/__pycache__/**)",
+      "Read(./.pytest_cache/**)",
+      "Read(./.ruff_cache/**)",
+      "Read(./empaquetado/herramientas/**)",
+      "Read(./empaquetado/linux-lib/**)",
+      "Read(./**/*.log)",
+      "Read(./**/*.log.*)",
+      "Read(./**/*.pdf)",
+      "Read(./**/*.AppImage)",
+      "Read(./docs/img/**)",
+      "Read(./LICENSE)",
+      "Read(./datos/**)",
+      "Read(./ventana/**)",
+      "Read(./manuales/**)",
+      "Read(./ejemplos/**)",
+      "Read(./traducidos/**)",
+      "Read(./credenciales.json)",
+      "Read(./.env)"
+    ]
+  }
+}
