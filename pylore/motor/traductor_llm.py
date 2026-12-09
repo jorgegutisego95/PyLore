@@ -26,8 +26,8 @@ from babeldoc.utils.atomic_integer import AtomicInteger
 
 from .. import consumo
 from ..proveedores import ClienteLLM, ErrorProveedor
-from ..proveedores.base import ErrorContenidoBloqueado, ErrorLimiteTemporal, motivo_legible
-from ..textos import tr
+from ..proveedores.base import ErrorContenidoBloqueado, ErrorCuotaAgotada, ErrorLimiteTemporal, motivo_legible
+from ..textos import N_, tr
 from .agrupador import AgrupadorLotes
 
 log = logging.getLogger("pylore.motor.llm")
@@ -172,10 +172,15 @@ class TraductorRolLLM(BaseTranslator):
             if self._indice + 1 >= len(self.clientes):
                 return False
             self._indice += 1
-            texto = tr(
-                "«{fallido}» {motivo}; se continúa con «{siguiente}».",
-                fallido=self.etiqueta(fallido), motivo=tr(motivo_legible(exc)), siguiente=self.etiqueta(self.cliente),
-            )
+            # Gemini cuenta la cuota gratuita por modelo: si se cambia a otro del mismo proveedor, se
+            # aclara que no es «la misma cuota» (el siguiente tiene su propio límite diario).
+            mismo = getattr(fallido, "proveedor_id", None) == getattr(self.cliente, "proveedor_id", None)
+            if mismo and isinstance(exc, ErrorCuotaAgotada):
+                plantilla = N_("«{fallido}» {motivo}; se continúa con «{siguiente}», que tiene su propio límite diario.")
+            else:
+                plantilla = N_("«{fallido}» {motivo}; se continúa con «{siguiente}».")
+            texto = tr(plantilla, fallido=self.etiqueta(fallido), motivo=tr(motivo_legible(exc)),
+                       siguiente=self.etiqueta(self.cliente))
             self.cambios_de_modelo.append(texto)
         log.warning(texto)
         if self.al_cambiar_modelo:

@@ -218,7 +218,6 @@ dialog.vista[open] { display: flex; }
 .vista-fila { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; position: relative; }
 .vista-celda { background: var(--fondo); padding: .8rem; text-align: center; overflow-x: auto; }
 .vista-celda img { width: var(--ancho-pagina, 900px); max-width: none; aspect-ratio: auto 612 / 792; box-shadow: 0 2px 12px rgba(0,0,0,.18); background: #fff; }
-.vista-numero { position: absolute; left: .5rem; top: .4rem; font-size: .75rem; color: var(--tenue); }
 .vista-cuerpo[data-modo="original"] .vista-fila, .vista-cuerpo[data-modo="traducido"] .vista-fila,
 .vista-rotulos[data-modo="original"], .vista-rotulos[data-modo="traducido"] { grid-template-columns: 1fr; }
 .vista-cuerpo[data-modo="original"] [data-lado="traducido"], .vista-cuerpo[data-modo="traducido"] [data-lado="original"],

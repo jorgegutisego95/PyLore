@@ -251,15 +251,22 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         confirmar = bool(datos.get("confirmar", True))
         return {"anadidos": [gestor.anadir(p, opts, confirmar=confirmar).id for p in pdfs]}
 
+    async def _sobrescribir(request: Request) -> bool:
+        """Cuerpo opcional {"sobrescribir": true}: rehacer las traducciones que ya existían."""
+        try:
+            return bool((await request.json()).get("sobrescribir", False))
+        except ValueError:
+            return False
+
     @app.post("/api/trabajos/{id_trabajo}/confirmar")
-    def confirmar_trabajo(id_trabajo: str):
-        if not gestor.confirmar([id_trabajo]):
+    async def confirmar_trabajo(id_trabajo: str, request: Request):
+        if not gestor.confirmar([id_trabajo], sobrescribir=await _sobrescribir(request)):
             raise HTTPException(409, N_("Ese trabajo ya no está pendiente de confirmar."))
         return {"ok": True}
 
     @app.post("/api/cola/confirmar-todo")
-    def confirmar_todo():
-        return {"confirmados": gestor.confirmar()}
+    async def confirmar_todo(request: Request):
+        return {"confirmados": gestor.confirmar(sobrescribir=await _sobrescribir(request))}
 
     @app.get("/api/explorar")
     def explorar(ruta: str = ""):

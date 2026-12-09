@@ -472,5 +472,10 @@
  "📂 Abrir carpeta": "📂 Open folder",
  "📋 Pegar": "📋 Paste",
  "📖 Abrir PDF": "📖 Open PDF",
- "🔑 Abrir la página de claves": "🔑 Open the keys page"
+ "🔑 Abrir la página de claves": "🔑 Open the keys page",
+ "Traduciendo párrafos": "Translating paragraphs",
+ "{a} de {b}": "{a} of {b}",
+ "«{fallido}» {motivo}; se continúa con «{siguiente}», que tiene su propio límite diario.": "«{fallido}» {motivo}; continuing with «{siguiente}», which has its own daily limit.",
+ "«{nombre}» ya está traducido.\n\n¿Sobrescribir la traducción? Se borrará la anterior y se volverá a traducir desde cero.": "«{nombre}» is already translated.\n\nOverwrite the translation? The previous one will be deleted and translated again from scratch.",
+ "{n} documentos ya están traducidos.\n\n¿Sobrescribir sus traducciones? Se borrarán las anteriores y se volverán a traducir desde cero.": "{n} documents are already translated.\n\nOverwrite their translations? The previous ones will be deleted and translated again from scratch."
 }

@@ -222,7 +222,7 @@ function leerOpciones() {
   }
   return {
     lang_in: $("#op-idioma").value, lang_out: $("#op-destino").value, paginas, salida: $("input[name=op-salida]:checked").value,
-    usar_glosario: $("#op-glosario").checked, ocr: $("#op-ocr").value, forzar: $("#op-forzar").checked,
+    usar_glosario: $("#op-glosario").checked, ocr: $("#op-ocr").value,
   };
 }
 
@@ -345,7 +345,7 @@ function detalleTrabajo(t) {
     if (t.tramos > 1) partes.push(tx("tramo {a} de {b}", { a: t.tramo, b: t.tramos }));
     if (t.paginas_total) partes.push(tx("{a} de {b} páginas listas", { a: (t.paginas_hechas || []).length, b: t.paginas_total }));
     let etapa = tx(t.etapa || "");
-    if (t.etapa_total > 1) etapa += ` (${t.etapa_actual}/${t.etapa_total})`;
+    if (t.etapa_total > 1) etapa += ": " + tx("{a} de {b}", { a: t.etapa_actual, b: t.etapa_total });
     partes.push(etapa, `${Math.round(t.porcentaje)} %`);
     if (t.segundos_restantes) partes.push(tx("quedan unos {d}", { d: duracion(t.segundos_restantes) }));
     if (t.inicio) partes.push(tx("llevas {d}", { d: duracion(tiempoActivo(t)) }));
@@ -427,6 +427,21 @@ function pintarVerificacion(v) {
 
 const accion = (metodo, url, cuerpo) => () => api(metodo, url, cuerpo).catch((e) => avisar(e.message, "error"));
 
+// Si ya existe la traducción, se pregunta antes de rehacerla (borrándola). Cancelar: no se hace nada.
+function confirmarTraduccion(trabajos) {
+  const hechos = trabajos.filter((x) => x.ya_traducido);
+  if (!hechos.length) return { sobrescribir: false };
+  const pregunta = hechos.length === 1
+    ? tx("«{nombre}» ya está traducido.\n\n¿Sobrescribir la traducción? Se borrará la anterior y se volverá a traducir desde cero.", { nombre: hechos[0].nombre })
+    : tx("{n} documentos ya están traducidos.\n\n¿Sobrescribir sus traducciones? Se borrarán las anteriores y se volverán a traducir desde cero.", { n: hechos.length });
+  return confirm(pregunta) ? { sobrescribir: true } : null;
+}
+
+function traducirTrabajo(t) {
+  const cuerpo = confirmarTraduccion([t]);
+  if (cuerpo) accion("POST", `/api/trabajos/${t.id}/confirmar`, cuerpo)();
+}
+
 function pintarTrabajo(t) {
   const n = $("#plantilla-trabajo").content.firstElementChild.cloneNode(true);
   $(".trabajo-nombre", n).textContent = t.nombre;
@@ -447,7 +462,7 @@ function pintarTrabajo(t) {
   }
   const acc = $(".trabajo-acciones", n);
   if (t.estado === "preparado") {
-    acc.append(el("button", { class: "boton", onclick: accion("POST", `/api/trabajos/${t.id}/confirmar`) }, "▶ Traducir"),
+    acc.append(el("button", { class: "boton", onclick: () => traducirTrabajo(t) }, "▶ Traducir"),
       el("button", { class: "boton enlace", onclick: accion("DELETE", `/api/trabajos/${t.id}`) }, "Quitar"));
   }
   if (t.estado === "en_cola") {
@@ -534,7 +549,11 @@ async function cancelar(t) {
   try { await api("POST", `/api/trabajos/${t.id}/cancelar`); } catch (e) { avisar(e.message, "error"); }
 }
 
-$("#boton-confirmar-todo").addEventListener("click", () => api("POST", "/api/cola/confirmar-todo").catch((e) => avisar(e.message, "error")));
+$("#boton-confirmar-todo").addEventListener("click", () => {
+  const pendientes = (estadoApp.instantanea ? estadoApp.instantanea.trabajos : []).filter((x) => x.estado === "preparado");
+  const cuerpo = confirmarTraduccion(pendientes);
+  if (cuerpo) api("POST", "/api/cola/confirmar-todo", cuerpo).catch((e) => avisar(e.message, "error"));
+});
 $("#boton-pausa").addEventListener("click", () => api("POST", "/api/cola/pausa", { pausada: !estadoApp.instantanea.pausada }).catch((e) => avisar(e.message, "error")));
 $("#boton-limpiar").addEventListener("click", async () => {
   for (const t of estadoApp.instantanea.trabajos) if (FINALES.includes(t.estado)) await api("DELETE", `/api/trabajos/${t.id}`).catch(() => {});
@@ -624,8 +643,7 @@ function ladoTraducido(p) {
 function crearFila(p) {
   const fila = el("section", { class: "vista-fila", "data-pagina": p },
     el("div", { class: "vista-celda", "data-lado": "original" }, el("img", { loading: "lazy", alt: t("Página original"), src: urlPagina(p, "original") })),
-    el("div", { class: "vista-celda", "data-lado": "traducido" }, ladoTraducido(p)),
-    el("div", { class: "vista-numero" }, t("Página {p}", { p })));
+    el("div", { class: "vista-celda", "data-lado": "traducido" }, ladoTraducido(p)));
   observadorPagina.observe(fila);
   return fila;
 }

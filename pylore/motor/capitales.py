@@ -8,17 +8,16 @@ esos párrafos de principio a fin:
 1. **Antes de traducir** (`preparar`): en una copia del PDF se quitan la capital y su párrafo, y se
    guarda el texto original con sus cursivas y negritas. BabelDOC traduce el resto de la página.
 2. **Después de cada tramo**: el motor traduce esos párrafos en una sola petición (`prompt_traduccion`
-   / `leer_traducciones`) y `restaurar` dibuja la nueva capital («E» de «Esta aventura…») con la fuente
-   decorativa del propio PDF, en el mismo sitio, y compone el texto traducido a su alrededor con la
-   misma letra que usa BabelDOC (Noto Serif), al tamaño del original.
+   / `leer_traducciones`) y `restaurar` dibuja la nueva capital («E» de «Esta aventura…») en el mismo
+   sitio y compone el texto traducido a su alrededor con la misma letra que usa BabelDOC (Noto Serif).
 
-La fuente decorativa se toma del PDF original (nunca se distribuye con PyLore). Si no tiene la letra
-que hace falta (p. ej. mayúsculas con tilde), se usa la letra sin tilde; si tampoco, una serif.
+Todas las capitales usan el mismo estilo, una capital enmarcada genérica (serif negrita en un
+recuadro de doble filete), para que el documento sea uniforme: las fuentes decorativas que traen los
+PDF vienen recortadas y solo tienen dibujadas las letras del original.
 """
 
 from __future__ import annotations
 
-import functools
 import html
 import json
 import logging
@@ -47,7 +46,7 @@ class Capital:
     tamano: float
     color: int
     fuente: str  # nombre de la fuente decorativa en el PDF
-    archivo_fuente: str  # ruta donde se guardó la fuente extraída ("" si no se pudo)
+    archivo_fuente: str  # ya no se usa (se conserva para leer trabajos guardados)
     texto: tuple[float, float, float, float]  # caja de las líneas del párrafo
     tamano_texto: float  # tamaño de letra del párrafo
     color_texto: int
@@ -105,24 +104,13 @@ def preparar(pdf: Path, destino: Path, paginas: list[int], carpeta_fuentes: Path
             halladas = detectar(pagina)
             if not halladas:
                 continue
-            fuentes = {nombre.split("+")[-1]: xref for xref, _e, _t, nombre, *_ in pagina.get_fonts()}
             for h in halladas:
                 s = h["span"]
                 nombre_corto = s["font"].split("+")[-1]
-                archivo = ""
-                if nombre_corto in fuentes:
-                    try:
-                        _n, ext, _sub, datos = doc.extract_font(fuentes[nombre_corto])
-                        if datos:
-                            ruta = carpeta_fuentes / f"capital-{fuentes[nombre_corto]}.{ext or 'ttf'}"
-                            ruta.write_bytes(datos)
-                            archivo = str(ruta)
-                    except Exception:  # noqa: BLE001 - sin la fuente se usará una serif
-                        log.warning("No se pudo extraer la fuente de la capital %s", nombre_corto)
                 letra = s["text"].strip()
                 capitales.append(Capital(
                     pagina=n, letra=letra, bbox=tuple(s["bbox"]), tamano=s["size"], color=s["color"],
-                    fuente=nombre_corto, archivo_fuente=archivo, texto=h["texto"], tamano_texto=h["tamano_texto"],
+                    fuente=nombre_corto, archivo_fuente="", texto=h["texto"], tamano_texto=h["tamano_texto"],
                     color_texto=h["color_texto"], original=html.escape(letra) + texto_pdf.a_html(h["lineas"]),
                 ))
                 # La capital se borra solo en su parte baja: la de arriba suele invadir el título.
@@ -189,49 +177,9 @@ def _primera_letra(traduccion: str) -> tuple[str, str]:
     return m.group(2), traduccion[: m.start(2)] + traduccion[m.end(2):]
 
 
-@functools.lru_cache(maxsize=256)
-def _tiene_dibujo(archivo_fuente: str, letra: str) -> bool:
-    """¿Tiene la letra un dibujo de verdad? Las fuentes que vienen dentro de un PDF suelen estar
-    recortadas: conservan las 26 letras en su tabla, pero solo dibujan las que usa el documento."""
-    fuente = pymupdf.Font(fontfile=archivo_fuente)
-    if not fuente.has_glyph(ord(letra)):
-        return False
-    with pymupdf.open() as doc:
-        pagina = doc.new_page(width=60, height=60)
-        pagina.insert_font(fontname="prueba", fontfile=archivo_fuente)
-        pagina.insert_text((5, 50), letra, fontname="prueba", fontsize=40)
-        pix = pagina.get_pixmap(dpi=36, colorspace=pymupdf.csGRAY)
-        return sum(1 for v in pix.samples if v < 200) > 10
-
-
-def fuente_capitales_incluida() -> Path | None:
-    """Fuente de capitales ornamentales que acompaña a PyLore (licencia libre), si está instalada."""
-    from .. import rutas
-
-    for nombre in ("EBGaramond-Initials.otf", "EBGaramond-Initials.ttf"):
-        ruta = rutas.recurso("recursos", "fuentes", nombre)
-        if ruta.is_file():
-            return ruta
-    return None
-
-
-def _dibujar_capital(pagina: pymupdf.Page, c: Capital, letra: str) -> str:
-    """Dibuja la capital con la mejor fuente disponible. Devuelve cuál ha usado (para el registro)."""
-    cap = pymupdf.Rect(c.bbox)
-    base = cap.y1 - c.tamano * 0.18
-    color = pymupdf.sRGB_to_pdf(c.color)
-    candidatas = list(dict.fromkeys((letra.upper(), _sin_tilde(letra.upper()))))
-    fuentes = [f for f in (c.archivo_fuente, str(fuente_capitales_incluida() or "")) if f and Path(f).is_file()]
-    for archivo in fuentes:
-        for candidata in candidatas:
-            if candidata and _tiene_dibujo(archivo, candidata):
-                nombre = "cap" + str(abs(hash(archivo)) % 100000)
-                if nombre not in {f[4] for f in pagina.get_fonts()}:
-                    pagina.insert_font(fontname=nombre, fontfile=archivo)
-                pagina.insert_text((cap.x0, base), candidata, fontname=nombre, fontsize=c.tamano, color=color)
-                return Path(archivo).name
-    _capital_enmarcada(pagina, cap, letra.upper(), color)
-    return "enmarcada"
+def _dibujar_capital(pagina: pymupdf.Page, c: Capital, letra: str) -> None:
+    """Dibuja la capital enmarcada genérica en el sitio de la original."""
+    _capital_enmarcada(pagina, pymupdf.Rect(c.bbox), letra.upper(), pymupdf.sRGB_to_pdf(c.color))
 
 
 def _capital_enmarcada(pagina: pymupdf.Page, cap: pymupdf.Rect, letra: str, color: tuple) -> None:

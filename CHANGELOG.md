@@ -21,10 +21,8 @@ antes como 2.x se retiran de GitHub.
 - **Capitales decorativas**: la letra inicial grande se conserva. Antes se traducía sola («T» → «L»),
   dejaba media palabra en el original («his»), encogía el texto de al lado y pisaba el título. Ahora
   PyLore traduce ese párrafo entero (una petición por tramo), dibuja la nueva inicial en su sitio y
-  compone el texto a su alrededor con la letra y el tamaño del resto de la página. La inicial usa la
-  fuente decorativa del PDF si tiene esa letra dibujada; si no, las capitales ornamentales de
-  EB Garamond (incluidas, licencia OFL; A, D, F, G, L, N, O, Q, T, X); si tampoco, una capital
-  enmarcada.
+  compone el texto a su alrededor con la letra y el tamaño del resto de la página. Todas las capitales
+  usan el mismo estilo, una capital enmarcada genérica, para que el documento sea uniforme.
 - **Tablas con filetes horizontales** («Tirada | Resultado»): BabelDOC las fundía en un párrafo
   mezclado. Ahora PyLore las detecta por sus filetes, las traduce celda a celda (una petición por
   tramo) y escribe cada celda en su sitio, reduciendo la letra si no cabe. En el DCC 101 hay cinco
@@ -33,8 +31,15 @@ antes como 2.x se retiran de GitHub.
   parte palabras por cualquier letra («de s / u propia», «aq / uí»). PyLore localiza esos cortes
   (la línea no acaba en espacio y la palabra unida existe en el documento) y añade el guion que
   falta. En el DCC 101 eran 28.
+- **Traducción que ya existe**: al pulsar «▶ Traducir» (o «Traducir todo») se pregunta si se
+  sobrescribe. Si se acepta, se borra la anterior y se traduce desde cero, sin usar la caché. Sustituye
+  a la casilla «Volver a traducir aunque ya esté traducido».
 
 ### Cambiado
+- El progreso dice «Traduciendo párrafos: 3 de 154» en lugar de «Traduciendo (3/154)».
+- El visor ya no muestra el rótulo «Página X» en la esquina de cada página.
+- Al agotarse la cuota de un modelo de Gemini y pasar a otro, el aviso aclara que el siguiente tiene
+  su propio límite diario (la cuota gratuita va por modelo).
 - La traducción usa una letra con o sin remates según el original (Noto Serif / Noto Sans), en vez
   de siempre la misma.
 - Reglas de traducción más explícitas (fichas de estadísticas, títulos en mayúsculas, cabeceras,

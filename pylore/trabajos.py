@@ -22,7 +22,16 @@ from enum import Enum
 from pathlib import Path
 
 from . import config, consumo, pdfutil, rutas
-from .motor.babeldoc_motor import Cancelado, ErrorCuota, ErrorTraduccion, OpcionesTraduccion, Progreso, motor
+from .motor.babeldoc_motor import (
+    Cancelado,
+    ErrorCuota,
+    ErrorTraduccion,
+    OpcionesTraduccion,
+    Progreso,
+    motor,
+    salidas_existentes,
+    ya_traducido,
+)
 from .textos import N_, tr
 
 log = logging.getLogger("pylore.trabajos")
@@ -85,6 +94,7 @@ class Trabajo:
     inicio_ejecucion: float | None = None
     auto_reanudar: bool = True  # al renovarse la cuota, seguir solo (casilla «Retomar automáticamente»)
     cuota: dict = field(default_factory=dict)  # detalle del consumo cuando se agotó la cuota (para la interfaz)
+    ya_traducido: bool = False  # al añadirlo ya existía su traducción: se pregunta antes de sobrescribirla
 
     def publico(self) -> dict:
         d = asdict(self)
@@ -254,6 +264,10 @@ class GestorTrabajos:
                         estimacion=estimacion, paginas_total=estimacion.get("paginas", 0))
             if confirmar:
                 t.estado, t.etapa = Estado.PREPARADO, N_("Pendiente de confirmar")
+                try:
+                    t.ya_traducido = ya_traducido(pdf, opciones)
+                except Exception:  # noqa: BLE001 - sin poder comprobarlo, se trata como nuevo
+                    t.ya_traducido = False
             self._trabajos[t.id] = t
             self._orden.append(t.id)
             self._cancelaciones[t.id] = threading.Event()
@@ -263,13 +277,23 @@ class GestorTrabajos:
             log.info("Añadido a la cola: %s", pdf)
             return t
 
-    def confirmar(self, ids: list[str] | None = None) -> int:
-        """Pasa a la cola los trabajos pendientes de confirmar (todos si `ids` es None)."""
+    def confirmar(self, ids: list[str] | None = None, sobrescribir: bool = False) -> int:
+        """Pasa a la cola los trabajos pendientes de confirmar (todos si `ids` es None). Con
+        `sobrescribir`, a los que ya estaban traducidos se les borra la traducción anterior (y lo que
+        quedara a medias) y se traducen de nuevo sin usar la caché; sin él, se reutiliza la anterior."""
         with self._lock:
             n = 0
             for i in self._orden:
                 t = self._trabajos[i]
                 if t.estado == Estado.PREPARADO and (ids is None or i in ids):
+                    if t.ya_traducido and sobrescribir:
+                        opciones = opciones_desde_dict(t.opciones)
+                        for ruta in salidas_existentes(Path(t.pdf), opciones):
+                            ruta.unlink(missing_ok=True)
+                            log.info("Se borra la traducción anterior para rehacerla: %s", ruta)
+                        self._borrar_carpeta_trabajo(t.id)
+                        t.opciones = {**t.opciones, "forzar": True, "ignorar_cache": True}
+                        t.ya_traducido = False
                     t.estado, t.etapa = Estado.EN_COLA, N_("En cola")
                     n += 1
             if n:

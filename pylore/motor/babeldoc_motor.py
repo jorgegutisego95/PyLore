@@ -39,7 +39,7 @@ ETAPAS = {
     "Parse Formulas and Styles": N_("Detectando estilos y fórmulas"),
     "Remove Char Descent": N_("Preparando texto"),
     "Automatic Term Extraction": N_("Extrayendo terminología"),
-    "Translate Paragraphs": N_("Traduciendo"),
+    "Translate Paragraphs": N_("Traduciendo párrafos"),
     "Typesetting": N_("Componiendo las páginas"),
     "Add Fonts": N_("Añadiendo fuentes"),
     "Generate drawing instructions": N_("Dibujando las páginas"),
@@ -121,6 +121,20 @@ def rutas_salida(pdf: Path, paginas: str | None, lang_out: str = idiomas.DESTINO
         sufijo = ".p" + paginas.replace(",", "_").replace(" ", "")
     idioma = idiomas.sufijo_archivo(lang_out)
     return carpeta / f"{pdf.stem}{sufijo}{idioma}.pdf", carpeta / f"{pdf.stem}{sufijo}{idioma}-bilingue.pdf"
+
+
+def salidas_existentes(pdf: Path, opciones: OpcionesTraduccion) -> list[Path]:
+    """Traducciones ya hechas de este PDF con estas opciones (las que pide `salida` y son válidas)."""
+    mono, dual = rutas_salida(pdf, opciones.paginas, opciones.lang_out)
+    quiere = [mono] if opciones.salida == "mono" else [dual] if opciones.salida == "bilingue" else [mono, dual]
+    return [r for r in quiere if pdfutil.es_pdf_valido(r)]
+
+
+def ya_traducido(pdf: Path, opciones: OpcionesTraduccion) -> bool:
+    """¿Están ya todas las salidas que pide `opciones`? (Entonces el motor las reutiliza sin traducir.)"""
+    mono, dual = rutas_salida(pdf, opciones.paginas, opciones.lang_out)
+    quiere = [mono] if opciones.salida == "mono" else [dual] if opciones.salida == "bilingue" else [mono, dual]
+    return all(pdfutil.es_pdf_valido(r) for r in quiere)
 
 
 def crear_cadena_clientes(ajustes: config.Ajustes) -> list:

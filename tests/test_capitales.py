@@ -73,12 +73,11 @@ def test_primera_letra_y_guiones():
     assert texto_pdf.a_html(lineas) == "with the characters awakening"
 
 
-def test_capital_ornamental_incluida_y_enmarcada(pdf_con_capital, tmp_path):
-    fuente = cm.fuente_capitales_incluida()
-    assert fuente is not None and (fuente.parent / "EBGaramond-OFL.txt").is_file()  # la licencia OFL va con la fuente
-    assert cm._tiene_dibujo(str(fuente), "D") and not cm._tiene_dibujo(str(fuente), "E")
+def test_capital_siempre_enmarcada(pdf_con_capital, tmp_path):
     destino = tmp_path / "preparado.pdf"
     c = cm.preparar(pdf_con_capital, destino, [1], tmp_path)[0]
     with pymupdf.open(destino) as d:
-        assert cm._dibujar_capital(d[0], c, "D") == "EBGaramond-Initials.otf"
-        assert cm._dibujar_capital(d[0], c, "E") == "enmarcada"  # ni el PDF ni EB Garamond la tienen dibujada
+        antes = len(d[0].get_drawings())
+        cm._dibujar_capital(d[0], c, "D")
+        assert len(d[0].get_drawings()) == antes + 2  # recuadro de doble filete
+        assert "D" in d[0].get_text()

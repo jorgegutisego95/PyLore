@@ -181,3 +181,25 @@ def test_confirmar_todo_y_quitar_pendiente(cliente, fabrica_pdf):
     assert {gestor.obtener(i).estado.value for i in ids[:2]} == {"en_cola"}
     directo = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(d)], "opciones": {}, "confirmar": False}).json()
     assert gestor.obtener(directo["anadidos"][0]).estado.value == "en_cola"
+
+
+def test_ya_traducido_se_pregunta_y_se_sobrescribe(cliente, fabrica_pdf):
+    from pylore.motor.babeldoc_motor import OpcionesTraduccion, rutas_salida
+
+    c, gestor = cliente
+    pdf = fabrica_pdf("hecho.pdf", ["Texto ya traducido."])
+    mono, _ = rutas_salida(pdf, None, OpcionesTraduccion().lang_out)
+    mono.parent.mkdir(parents=True, exist_ok=True)
+    mono.write_bytes(pdf.read_bytes())  # una traducción anterior (cualquier PDF válido)
+    nuevo = fabrica_pdf("nuevo.pdf", ["Sin traducir."])
+    ids = c.post("/api/traducir-rutas", headers=CABECERA,
+                 json={"rutas": [str(pdf), str(nuevo)], "opciones": {"salida": "mono"}}).json()["anadidos"]
+    hecho, sin_hacer = gestor.obtener(ids[0]), gestor.obtener(ids[1])
+    assert hecho.ya_traducido and not sin_hacer.ya_traducido
+    # Sin sobrescribir: se conserva la anterior (el motor la reutilizará).
+    assert c.post(f"/api/trabajos/{ids[1]}/confirmar", headers=CABECERA).status_code == 200
+    # Sobrescribiendo: se borra la anterior y se rehace sin caché.
+    assert c.post(f"/api/trabajos/{ids[0]}/confirmar", headers=CABECERA, json={"sobrescribir": True}).status_code == 200
+    t = gestor.obtener(ids[0])
+    assert not mono.exists() and not t.ya_traducido
+    assert t.opciones["forzar"] and t.opciones["ignorar_cache"]
