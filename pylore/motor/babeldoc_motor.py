@@ -402,6 +402,9 @@ class MotorBabelDOC:
                 watermark_output_mode=WatermarkOutputMode.NoWatermark,
                 min_text_length=2,
                 custom_system_prompt=prompt.construir_prompt_sistema(lang_in, opciones.lang_out),
+                # Letra parecida a la del original (con o sin remates); las fuentes del PDF no se
+                # pueden reutilizar porque suelen venir recortadas, sin ñ ni tildes.
+                primary_font_family=pdfutil.familia_tipografica(pdf, paginas),
                 glossaries=[objeto_glosario] if objeto_glosario else None,
                 auto_extract_glossary=ajustes.extraer_terminologia,
                 save_auto_extracted_glossary=False,

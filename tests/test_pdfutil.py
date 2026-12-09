@@ -47,3 +47,10 @@ def test_la_estimacion_cuenta_la_agrupacion():
     con = pdfutil.estimar_peticiones(pdf, [1, 2], lotes_por_peticion=8)["peticiones"]
     assert sin > 0
     assert con == min(sin, -(-sin * 2 // 8) + 2) and con <= sin  # medido: 10 págs, 69 lotes → 19 peticiones
+
+
+def test_familia_tipografica_del_original(fabrica_pdf):
+    from pylore import pdfutil
+
+    assert pdfutil.familia_tipografica(fabrica_pdf("times.pdf", ["Texto con remates."], fuente="tiro"), [1]) == "serif"
+    assert pdfutil.familia_tipografica(fabrica_pdf("helv.pdf", ["Texto sin remates."], fuente="helv"), [1]) == "sans-serif"

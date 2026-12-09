@@ -142,6 +142,24 @@ def texto_muestra(pdf: Path, paginas: list[int], max_chars: int = 6000) -> str:
     return "\n".join(trozos)[:max_chars]
 
 
+def familia_tipografica(pdf: Path, paginas: list[int], muestra: int = 8) -> str:
+    """'serif' o 'sans-serif' según la letra dominante del texto original (PyMuPDF marca cada
+    fragmento con remates en el bit 4 de `flags`). BabelDOC no puede reutilizar las fuentes del PDF
+    (suelen venir recortadas, sin ñ ni tildes), pero sí elegir una familia parecida."""
+    con = sin = 0
+    with pymupdf.open(pdf) as doc:
+        for n in paginas[:muestra]:
+            for bloque in doc[n - 1].get_text("dict")["blocks"]:
+                for linea in bloque.get("lines", []):
+                    for s in linea["spans"]:
+                        k = len(s["text"].strip())
+                        if s["flags"] & 4:
+                            con += k
+                        else:
+                            sin += k
+    return "serif" if con >= sin else "sans-serif"
+
+
 def estimar_peticiones(pdf: Path, paginas: list[int], lotes_por_peticion: int = 1) -> dict[str, int]:
     """Estimación orientativa del coste antes de traducir.
 

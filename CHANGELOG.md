@@ -19,6 +19,11 @@ antes como 2.x se retiran de GitHub.
   tienen plan gratuito (hoy, solo Gemini).
 
 ### Cambiado
+- La traducción usa una letra con o sin remates según el original (Noto Serif / Noto Sans), en vez
+  de siempre la misma.
+- Reglas de traducción más explícitas (fichas de estadísticas, títulos en mayúsculas, cabeceras,
+  palabras partidas con guion); con el modelo ligero, las fichas pasan a respetar las abreviaturas.
+- «Llevas…» y la duración cuentan solo el tiempo traduciendo, no las esperas de cuota.
 - **Modelo ligero por defecto** (`gemini-3.5-flash-lite`, 500 peticiones gratis al día) y, si el
   principal agota su cuota, la traducción sigue sola con el modelo ligero del mismo proveedor.
 - **Windows portátil**: un `.zip` (`PyLore-x.y.z-Windows-x64.zip`) en lugar del instalador; los
