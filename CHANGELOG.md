@@ -1,6 +1,14 @@
 # Registro de cambios
 
-## [2.2.1] — 2026-12-08
+## [2.2.2] — 2026-12-09
+Primera publicación con los cambios de 2.2.1, que no llegó a publicarse.
+
+### Corregido
+- La compilación automática de Linux fallaba: la prueba de la ventana no se saltaba en los servidores
+  de GitHub sin bibliotecas gráficas (`libEGL`). Además, las pruebas que fallen en GitHub Actions
+  aparecen ahora como anotaciones.
+
+## [2.2.1] — 2026-12-08 (no publicada)
 ### Corregido
 - **La ventana de PyLore se cerraba al primer clic** (AppImage, instalador de Windows y lanzadores):
   pywebview 6.2.1 respondía a la petición de permiso de notificaciones con un tipo que PyQt6 6.12

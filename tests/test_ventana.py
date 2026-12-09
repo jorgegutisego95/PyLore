@@ -4,8 +4,10 @@ import pytest
 
 
 def test_parche_de_permisos_de_pywebview():
-    webview_qt = pytest.importorskip("webview.platforms.qt", reason="sin pywebview con Qt")
-    pytest.importorskip("PyQt6.QtWebEngineCore")
+    # exc_type=ImportError: también se salta si Qt existe pero faltan bibliotecas del sistema
+    # (en GitHub Actions, Ubuntu sin libEGL.so.1); pytest ≥ 8.2 solo salta sin más ModuleNotFoundError.
+    webview_qt = pytest.importorskip("webview.platforms.qt", reason="sin pywebview con Qt", exc_type=ImportError)
+    pytest.importorskip("PyQt6.QtWebEngineCore", exc_type=ImportError)
     from pylore import iniciar
 
     iniciar._parchear_permisos_qt()
