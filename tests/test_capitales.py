@@ -69,3 +69,14 @@ def test_primera_letra_y_guiones():
     lineas = [{"spans": [{"text": "with the charac-", "font": "Times", "flags": 0}]},
               {"spans": [{"text": "ters awakening", "font": "Times", "flags": 0}]}]
     assert cm._a_html(lineas) == "with the characters awakening"
+
+
+def test_capital_ornamental_incluida_y_enmarcada(pdf_con_capital, tmp_path):
+    fuente = cm.fuente_capitales_incluida()
+    assert fuente is not None and (fuente.parent / "EBGaramond-OFL.txt").is_file()  # la licencia OFL va con la fuente
+    assert cm._tiene_dibujo(str(fuente), "D") and not cm._tiene_dibujo(str(fuente), "E")
+    destino = tmp_path / "preparado.pdf"
+    c = cm.preparar(pdf_con_capital, destino, [1], tmp_path)[0]
+    with pymupdf.open(destino) as d:
+        assert cm._dibujar_capital(d[0], c, "D") == "EBGaramond-Initials.otf"
+        assert cm._dibujar_capital(d[0], c, "E") == "enmarcada"  # ni el PDF ni EB Garamond la tienen dibujada

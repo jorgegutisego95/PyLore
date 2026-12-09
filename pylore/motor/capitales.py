@@ -333,8 +333,35 @@ def _dibujar_capital(pagina: pymupdf.Page, c: Capital, letra: str) -> str:
                     pagina.insert_font(fontname=nombre, fontfile=archivo)
                 pagina.insert_text((cap.x0, base), candidata, fontname=nombre, fontsize=c.tamano, color=color)
                 return Path(archivo).name
-    pagina.insert_text((cap.x0, base), letra.upper(), fontname="tibo", fontsize=c.tamano * 0.9, color=color)
-    return "serif"
+    _capital_enmarcada(pagina, cap, letra.upper(), color)
+    return "enmarcada"
+
+
+def _capital_enmarcada(pagina: pymupdf.Page, cap: pymupdf.Rect, letra: str, color: tuple) -> None:
+    """Para letras sin dibujo ornamental: la letra en serif negrita centrada en un recuadro con
+    doble filete, del tamaño de la capital original, para que no desentone con las decoradas."""
+    lado = min(cap.width, cap.height)
+    caja = pymupdf.Rect(cap.x0, cap.y1 - lado, cap.x0 + lado, cap.y1)
+    pagina.draw_rect(caja, color=color, width=1.2)
+    pagina.draw_rect(caja + (2.2, 2.2, -2.2, -2.2), color=color, width=0.5)
+    archivo = None
+    try:
+        from babeldoc.assets.assets import get_font_and_metadata
+
+        archivo = str(get_font_and_metadata("NotoSerif-Bold.ttf")[0])
+    except Exception:  # noqa: BLE001
+        pass
+    tamano = lado * 0.72
+    if archivo:
+        if "capserif" not in {f[4] for f in pagina.get_fonts()}:
+            pagina.insert_font(fontname="capserif", fontfile=archivo)
+        ancho = pymupdf.Font(fontfile=archivo).text_length(letra, fontsize=tamano)
+        nombre = "capserif"
+    else:
+        ancho, nombre = pymupdf.get_text_length(letra, fontname="tibo", fontsize=tamano), "tibo"
+    x = caja.x0 + (caja.width - ancho) / 2
+    y = caja.y1 - (caja.height - tamano * 0.72) / 2
+    pagina.insert_text((x, y), letra, fontname=nombre, fontsize=tamano, color=color)
 
 
 def restaurar(pdf_traducido: Path, capitales_por_indice: dict[int, list[Capital]], traducciones: dict[str, str]) -> int:
