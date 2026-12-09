@@ -3,7 +3,7 @@
 PyLore aún no tiene una versión definitiva: a partir de aquí se numera 0.x. Las versiones publicadas
 antes como 2.x se retiran de GitHub.
 
-## [0.3.0] — sin publicar
+## [0.3.0-beta.1] — 2026-12-09 (beta)
 ### Añadido
 - **Contador de consumo real**: peticiones (correctas y con error) y tokens de entrada, razonamiento
   y salida, por día y modelo (`datos/consumo.json`), en Ajustes → «Consumo de hoy» y en directo en

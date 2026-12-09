@@ -27,7 +27,8 @@ def test_grupos_y_versiones_antiguas(tmp_path, monkeypatch):
     gs = {g.nombre.split(" (")[0]: g for g in limpiar.grupos(tmp_path)}
     assert gs["Datos de la aplicación instalada"].existentes == [tmp_path / ".local" / "share" / "pylore"]
     assert gs["Caché del motor de traducción"].existentes == [tmp_path / ".cache" / "babeldoc"]
-    assert gs["Versiones antiguas de PyLore"].existentes == [escritorio / "PyLore-2.2.1-x86_64.AppImage"]
+    antiguas = [r for r in gs["Versiones antiguas de PyLore"].existentes if tmp_path in r.parents]  # no la dist/ real
+    assert antiguas == [escritorio / "PyLore-2.2.1-x86_64.AppImage"]
     todas = [r for g in gs.values() for r in g.rutas]
     assert actual not in todas and not any(r.suffix == ".pdf" or "traducidos" in r.parts for r in todas)
 

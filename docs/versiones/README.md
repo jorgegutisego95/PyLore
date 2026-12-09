@@ -1,6 +1,7 @@
 # Notas de versión
 
-Cada versión publicada tiene aquí su archivo `vX.Y.Z.md` (por ejemplo `v2.2.0.md`). El flujo
+Cada versión publicada tiene aquí su archivo `vX.Y.Z.md` (por ejemplo `v2.2.0.md`). Las betas llevan
+sufijo (`v0.3.0-beta.1.md`, etiqueta `v0.3.0-beta.1`) y GitHub las marca como versión preliminar. El flujo
 **Publicar versión** lo usa como texto de la versión en GitHub y **no compila si falta**, si le falta
 alguno de los dos apartados o si `pylore/__init__.py` no coincide con la etiqueta.
 

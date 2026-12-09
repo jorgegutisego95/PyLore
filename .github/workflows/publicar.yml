@@ -80,4 +80,5 @@ jobs:
         with:
           files: artefactos/*
           body_path: docs/versiones/${{ github.ref_name }}.md
+          prerelease: ${{ contains(github.ref_name, '-') }}  # v0.3.0-beta.1 y similares: versión preliminar
           generate_release_notes: true  # añade debajo la lista de cambios y el enlace «Full Changelog»
