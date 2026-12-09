@@ -1,0 +1,166 @@
+"""Compila PyLore desde cero y deja en dist/ solo el archivo final.
+
+    python packaging/build.py                 # limpia, prueba, compila y empaqueta
+    python packaging/build.py --sin-pruebas   # sin pasar las pruebas antes
+    python packaging/build.py --solo-limpiar  # solo borra los restos de compilaciones
+    python packaging/build.py --conservar     # no borra la carpeta intermedia dist/PyLore
+
+Linux   → dist/PyLore-<versión>-x86_64.AppImage   (con packaging/appimage.sh)
+Windows → dist/PyLore-<versión>-Windows-x64.zip  (portátil: se descomprime y se abre PyLore.exe)
+
+Se borran build/, dist/ y las cachés de Python y de las herramientas de prueba. Se conservan las
+descargas que se reutilizan (packaging/herramientas y packaging/linux-lib). Lo usa también
+GitHub Actions (.github/workflows/release.yml), así que lo que se compila aquí es lo que se publica.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+DIST = RAIZ / "dist"
+BUILD = RAIZ / "build"
+ES_WINDOWS = sys.platform.startswith("win")
+CACHES = (".pytest_cache", ".ruff_cache", ".mypy_cache")
+
+
+def paso(texto: str) -> None:
+    print(f"\n==> {texto}", flush=True)
+
+
+def tamano(ruta: Path) -> int:
+    if ruta.is_file():
+        return ruta.stat().st_size
+    return sum(f.stat().st_size for f in ruta.rglob("*") if f.is_file() and not f.is_symlink())
+
+
+def borrar(ruta: Path) -> int:
+    if not ruta.exists():
+        return 0
+    liberado = tamano(ruta)
+    if ruta.is_dir():
+        shutil.rmtree(ruta)
+    else:
+        ruta.unlink()
+    return liberado
+
+
+def limpiar() -> None:
+    paso("Borrando restos de compilaciones anteriores")
+    liberado = borrar(BUILD) + borrar(DIST)
+    for nombre in CACHES:
+        liberado += borrar(RAIZ / nombre)
+    for carpeta in ("pylore", "tests", "packaging"):
+        for cache in (RAIZ / carpeta).rglob("__pycache__"):
+            liberado += borrar(cache)
+    print(f"    Liberados {liberado / 1024**2:,.0f} MB.".replace(",", "."))
+
+
+def ejecutar(orden: list[str], **kwargs) -> None:
+    print("    $ " + " ".join(str(o) for o in orden), flush=True)
+    kwargs.setdefault("cwd", RAIZ)
+    subprocess.run(orden, check=True, **kwargs)
+
+
+def version() -> str:
+    for linea in (RAIZ / "pylore" / "__init__.py").read_text(encoding="utf-8").splitlines():
+        if linea.startswith("__version__"):
+            return linea.split("=", 1)[1].strip().strip('"')
+    raise SystemExit("No se encuentra __version__ en pylore/__init__.py")
+
+
+def pruebas() -> None:
+    paso("Pasando las pruebas (si fallan, no se compila)")
+    ejecutar([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"])
+
+
+LIBXCB_CURSOR = RAIZ / "packaging" / "linux-lib" / "libxcb-cursor.so.0"
+
+
+def obtener_libxcb_cursor() -> None:
+    """Qt 6 necesita libxcb-cursor para abrir la ventana y muchas distribuciones no la traen. Se baja
+    el paquete oficial de la distribución (sin instalarlo) ANTES de PyInstaller, que la mete en el paquete."""
+    if LIBXCB_CURSOR.is_file():
+        return
+    paso("Obteniendo libxcb-cursor0 (paquete oficial, sin instalarlo)")
+    with tempfile.TemporaryDirectory() as tmp:
+        ejecutar(["apt-get", "download", "libxcb-cursor0"], cwd=tmp)
+        deb = next(Path(tmp).glob("libxcb-cursor0_*.deb"))
+        ejecutar(["dpkg-deb", "-x", str(deb), str(Path(tmp) / "x")])
+        origen = next((Path(tmp) / "x").rglob("libxcb-cursor.so.0"))
+        LIBXCB_CURSOR.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(origen.resolve(), LIBXCB_CURSOR)
+
+
+def pyinstaller() -> None:
+    if not ES_WINDOWS:
+        obtener_libxcb_cursor()
+    paso("Compilando con PyInstaller")
+    ejecutar([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+              "--distpath", str(DIST), "--workpath", str(BUILD / "pyinstaller"), "packaging/pylore.spec"])
+    if not ES_WINDOWS and not list((DIST / "PyLore").rglob("libxcb-cursor.so.0")):
+        raise SystemExit("ERROR: libxcb-cursor.so.0 no ha entrado en el paquete: la ventana no abriría.")
+
+
+def comprimir_portatil(carpeta: Path, destino: Path) -> Path:
+    """Zip con la carpeta del programa dentro (PyLore/PyLore.exe…). Los datos del usuario no van en
+    el zip: PyLore los guarda en su carpeta de usuario (%LOCALAPPDATA%\\PyLore)."""
+    destino.unlink(missing_ok=True)
+    archivo = shutil.make_archive(str(destino.with_suffix("")), "zip", root_dir=carpeta.parent, base_dir=carpeta.name)
+    return Path(archivo)
+
+
+def empaquetar(v: str) -> Path:
+    if ES_WINDOWS:
+        paso("Creando el zip portátil de Windows")
+        return comprimir_portatil(DIST / "PyLore", DIST / f"PyLore-{v}-Windows-x64.zip")
+    paso("Creando la AppImage de Linux")
+    ejecutar(["bash", "packaging/appimage.sh", "--sin-compilar"], env={**os.environ, "PYTHON": sys.executable})
+    return DIST / f"PyLore-{v}-x86_64.AppImage"
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description="Compila PyLore y deja en dist/ solo el archivo final.")
+    p.add_argument("--sin-pruebas", action="store_true", help="No pasar las pruebas antes de compilar.")
+    p.add_argument("--solo-limpiar", action="store_true", help="Solo borrar los restos de compilaciones.")
+    p.add_argument("--conservar", action="store_true", help="No borrar la carpeta intermedia dist/PyLore ni build/.")
+    args = p.parse_args()
+
+    for flujo in (sys.stdout, sys.stderr):  # consolas de Windows en cp1252: que los acentos no rompan nada
+        if hasattr(flujo, "reconfigure"):
+            flujo.reconfigure(encoding="utf-8", errors="replace")
+    inicio = time.monotonic()
+    limpiar()
+    if args.solo_limpiar:
+        return 0
+    v = version()
+    print(f"    PyLore {v} · {sys.platform} · Python {sys.version.split()[0]}")
+    try:
+        if not args.sin_pruebas:
+            pruebas()
+        pyinstaller()
+        final = empaquetar(v)
+    except subprocess.CalledProcessError as exc:
+        print(f"\nERROR: falló «{' '.join(str(o) for o in exc.cmd)}» (código {exc.returncode}).", file=sys.stderr)
+        return exc.returncode or 1
+    if not final.is_file():
+        print(f"\nERROR: no se ha generado {final}.", file=sys.stderr)
+        return 1
+    if not args.conservar:
+        paso("Borrando archivos intermedios")
+        borrar(DIST / "PyLore")
+        borrar(BUILD)
+    minutos = (time.monotonic() - inicio) / 60
+    print(f"\nListo en {minutos:.1f} min: {final} ({final.stat().st_size / 1024**2:,.0f} MB)".replace(",", "."))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

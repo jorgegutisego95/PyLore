@@ -27,12 +27,12 @@ def test_guardar_y_cargar_ajustes(carpeta_app):
     config.guardar_ajustes(config.Ajustes(modelo="gemini-4-neon", concurrencia=2, peticiones_por_minuto=5))
     a = config.cargar_ajustes()
     assert (a.modelo, a.concurrencia, a.peticiones_por_minuto) == ("gemini-4-neon", 2, 5)
-    assert "API" not in (carpeta_app / "datos" / "ajustes.json").read_text(encoding="utf-8")
+    assert "API" not in (carpeta_app / "data" / "settings.json").read_text(encoding="utf-8")
 
 
 def test_ajustes_corruptos_vuelven_a_valores_por_defecto(carpeta_app):
-    (carpeta_app / "datos").mkdir(exist_ok=True)
-    (carpeta_app / "datos" / "ajustes.json").write_text('{"nivel_razonamiento": "minimal"}', encoding="utf-8")
+    (carpeta_app / "data").mkdir(exist_ok=True)
+    (carpeta_app / "data" / "settings.json").write_text('{"nivel_razonamiento": "minimal"}', encoding="utf-8")
     assert config.cargar_ajustes().nivel_razonamiento == "low"
 
 
@@ -57,8 +57,8 @@ def test_ajustes_antiguos_pasan_a_12_lotes(tmp_path):
 
     from pylore import config
 
-    (tmp_path / "datos").mkdir()
-    archivo = tmp_path / "datos" / "ajustes.json"
+    (tmp_path / "data").mkdir()
+    archivo = tmp_path / "data" / "settings.json"
     archivo.write_text(json.dumps({"lotes_por_peticion": 8, "modelo": "gemini-3.5-flash"}), encoding="utf-8")
     a = config.cargar_ajustes(tmp_path)
     assert a.lotes_por_peticion == 12 and a.version == 2 and a.modelo == "gemini-3.5-flash"

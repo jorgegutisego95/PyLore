@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="docs/img/portada.png" alt="PyLore — Traductor de manuales de rol a cualquier idioma" width="820">
+  <img src="docs/images/portada.png" alt="PyLore — Traductor de manuales de rol a cualquier idioma" width="820">
 </p>
 
 <p align="center">
-  <a href="https://github.com/jorgegutisego95/PyLore/actions/workflows/pruebas.yml"><img alt="Pruebas" src="https://github.com/jorgegutisego95/PyLore/actions/workflows/pruebas.yml/badge.svg"></a>
+  <a href="https://github.com/jorgegutisego95/PyLore/actions/workflows/tests.yml"><img alt="Pruebas" src="https://github.com/jorgegutisego95/PyLore/actions/workflows/tests.yml/badge.svg"></a>
   <a href="https://github.com/jorgegutisego95/PyLore/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/jorgegutisego95/PyLore?label=versi%C3%B3n"></a>
   <a href="LICENSE"><img alt="Licencia AGPL-3.0" src="https://img.shields.io/badge/licencia-AGPL--3.0-blue"></a>
   <img alt="Python 3.11–3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB">
@@ -77,9 +77,9 @@
 
 | Traducir | Ajustes y proveedores |
 |---|---|
-| ![Pestaña Traducir](docs/img/traducir.png) | ![Ajustes](docs/img/ajustes.png) |
+| ![Pestaña Traducir](docs/images/traducir.png) | ![Ajustes](docs/images/ajustes.png) |
 
-![Vista previa comparativa](docs/img/vista-previa.png)
+![Vista previa comparativa](docs/images/vista-previa.png)
 
 ## Instalación
 
@@ -96,7 +96,7 @@
 > La primera vez, PyLore descarga sus modelos de maquetación y fuentes (~300 MB). Las siguientes veces arranca en unos segundos.
 
 ### Desde el código fuente
-Necesitas [uv](https://docs.astral.sh/uv/). En **Linux** haz doble clic en `Iniciar_PyLore.sh`; en **Windows**, en `Iniciar_PyLore.bat`. La primera vez instalan Python 3.12 y las dependencias, y después abren la aplicación.
+Necesitas [uv](https://docs.astral.sh/uv/). En **Linux** haz doble clic en `pylore.sh`; en **Windows**, en `pylore.bat`. La primera vez instalan Python 3.12 y las dependencias, y después abren la aplicación.
 
 ## Primeros pasos
 
@@ -126,7 +126,7 @@ Necesitas [uv](https://docs.astral.sh/uv/). En **Linux** haz doble clic en `Inic
 
 En la pestaña **Glosario** defines equivalencias que la IA respetará siempre (`hit points → puntos de golpe`). Cada término indica a qué idioma de destino se aplica, así que puedes tener a la vez `hit points → puntos de golpe` (español) y `hit points → pontos de vida` (portugués de Brasil).
 
-También se lee un `glosario.csv` colocado junto a tus PDF, con el formato `original;traducción;idioma`. La tercera columna es opcional; si falta, el término es para español.
+También se lee un `glossary.csv` colocado junto a tus PDF, con el formato `original;traducción;idioma`. La tercera columna es opcional; si falta, el término es para español.
 
 ```csv
 hit points;puntos de golpe
@@ -155,8 +155,8 @@ uv pip install --python .venv-linux/bin/python -r requirements-dev.txt
 .venv-linux/bin/python -m pylore --navegador       # interfaz en el navegador
 ```
 
-- **Compilar:** `./Compilar_PyLore.sh` en Linux o `Compilar_PyLore.bat` en Windows (doble clic). Borran los restos de compilaciones anteriores, pasan las pruebas y dejan en `dist/` solo la AppImage o el `.zip` de Windows. Por debajo usan `python empaquetado/compilar.py` (`--help` para ver las opciones).
-- **Limpiar el equipo:** `./Limpiar_PyLore.sh` en Linux o `Limpiar_PyLore.bat` en Windows. Enseña lo que PyLore ha dejado (datos, caché del motor, entorno de Python, accesos directos y versiones antiguas) con su tamaño y pregunta grupo a grupo antes de borrar. Nunca toca tus PDF ni sus traducciones; las claves de API solo se quitan si lo pides. `--simular` enseña qué borraría sin borrar nada.
+- **Compilar:** `./pylore.sh build` en Linux o `pylore.bat build` en Windows, desde una terminal en la carpeta de PyLore. Borran los restos de compilaciones anteriores, pasan las pruebas y dejan en `dist/` solo la AppImage o el `.zip` de Windows. Por debajo usan `python packaging/build.py` (`--help` para ver las opciones).
+- **Limpiar el equipo:** `./pylore.sh clean` en Linux o `pylore.bat clean` en Windows. Enseña lo que PyLore ha dejado (datos, caché del motor, entorno de Python, accesos directos y versiones antiguas) con su tamaño y pregunta grupo a grupo antes de borrar. Nunca toca tus PDF ni sus traducciones; las claves de API solo se quitan si lo pides. `--simular` enseña qué borraría sin borrar nada.
 - **GitHub Actions** usa el mismo script para compilar la AppImage y el zip de Windows en cada etiqueta `v*` (ver [`.github/workflows`](.github/workflows)).
 - **Prueba de regresión real** (gasta cuota): `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regresion_real.py`.
 - Lee [CONTRIBUTING.md](CONTRIBUTING.md) antes de proponer cambios.
@@ -175,7 +175,7 @@ flowchart LR
     Cola --> Ver[Verificación<br/>de completitud]
 ```
 
-Más detalle en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) y [docs/PROVEEDORES.md](docs/PROVEEDORES.md).
+Más detalle en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) y [docs/PROVIDERS.md](docs/PROVIDERS.md).
 
 ## Privacidad y seguridad
 

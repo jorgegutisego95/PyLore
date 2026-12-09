@@ -1,6 +1,6 @@
 import pytest
 
-from pylore.glosario import EntradaGlosario
+from pylore.glossary import EntradaGlosario
 from pylore.prompt import construir_prompt_sistema, prompt_parrafo
 
 

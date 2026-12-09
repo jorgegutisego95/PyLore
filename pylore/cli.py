@@ -15,12 +15,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from pylore import idiomas  # ligero: solo el catálogo
+from pylore import i18n  # ligero: solo el catálogo
 
 
 def _codigo_destino(valor: str) -> str:
     try:
-        return idiomas.destino(valor).codigo  # admite «pt-br», «zh_cn»…
+        return i18n.destino(valor).codigo  # admite «pt-br», «zh_cn»…
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
@@ -37,12 +37,12 @@ def crear_parser() -> argparse.ArgumentParser:
     p.add_argument("--comprobar-ventana", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("-p", "--paginas", "--pages", dest="paginas", default=None, help="Páginas a traducir, p. ej. 1-2 o 1,4-6.")
     p.add_argument("-li", "--origen", "--lang-in", dest="origen", default="auto", help="Idioma de origen (en, fr, de…). Por defecto: auto.")
-    p.add_argument("-lo", "--destino", "--lang-out", dest="destino", default=idiomas.DESTINO_POR_DEFECTO, type=_codigo_destino,
-                   choices=[i.codigo for i in idiomas.DESTINOS], metavar="IDIOMA",
-                   help="Idioma de destino: " + ", ".join(i.codigo for i in idiomas.DESTINOS) + ". Por defecto: es.")
+    p.add_argument("-lo", "--destino", "--lang-out", dest="destino", default=i18n.DESTINO_POR_DEFECTO, type=_codigo_destino,
+                   choices=[i.codigo for i in i18n.DESTINOS], metavar="IDIOMA",
+                   help="Idioma de destino: " + ", ".join(i.codigo for i in i18n.DESTINOS) + ". Por defecto: es.")
     p.add_argument("--salida", choices=["ambas", "mono", "bilingue"], default="ambas", help="PDF a generar (por defecto: ambas).")
-    p.add_argument("--sin-glosario", action="store_true", help="No usar glosario.csv.")
-    p.add_argument("-g", "--glosario", type=Path, default=None, help="Ruta a un glosario.csv concreto.")
+    p.add_argument("--sin-glosario", action="store_true", help="No usar glossary.csv.")
+    p.add_argument("-g", "--glosario", type=Path, default=None, help="Ruta a un glossary.csv concreto.")
     p.add_argument("-r", "--recursivo", action="store_true", help="Buscar PDF también en subcarpetas.")
     p.add_argument("--forzar", action="store_true", help="Volver a traducir aunque ya exista el resultado.")
     p.add_argument("--ignorar-cache", "--ignore-cache", dest="ignorar_cache", action="store_true",
@@ -59,13 +59,13 @@ def crear_parser() -> argparse.ArgumentParser:
 def cli(args: argparse.Namespace) -> int:
     import logging
 
-    from pylore import config, registro, rutas
-    from pylore.motor.babeldoc_motor import Cancelado, ErrorTraduccion, OpcionesTraduccion, Progreso, motor
-    from pylore.web.servidor import recoger_pdfs
+    from pylore import config, logs, system
+    from pylore.engine.pipeline import Cancelado, ErrorTraduccion, OpcionesTraduccion, Progreso, motor
+    from pylore.web.server import recoger_pdfs
 
-    rutas.configurar_cache_modelos()
-    registro.configurar_registro(rutas.ruta_log(), consola=True, detallado=args.detallado)
-    log = logging.getLogger("pylore.cli")
+    system.configurar_cache_modelos()
+    logs.configurar_registro(system.ruta_log(), consola=True, detallado=args.detallado)
+    log = logging.getLogger(__name__)
 
     ajustes = config.cargar_ajustes()
     if args.modelo:
@@ -94,7 +94,7 @@ def cli(args: argparse.Namespace) -> int:
         glosario_personalizado=args.glosario,
     )
     log.info("Modelo: %s · razonamiento: %s · %d PDF en cola. Registro: %s",
-             ajustes.modelo, ajustes.nivel_razonamiento, len(pdfs), rutas.ruta_log())
+             ajustes.modelo, ajustes.nivel_razonamiento, len(pdfs), system.ruta_log())
 
     ultimo = {"txt": ""}
 
@@ -141,11 +141,11 @@ def cli(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = crear_parser().parse_args(argv)
     if args.comprobar_ventana:
-        from pylore.iniciar import comprobar_ventana
+        from pylore.launcher import comprobar_ventana
 
         return comprobar_ventana()
     if args.web or not args.rutas:
-        from pylore.iniciar import main as iniciar_web
+        from pylore.launcher import main as iniciar_web
 
         return iniciar_web(abrir_navegador=not args.sin_navegador, ventana=not args.navegador)
     return cli(args)

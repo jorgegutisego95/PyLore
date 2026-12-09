@@ -227,9 +227,12 @@ __marimo__/
 .env
 .env.*
 !.env.example
+data/
 datos/
 # Perfil del navegador de la ventana propia (se crea al usar PyLore desde el código fuente)
+window/
 ventana/
+credentials.json
 credenciales.json
 *.log
 *.log.*
@@ -249,7 +252,7 @@ credenciales.json
 # Compilaciones y herramientas de empaquetado
 build/
 dist/
-empaquetado/herramientas/
+packaging/herramientas/
 *.AppImage
 
 # PDF de terceros (manuales con derechos de autor) y resultados de traducción
@@ -257,7 +260,7 @@ manuales/
 ejemplos/
 traducidos/
 *.pdf
-!pruebas/regresion_rol.pdf
+!tests/regression/sample.pdf
 pruebas/linea_base/
 pruebas/next/
 pruebas/nuevo/
@@ -267,7 +270,7 @@ pruebas/medicion/
 pruebas/capturas/antes_p*.png
 pruebas/capturas/next_p*.png
 pruebas/capturas/original_p*.png
-empaquetado/linux-lib/
+packaging/linux-lib/
 
 # La receta de PyInstaller del proyecto sí se versiona (la plantilla ignora *.spec)
-!empaquetado/PyLore.spec
+!packaging/pylore.spec

@@ -6,10 +6,10 @@ interfaz, nuevos proveedores…
 ## Antes de empezar
 - Abre una [incidencia](https://github.com/jorgegutisego95/PyLore/issues) para comentar cambios grandes.
 - Todo el texto visible para el usuario se escribe en **castellano de España**, claro y sin jerga técnica,
-  y se traduce al inglés en `pylore/recursos/i18n/en.json`:
+  y se traduce al inglés en `pylore/resources/i18n/en.json`:
   - en la interfaz, los textos fijos se traducen solos; los que llevan datos van con `t("… {n} …", { n })`;
   - en Python, `tr("… {n} …", n=…)` al mostrar, o `N_("…")` si el texto se guarda antes de mostrarse;
-  - `python empaquetado/extraer_textos.py` lista lo que falta (la prueba `tests/test_textos.py` falla si falta algo).
+  - `python packaging/i18n_tool.py` lista lo que falta (la prueba `tests/test_textos.py` falla si falta algo).
 - Nunca subas claves de API, archivos `.env` ni PDF de terceros con derechos de autor.
 
 ## Entorno de desarrollo
@@ -34,7 +34,7 @@ En Windows, usa `.venv` y `.venv\Scripts\python.exe`.
 3. Describe qué cambia y por qué; añade capturas si toca la interfaz.
 
 ## Publicar una versión
-Cada versión lleva notas en **inglés y castellano** en `docs/versiones/vX.Y.Z.md` (formato en
-[docs/versiones/README.md](docs/versiones/README.md)). Sin ellas, el flujo «Publicar versión» no compila.
+Cada versión lleva notas en **inglés y castellano** en `docs/releases/vX.Y.Z.md` (formato en
+[docs/releases/README.md](docs/releases/README.md)). Sin ellas, el flujo «Publicar versión» no compila.
 
 Al contribuir aceptas que tu aportación se distribuya bajo la licencia AGPL-3.0 del proyecto.

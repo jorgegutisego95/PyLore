@@ -17,9 +17,9 @@ sys.path.insert(0, str(RAIZ))
 @pytest.fixture
 def carpeta_app(tmp_path, monkeypatch):
     """Aísla .env, ajustes, historial y biblioteca en una carpeta temporal."""
-    from pylore import rutas
+    from pylore import system
 
-    monkeypatch.setattr(rutas, "carpeta_app", lambda: tmp_path)
+    monkeypatch.setattr(system, "carpeta_app", lambda: tmp_path)
     for var in ("GEMINI_API_KEY", "GEMINI_MODEL", "GEMINI_THINKING_LEVEL"):
         monkeypatch.delenv(var, raising=False)
     return tmp_path
@@ -77,20 +77,20 @@ def llavero():
 def idioma_espanol(monkeypatch):
     """Las pruebas no dependen del idioma del equipo que las ejecuta (en GitHub Actions, inglés):
     el idioma «automático» se resuelve siempre a español salvo que una prueba diga otra cosa."""
-    from pylore import textos
+    from pylore import i18n
 
     for var in ("LC_ALL", "LC_MESSAGES", "LANGUAGE"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("LANG", "es_ES.UTF-8")
-    monkeypatch.setattr(textos, "_idioma_windows", lambda: None)
-    textos.fijar_idioma("es")
+    monkeypatch.setattr(i18n, "_idioma_windows", lambda: None)
+    i18n.fijar_idioma("es")
     yield
-    textos.fijar_idioma("es")
+    i18n.fijar_idioma("es")
 
 
 @pytest.fixture(autouse=True)
 def consumo_aislado(tmp_path, monkeypatch):
-    """Las pruebas nunca escriben en el consumo real del usuario (datos/consumo.json)."""
-    from pylore import consumo
+    """Las pruebas nunca escriben en el consumo real del usuario (data/usage.json)."""
+    from pylore import usage
 
-    monkeypatch.setattr(consumo, "_ruta", lambda carpeta=None: (carpeta or tmp_path) / "consumo.json")
+    monkeypatch.setattr(usage, "_ruta", lambda carpeta=None: (carpeta or tmp_path) / "usage.json")

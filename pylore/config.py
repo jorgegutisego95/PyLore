@@ -1,7 +1,7 @@
-"""Configuración: `.env` (valores por defecto y compatibilidad) + `datos/ajustes.json` (lo que cambia
+"""Configuración: `.env` (valores por defecto y compatibilidad) + `data/settings.json` (lo que cambia
 la interfaz).
 
-Las claves de API nunca se guardan en `ajustes.json` ni se devuelven a la interfaz
+Las claves de API nunca se guardan en `settings.json` ni se devuelven a la interfaz
 (ver `credenciales.py`).
 """
 
@@ -15,10 +15,10 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from . import rutas
-from .textos import N_, tr
+from . import system
+from .i18n import N_, tr
 
-log = logging.getLogger("pylore.config")
+log = logging.getLogger(__name__)
 
 NIVELES_RAZONAMIENTO = ("low", "medium", "high", "xhigh")
 # Por defecto, el modelo ligero de Gemini: es el único con plan gratuito de API que da para un manual
@@ -126,9 +126,9 @@ def _leer_env(ruta_env: Path) -> dict[str, str]:
 
 def valores_env(carpeta: Path | None = None) -> dict[str, str]:
     """Variables de `.env` (de la app y del usuario) con prioridad para las del sistema."""
-    base = _leer_env((carpeta or rutas.carpeta_app()) / rutas.NOMBRE_ENV)
-    if carpeta is None and rutas.carpeta_usuario() != rutas.carpeta_app():
-        base.update(_leer_env(rutas.carpeta_usuario() / rutas.NOMBRE_ENV))
+    base = _leer_env((carpeta or system.carpeta_app()) / system.NOMBRE_ENV)
+    if carpeta is None and system.carpeta_usuario() != system.carpeta_app():
+        base.update(_leer_env(system.carpeta_usuario() / system.NOMBRE_ENV))
     claves = ["GEMINI_API_KEY", "GEMINI_MODEL", "GEMINI_THINKING_LEVEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
     for clave in list(base) + claves:
         if os.environ.get(clave, "").strip():
@@ -137,7 +137,7 @@ def valores_env(carpeta: Path | None = None) -> dict[str, str]:
 
 
 def ruta_ajustes() -> Path:
-    return rutas.carpeta_datos() / "ajustes.json"
+    return system.carpeta_datos() / "settings.json"
 
 
 def cargar_ajustes(carpeta: Path | None = None) -> Ajustes:
@@ -148,7 +148,7 @@ def cargar_ajustes(carpeta: Path | None = None) -> Ajustes:
     if env.get("GEMINI_THINKING_LEVEL"):
         ajustes.nivel_razonamiento = env["GEMINI_THINKING_LEVEL"].lower()
 
-    archivo = ruta_ajustes() if carpeta is None else carpeta / "datos" / "ajustes.json"
+    archivo = ruta_ajustes() if carpeta is None else carpeta / "data" / "settings.json"
     if archivo.is_file():
         try:
             guardados = json.loads(archivo.read_text(encoding="utf-8"))

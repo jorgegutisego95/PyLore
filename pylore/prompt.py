@@ -9,20 +9,20 @@ cualquier idioma de destino y ocupan menos tokens (se envían en cada petición)
 
 from __future__ import annotations
 
-from . import idiomas
-from .glosario import EntradaGlosario
+from . import i18n
+from .glossary import EntradaGlosario
 
 
 def construir_prompt_sistema(
-    lang_in: str = "auto", lang_out: str = idiomas.DESTINO_POR_DEFECTO, glosario: list[EntradaGlosario] | None = None
+    lang_in: str = "auto", lang_out: str = i18n.DESTINO_POR_DEFECTO, glosario: list[EntradaGlosario] | None = None
 ) -> str:
     """Reglas de traducción fiel y completa para manuales de rol.
 
     El glosario se pasa a BabelDOC como objeto y solo se envían los términos presentes en
     cada lote; si se incluye aquí (`glosario`), se añade completo (útil para la CLI de pruebas).
     """
-    destino = idiomas.destino(lang_out)
-    origen = idiomas.nombre_origen_en(lang_in)
+    destino = i18n.destino(lang_out)
+    origen = i18n.nombre_origen_en(lang_in)
     origen_txt = "detect it automatically" if lang_in == "auto" else origen
     reglas = [
         "You are a professional translator of tabletop role-playing game (RPG) manuals.",
@@ -53,7 +53,7 @@ def construir_prompt_sistema(
 
 def prompt_parrafo(lang_out: str, texto: str) -> str:
     """Petición de un párrafo suelto (ruta de reserva de BabelDOC)."""
-    destino = idiomas.destino(lang_out)
+    destino = i18n.destino(lang_out)
     return (
         f"Translate the following text into {destino.nombre_en}. Output ONLY the translation, keeping markers "
         f"such as {{v1}} or <style id='1'>…</style> exactly as they are.\n\n{texto}"

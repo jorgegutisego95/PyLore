@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="docs/img/portada.png" alt="PyLore — RPG manual translator for any language" width="820">
+  <img src="docs/images/portada.png" alt="PyLore — RPG manual translator for any language" width="820">
 </p>
 
 <p align="center">
-  <a href="https://github.com/jorgegutisego95/PyLore/actions/workflows/pruebas.yml"><img alt="Tests" src="https://github.com/jorgegutisego95/PyLore/actions/workflows/pruebas.yml/badge.svg"></a>
+  <a href="https://github.com/jorgegutisego95/PyLore/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/jorgegutisego95/PyLore/actions/workflows/tests.yml/badge.svg"></a>
   <a href="https://github.com/jorgegutisego95/PyLore/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/jorgegutisego95/PyLore?label=release"></a>
   <a href="LICENSE"><img alt="AGPL-3.0 license" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
   <img alt="Python 3.11–3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB">
@@ -79,9 +79,9 @@
 
 | Translate | Settings and providers |
 |---|---|
-| ![Translate tab](docs/img/traducir.png) | ![Settings](docs/img/ajustes.png) |
+| ![Translate tab](docs/images/traducir.png) | ![Settings](docs/images/ajustes.png) |
 
-![Side-by-side preview](docs/img/vista-previa.png)
+![Side-by-side preview](docs/images/vista-previa.png)
 
 ## Installation
 
@@ -98,7 +98,7 @@
 > On first launch PyLore downloads its layout models and fonts (~300 MB). After that it starts in a few seconds.
 
 ### From source
-You need [uv](https://docs.astral.sh/uv/). On **Linux** double-click `Iniciar_PyLore.sh`; on **Windows**, `Iniciar_PyLore.bat`. The first run installs Python 3.12 and the dependencies, then opens the app.
+You need [uv](https://docs.astral.sh/uv/). On **Linux** double-click `pylore.sh`; on **Windows**, `pylore.bat`. The first run installs Python 3.12 and the dependencies, then opens the app.
 
 ## Getting started
 
@@ -128,7 +128,7 @@ You need [uv](https://docs.astral.sh/uv/). On **Linux** double-click `Iniciar_Py
 
 In the **Glossary** tab you define equivalents the AI must always use (`hit points → puntos de golpe`). Each term says which target language it applies to, so you can keep `hit points → puntos de golpe` (Spanish) and `hit points → pontos de vida` (Brazilian Portuguese) side by side.
 
-PyLore also reads a `glosario.csv` placed next to your PDFs, in the format `source;translation;language`. The third column is optional; without it, the term applies to Spanish.
+PyLore also reads a `glossary.csv` placed next to your PDFs, in the format `source;translation;language`. The third column is optional; without it, the term applies to Spanish.
 
 ```csv
 hit points;puntos de golpe
@@ -157,8 +157,8 @@ uv pip install --python .venv-linux/bin/python -r requirements-dev.txt
 .venv-linux/bin/python -m pylore --navegador       # interface in the browser
 ```
 
-- **Build:** `./Compilar_PyLore.sh` on Linux or `Compilar_PyLore.bat` on Windows (double-click). They delete leftovers from previous builds, run the tests and leave only the AppImage or the Windows `.zip` in `dist/`. Under the hood they run `python empaquetado/compilar.py` (`--help` for options).
-- **Clean up the computer:** `./Limpiar_PyLore.sh` on Linux or `Limpiar_PyLore.bat` on Windows. It lists what PyLore has left behind (data, engine cache, Python environment, shortcuts and old versions) with its size and asks group by group before deleting. It never touches your PDFs or their translations; API keys are only removed if you ask. `--simular` shows what it would delete without deleting anything.
+- **Build:** `./pylore.sh build` on Linux or `pylore.bat build` on Windows, from a terminal in the PyLore folder. They delete leftovers from previous builds, run the tests and leave only the AppImage or the Windows `.zip` in `dist/`. Under the hood they run `python packaging/build.py` (`--help` for options).
+- **Clean up the computer:** `./pylore.sh clean` on Linux or `pylore.bat clean` on Windows. It lists what PyLore has left behind (data, engine cache, Python environment, shortcuts and old versions) with its size and asks group by group before deleting. It never touches your PDFs or their translations; API keys are only removed if you ask. `--simular` shows what it would delete without deleting anything.
 - **GitHub Actions** uses the same script to build the AppImage and the installer on every `v*` tag (see [`.github/workflows`](.github/workflows)).
 - **Real regression test** (spends quota): `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regresion_real.py`.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before proposing changes. The code and its documentation are written in Spanish.
@@ -177,7 +177,7 @@ flowchart LR
     Queue --> Check[Completeness<br/>check]
 ```
 
-More detail (in Spanish) in [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) and [docs/PROVEEDORES.md](docs/PROVEEDORES.md).
+More detail (in Spanish) in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/PROVIDERS.md](docs/PROVIDERS.md).
 
 ## Privacy and security
 
