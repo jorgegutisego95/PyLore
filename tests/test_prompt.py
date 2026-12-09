@@ -9,7 +9,7 @@ def test_reglas_de_fidelidad_y_conservacion():
     for clave in ("FAITHFULLY, LITERALLY AND COMPLETELY", "NEVER summarize", "Spanish from Spain", "vosotros",
                   "{v1}", "1d20", "2d6+3", "Source language: English"):
         assert clave in p
-    assert "Italics" in p and "tables" in p
+    assert "italics" in p and "tables" in p and "Stat blocks" in p and "hyphen" in p
 
 
 @pytest.mark.parametrize(("destino", "nombre"), [("pt-BR", "Brazilian Portuguese"), ("zh-CN", "Simplified Chinese"),

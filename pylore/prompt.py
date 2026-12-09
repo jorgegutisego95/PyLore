@@ -35,10 +35,16 @@ def construir_prompt_sistema(
         "4. Do NOT translate: proper names of characters, places, ships or organizations; dice notation "
         "(1d20, 2d6+3, d100); game stat abbreviations (STR, DEX, HP, AC, DC, XP, HD…); numbers. "
         "Do translate the ordinary words around them.",
-        "5. Italics, bold text, tables, headings and footnotes must be translated too.",
+        "5. Stat blocks: keep every abbreviation exactly as in the source and translate only the ordinary words. "
+        "Example: 'Init +1; Atk bite +3 melee (1d6); AC 12; HD 3d8; hp 16; SV Fort +4' keeps Init, Atk, AC, HD, hp, "
+        "SV and Fort, and translates bite and melee. Be consistent across the whole document.",
+        "6. Translate EVERYTHING else: italics, bold, tables, footnotes, headings and titles (also in CAPITAL "
+        "LETTERS, keeping the capitals) and running headers such as 'Page 12'.",
+        "7. A word may be split by a hyphen between the end of one paragraph and the start of the next "
+        "(e.g. 'won-' + 'derful castle'): translate that word once, where it starts, and never repeat it.",
     ]
     if destino.nota:
-        reglas.append(f"6. {destino.nota}")
+        reglas.append(f"8. {destino.nota}")
     if glosario:
         reglas.append("MANDATORY GLOSSARY (always use these equivalents):")
         reglas.extend(f"- {e.original} → {e.traduccion}" for e in glosario)

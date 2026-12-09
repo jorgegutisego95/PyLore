@@ -80,6 +80,9 @@ class Trabajo:
     avisos: list[str] = field(default_factory=list)
     estimacion: dict = field(default_factory=dict)
     reanudar_en: float | None = None
+    # Tiempo traduciendo de verdad (sin contar esperas de cuota ni pausas entre reanudaciones).
+    segundos_activos: float = 0.0
+    inicio_ejecucion: float | None = None
     auto_reanudar: bool = True  # al renovarse la cuota, seguir solo (casilla «Retomar automáticamente»)
     cuota: dict = field(default_factory=dict)  # detalle del consumo cuando se agotó la cuota (para la interfaz)
 
@@ -425,7 +428,14 @@ class GestorTrabajos:
                 self._hay_trabajo.wait(timeout=1.0)
         return None
 
+    @staticmethod
+    def _acumular_tiempo(t: Trabajo) -> None:
+        if t.inicio_ejecucion:
+            t.segundos_activos += time.time() - t.inicio_ejecucion
+            t.inicio_ejecucion = None
+
     def _finalizar(self, t: Trabajo, estado: Estado, mensaje: str) -> None:
+        self._acumular_tiempo(t)
         t.estado, t.mensaje, t.fin = estado, mensaje, time.time()
         t.segundos_restantes = None
         if estado == Estado.TERMINADO:
@@ -454,6 +464,7 @@ class GestorTrabajos:
         previas = dict(t.metricas or {})  # de ejecuciones anteriores (reanudaciones): se suman
         with self._lock:
             t.estado, t.inicio, t.etapa, t.mensaje, t.reanudar_en = Estado.TRADUCIENDO, t.inicio or time.time(), N_("Empezando"), "", None
+            t.inicio_ejecucion = time.time()
             self._guardar_cola()
             self._tocar()
 
@@ -497,6 +508,7 @@ class GestorTrabajos:
             with self._lock:
                 if ajustes.al_agotar_cuota == "esperar" and not exc.permanente:
                     espera = (exc.espera or ESPERA_CUOTA_POR_DEFECTO) + 60
+                    self._acumular_tiempo(t)
                     t.estado, t.reanudar_en = Estado.ESPERANDO_CUOTA, time.time() + espera
                     t.etapa = N_("Esperando a que se renueve la cuota")
                     t.mensaje = (

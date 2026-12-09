@@ -129,6 +129,10 @@ function duracion(seg) {
 }
 const hora = (ts) => new Date(ts * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
 const fecha = (ts) => ts ? new Date(ts * 1000).toLocaleString(LOCALE, { dateStyle: "short", timeStyle: "short" }) : "";
+// Tiempo traduciendo de verdad: lo acumulado más la ejecución en curso (las esperas de cuota no cuentan).
+// Los trabajos antiguos, sin ese dato, usan fin − inicio.
+const tiempoActivo = (t) => (t.segundos_activos || (t.fin && !t.inicio_ejecucion ? t.fin - t.inicio : 0))
+  + (t.inicio_ejecucion ? Date.now() / 1000 - t.inicio_ejecucion : 0);
 const pct = (x) => `${Math.round((x || 0) * 100)} %`;
 const miles = (n) => Number(n || 0).toLocaleString(LOCALE);
 const tokensTotales = (m) => (m.tokens_entrada || 0) + (m.tokens_razonamiento || 0) + (m.tokens_salida || 0);
@@ -344,7 +348,7 @@ function detalleTrabajo(t) {
     if (t.etapa_total > 1) etapa += ` (${t.etapa_actual}/${t.etapa_total})`;
     partes.push(etapa, `${Math.round(t.porcentaje)} %`);
     if (t.segundos_restantes) partes.push(tx("quedan unos {d}", { d: duracion(t.segundos_restantes) }));
-    if (t.inicio) partes.push(tx("llevas {d}", { d: duracion(Date.now() / 1000 - t.inicio) }));
+    if (t.inicio) partes.push(tx("llevas {d}", { d: duracion(tiempoActivo(t)) }));
     if (t.modelo) partes.push(t.modelo);
     const m = t.metricas || {};
     if (m.llamadas_api) partes.push(tx("{n} petición(es) · {k} tokens", { n: m.llamadas_api, k: miles(tokensTotales(m)) }));
@@ -356,7 +360,7 @@ function detalleTrabajo(t) {
   }
   if (t.estado === "terminado") {
     if (t.paginas) partes.push(tx("{n} página(s)", { n: t.paginas }));
-    if (t.inicio && t.fin && !t.omitido) partes.push(tx("en {d}", { d: duracion(t.fin - t.inicio) }));
+    if (t.inicio && t.fin && !t.omitido) partes.push(tx("en {d}", { d: duracion(tiempoActivo(t)) }));
     if (t.idioma_origen) partes.push(tx("desde {idioma}", { idioma: tx(IDIOMAS[t.idioma_origen] || t.idioma_origen) }));
     if (t.opciones && t.opciones.lang_out) partes.push(tx("a {idioma}", { idioma: tx(nombreDestino(t.opciones.lang_out)) }));
     if (t.ocr_aplicado) partes.push(tx("con OCR"));
@@ -734,7 +738,7 @@ async function cargarHistorial() {
         el("td", {}, fecha(t.fin || t.creado)),
         el("td", { title: t.pdf }, el("span", { translate: "no" }, t.nombre), t.opciones && t.opciones.paginas ? el("div", { class: "tenue pequeno" }, tx("páginas {p}", { p: t.opciones.paginas })) : null),
         el("td", {}, el("span", { class: `insignia ${clase}` }, texto)),
-        el("td", {}, t.inicio && t.fin && !t.omitido ? duracion(t.fin - t.inicio) : ""),
+        el("td", {}, t.inicio && t.fin && !t.omitido ? duracion(tiempoActivo(t)) : ""),
         el("td", {}, acciones));
     });
     caja.replaceChildren(el("table", {},
