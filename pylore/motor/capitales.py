@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import functools
 import html
-import io
 import json
 import logging
 import re
@@ -30,6 +29,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import pymupdf
+
+from . import texto_pdf
 
 log = logging.getLogger("pylore.motor.capitales")
 
@@ -58,52 +59,11 @@ class Capital:
 
 
 # --- Detección ---------------------------------------------------------------------------
-def _lineas(pagina: pymupdf.Page) -> list[dict]:
-    """Líneas de la página con el número de bloque al que pertenecen (el PDF agrupa en un bloque
-    las líneas de un mismo párrafo)."""
-    return [dict(linea, bloque=i) for i, b in enumerate(pagina.get_text("dict")["blocks"]) for linea in b.get("lines", [])]
-
-
-def _tamano_habitual(lineas: list[dict]) -> float:
-    tamanos = [round(s["size"], 1) for ln in lineas for s in ln["spans"] if len(s["text"].strip()) > 3]
-    return statistics.median(tamanos) if tamanos else 10.0
-
-
-def _estilo(span: dict) -> tuple[bool, bool]:
-    nombre = span["font"].lower()
-    cursiva = bool(span["flags"] & 2) or "italic" in nombre or "oblique" in nombre or nombre.endswith("-it")
-    negrita = bool(span["flags"] & 16) or "bold" in nombre
-    return cursiva, negrita
-
-
-def _a_html(lineas: list[dict]) -> str:
-    """Líneas del párrafo → HTML con <i>/<b>; une las palabras partidas con guion a final de línea."""
-    partes = []
-    for ln in lineas:
-        texto_linea = []
-        for sp in ln["spans"]:
-            texto = html.escape(sp["text"])
-            cursiva, negrita = _estilo(sp)
-            if cursiva:
-                texto = f"<i>{texto}</i>"
-            if negrita:
-                texto = f"<b>{texto}</b>"
-            texto_linea.append(texto)
-        partes.append("".join(texto_linea).strip())
-    unido = ""
-    for parte in partes:
-        if re.search(r"\w-(</[ib]>)?$", unido):  # «charac-» + «ters» → «characters»
-            unido = re.sub(r"-(</[ib]>)?$", r"\1", unido) + parte
-        else:
-            unido = f"{unido} {parte}" if unido else parte
-    return re.sub(r"\s+", " ", unido).strip()
-
-
 def detectar(pagina: pymupdf.Page) -> list[dict]:
     """Capitales de una página: una sola letra muy grande con, a su derecha, al menos dos líneas de
     un párrafo que empieza en minúscula. Devuelve la capital, las líneas del párrafo y sus cajas."""
-    lineas = _lineas(pagina)
-    normal = _tamano_habitual(lineas)
+    lineas = texto_pdf.lineas(pagina)
+    normal = texto_pdf.tamano_habitual(lineas)
     encontradas = []
     for linea in lineas:
         for s in linea["spans"]:
@@ -163,7 +123,7 @@ def preparar(pdf: Path, destino: Path, paginas: list[int], carpeta_fuentes: Path
                 capitales.append(Capital(
                     pagina=n, letra=letra, bbox=tuple(s["bbox"]), tamano=s["size"], color=s["color"],
                     fuente=nombre_corto, archivo_fuente=archivo, texto=h["texto"], tamano_texto=h["tamano_texto"],
-                    color_texto=h["color_texto"], original=html.escape(letra) + _a_html(h["lineas"]),
+                    color_texto=h["color_texto"], original=html.escape(letra) + texto_pdf.a_html(h["lineas"]),
                 ))
                 # La capital se borra solo en su parte baja: la de arriba suele invadir el título.
                 x0, y0, x1, y1 = s["bbox"]
@@ -219,69 +179,6 @@ def leer_traducciones(respuesta: str, capitales: list[Capital]) -> dict[str, str
 # --- Después de traducir --------------------------------------------------------------------
 def _sin_tilde(letra: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", letra) if unicodedata.category(c) != "Mn")
-
-
-def _fuentes_serif() -> tuple[Path | None, str]:
-    """Carpeta y CSS @font-face de Noto Serif (la letra que usa BabelDOC), si está en su caché."""
-    try:
-        from babeldoc.assets.assets import get_font_and_metadata
-
-        archivos = {estilo: Path(get_font_and_metadata(f"NotoSerif-{estilo}.ttf")[0])
-                    for estilo in ("Regular", "Italic", "Bold", "BoldItalic")}
-    except Exception:  # noqa: BLE001 - sin ellas se usa la serif interna de MuPDF
-        return None, ""
-    css = "".join(
-        f"@font-face {{font-family: pylore; src: url({a.name}); font-style: {'italic' if 'Italic' in e else 'normal'}; "
-        f"font-weight: {'bold' if 'Bold' in e else 'normal'};}}"
-        for e, a in archivos.items()
-    )
-    return archivos["Regular"].parent, css
-
-
-def _html_parrafo(cuerpo: str, tamano: float, color: int, css_fuentes: str) -> str:
-    r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
-    familia = "pylore, serif" if css_fuentes else "serif"
-    return (f"<style>{css_fuentes}</style><p style=\"font-family: {familia}; font-size: {tamano:.2f}px; text-align: justify; "
-            f"margin: 0; line-height: 1.2; color: rgb({r},{g},{b});\">{cuerpo}</p>")
-
-
-def _historia(html_texto: str, carpeta: Path | None) -> pymupdf.Story:
-    return pymupdf.Story(html=html_texto, archive=pymupdf.Archive(str(carpeta)) if carpeta else None)
-
-
-def _cabe(html_texto: str, cajas: list[pymupdf.Rect], carpeta: Path | None) -> bool:
-    """¿Cabe el texto entero repartido entre las cajas? (Story solo avanza entre cajas si se dibuja,
-    así que se dibuja en un documento desechable.)"""
-    escritor = pymupdf.DocumentWriter(io.BytesIO())
-    dispositivo = escritor.begin_page(pymupdf.Rect(0, 0, 2000, 3000))
-    historia = _historia(html_texto, carpeta)
-    cabe = False
-    for caja in cajas:
-        mas, _ = historia.place(caja)
-        historia.draw(dispositivo)
-        if not mas:
-            cabe = True
-            break
-    escritor.end_page()
-    escritor.close()
-    return cabe
-
-
-def _dibujar_texto(pagina: pymupdf.Page, html_texto: str, cajas: list[pymupdf.Rect], carpeta: Path | None) -> None:
-    """Compone el HTML repartido entre las cajas en una página temporal y la superpone (vectorial)."""
-    memoria = io.BytesIO()
-    escritor = pymupdf.DocumentWriter(memoria)
-    dispositivo = escritor.begin_page(pagina.rect)
-    historia = _historia(html_texto, carpeta)
-    for caja in cajas:
-        mas, _ = historia.place(caja)
-        historia.draw(dispositivo)
-        if not mas:
-            break
-    escritor.end_page()
-    escritor.close()
-    with pymupdf.open("pdf", memoria.getvalue()) as temporal:
-        pagina.show_pdf_page(pagina.rect, temporal, 0)
 
 
 def _primera_letra(traduccion: str) -> tuple[str, str]:
@@ -370,7 +267,7 @@ def restaurar(pdf_traducido: Path, capitales_por_indice: dict[int, list[Capital]
     traducción de un párrafo se compone el original (nunca se deja el hueco vacío)."""
     if not capitales_por_indice:
         return 0
-    carpeta, css = _fuentes_serif()
+    carpeta, css = texto_pdf.fuentes_serif()
     hechas = 0
     with pymupdf.open(pdf_traducido) as doc:
         for indice, capitales in capitales_por_indice.items():
@@ -405,6 +302,6 @@ def _restaurar_una(pagina: pymupdf.Page, c: Capital, traduccion: str, carpeta: P
     derecha = pymupdf.Rect(cap.x1 + 3, zona.y0, zona.x1, cap.y1 + 1)
     abajo = pymupdf.Rect(zona.x0, cap.y1 + 1, zona.x1, zona.y1 + c.tamano_texto * 0.6)
     tamano = min(c.tamano_texto, tamano_pagina or c.tamano_texto)
-    while tamano > c.tamano_texto * REDUCCION_MAXIMA and not _cabe(_html_parrafo(resto, tamano, c.color_texto, css), [derecha, abajo], carpeta):
+    while tamano > c.tamano_texto * REDUCCION_MAXIMA and not texto_pdf.cabe(texto_pdf.html_parrafo(resto, tamano, c.color_texto, css), [derecha, abajo], carpeta):
         tamano -= 0.25
-    _dibujar_texto(pagina, _html_parrafo(resto, tamano, c.color_texto, css), [derecha, abajo], carpeta)
+    texto_pdf.dibujar_texto(pagina, texto_pdf.html_parrafo(resto, tamano, c.color_texto, css), [derecha, abajo], carpeta)

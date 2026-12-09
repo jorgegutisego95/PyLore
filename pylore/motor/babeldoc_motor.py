@@ -26,7 +26,7 @@ import pymupdf
 from .. import config, glosario, idiomas, ocr, pdfutil, prompt, rutas, verificacion
 from ..proveedores import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, modelo_ligero, obtener_proveedor
 from ..textos import N_, tr
-from . import capitales, composicion
+from . import capitales, composicion, tablas
 from .traductor_llm import TraduccionCancelada, TraductorRolLLM
 
 log = logging.getLogger("pylore.motor")
@@ -230,7 +230,7 @@ class MotorBabelDOC:
                             "lang": lang_in, "destino": opciones.lang_out, "glosario": opciones.usar_glosario, "ocr": opciones.ocr}, sort_keys=True)
         firma_ruta = cw / "firma.json"
         if firma_ruta.exists() and firma_ruta.read_text(encoding="utf-8") != firma:
-            for f in [*cw.glob("tramo*.pdf"), *cw.glob("capitales*")]:
+            for f in [*cw.glob("tramo*.pdf"), *cw.glob("capitales*"), *cw.glob("tablas*")]:
                 f.unlink(missing_ok=True)
         firma_ruta.write_text(firma, encoding="utf-8")
 
@@ -269,6 +269,21 @@ class MotorBabelDOC:
                 capitales.guardar(lista_capitales, info_capitales)
             if lista_capitales and pdfutil.es_pdf_valido(pdf_capitales):
                 pdf_a_traducir = pdf_capitales
+
+            # --- Tablas con filetes horizontales: BabelDOC las funde; PyLore las traduce por celdas ---
+            lista_tablas: list[tablas.Tabla] = []
+            pdf_tablas, info_tablas = cw / "tablas.pdf", cw / "tablas.json"
+            if info_tablas.exists() and pdfutil.es_pdf_valido(pdf_tablas):
+                lista_tablas = tablas.cargar(info_tablas)
+            elif not info_tablas.exists():
+                try:
+                    lista_tablas = tablas.preparar(pdf_a_traducir, pdf_tablas, paginas)
+                except Exception:  # noqa: BLE001 - sin este paso se traduce como antes
+                    log.exception("No se pudieron preparar las tablas; se traducen como texto normal.")
+                    lista_tablas = []
+                tablas.guardar(lista_tablas, info_tablas)
+            if lista_tablas and pdfutil.es_pdf_valido(pdf_tablas):
+                pdf_a_traducir = pdf_tablas
 
             # --- Traductor con la cadena de modelos ---
             clientes = crear_cadena_clientes(ajustes)
@@ -334,6 +349,8 @@ class MotorBabelDOC:
                     )
                 if lista_capitales:
                     self._componer_capitales(mono_k, tramo, lista_capitales, cw, traductor, opciones)
+                if lista_tablas:
+                    self._componer_tablas(mono_k, tramo, lista_tablas, cw, traductor, opciones)
                 with pymupdf.open(mono_k) as d:
                     n_mono = d.page_count
                 for i, p in enumerate(tramo[:n_mono]):
@@ -399,6 +416,28 @@ class MotorBabelDOC:
             por_indice.setdefault(tramo.index(c.pagina), []).append(c)
         capitales.restaurar(mono_k, por_indice, traducciones)
         hechas_ruta.write_text(json.dumps(sorted(hechas | {c.clave for c in listas})), encoding="utf-8")
+
+    def _componer_tablas(self, mono_k: Path, tramo: list[int], lista: list, cw: Path, traductor, opciones) -> None:
+        """Traduce (una petición) las celdas de las tablas de un tramo y las escribe en su sitio. Como con
+        las capitales, lo compuesto se anota y una petición fallida se reintenta al reanudar; una celda
+        que el modelo no devuelva se escribe en el original, para que la tabla nunca quede vacía."""
+        hechas_ruta, trad_ruta = cw / "tablas_hechas.json", cw / "tablas_trad.json"
+        hechas = set(json.loads(hechas_ruta.read_text(encoding="utf-8"))) if hechas_ruta.exists() else set()
+        traducciones = json.loads(trad_ruta.read_text(encoding="utf-8")) if trad_ruta.exists() else {}
+        pendientes = [t for t in lista if t.pagina in tramo and t.clave not in hechas]
+        if not pendientes:
+            return
+        sin_traducir = [t for t in pendientes if not any(k.startswith(t.clave + "-") for k in traducciones)]
+        if sin_traducir:
+            respuesta = traductor.traducir_aparte(
+                tablas.prompt_traduccion(sin_traducir, idiomas.destino(opciones.lang_out).nombre_en))
+            traducciones |= tablas.leer_traducciones(respuesta, sin_traducir)
+            trad_ruta.write_text(json.dumps(traducciones, ensure_ascii=False), encoding="utf-8")
+        por_indice: dict[int, list] = {}
+        for t in pendientes:
+            por_indice.setdefault(tramo.index(t.pagina), []).append(t)
+        tablas.restaurar(mono_k, por_indice, traducciones)
+        hechas_ruta.write_text(json.dumps(sorted(hechas | {t.clave for t in pendientes})), encoding="utf-8")
 
     def _ejecutar_babeldoc(
         self,

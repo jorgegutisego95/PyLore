@@ -68,7 +68,9 @@ def test_primera_letra_y_guiones():
     assert cm._sin_tilde("É") == "E"
     lineas = [{"spans": [{"text": "with the charac-", "font": "Times", "flags": 0}]},
               {"spans": [{"text": "ters awakening", "font": "Times", "flags": 0}]}]
-    assert cm._a_html(lineas) == "with the characters awakening"
+    from pylore.motor import texto_pdf
+
+    assert texto_pdf.a_html(lineas) == "with the characters awakening"
 
 
 def test_capital_ornamental_incluida_y_enmarcada(pdf_con_capital, tmp_path):

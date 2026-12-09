@@ -25,6 +25,10 @@ antes como 2.x se retiran de GitHub.
   fuente decorativa del PDF si tiene esa letra dibujada; si no, las capitales ornamentales de
   EB Garamond (incluidas, licencia OFL; A, D, F, G, L, N, O, Q, T, X); si tampoco, una capital
   enmarcada.
+- **Tablas con filetes horizontales** («Tirada | Resultado»): BabelDOC las fundía en un párrafo
+  mezclado. Ahora PyLore las detecta por sus filetes, las traduce celda a celda (una petición por
+  tramo) y escribe cada celda en su sitio, reduciendo la letra si no cabe. En el DCC 101 hay cinco
+  (págs. 6, 7, 9, 12 y 18).
 
 ### Cambiado
 - La traducción usa una letra con o sin remates según el original (Noto Serif / Noto Sans), en vez
