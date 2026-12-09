@@ -267,6 +267,11 @@ class TraductorRolLLM(BaseTranslator):
                 self.cache_hit_prompt_token_count.inc(r.tokens_cache)
             return r.texto
 
+    def traducir_aparte(self, prompt: str) -> str:
+        """Petición propia de PyLore (no de BabelDOC), con las mismas reglas, ritmo, reintentos,
+        respaldo y contador de consumo. Responde en JSON."""
+        return self._llamar(prompt, sistema=self.prompt_sistema, formato_json=True)
+
     def do_llm_translate(self, text, rate_limit_params: dict | None = None):
         if text is None:  # sonda de BabelDOC: «sí, soy un traductor LLM»
             return None

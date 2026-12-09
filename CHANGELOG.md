@@ -18,6 +18,12 @@ antes como 2.x se retiran de GitHub.
 - Asistente de clave: botón «📋 Pegar», comprobación automática al pegar y aviso de qué proveedores
   tienen plan gratuito (hoy, solo Gemini).
 
+- **Capitales decorativas**: la letra inicial grande se conserva. Antes se traducía sola («T» → «L»),
+  dejaba media palabra en el original («his»), encogía el texto de al lado y pisaba el título. Ahora
+  PyLore traduce ese párrafo entero (una petición por tramo), dibuja la nueva inicial en su sitio y
+  compone el texto a su alrededor con la letra y el tamaño del resto de la página. Si la fuente
+  decorativa del PDF no tiene dibujada la nueva letra, se usa una capital serif.
+
 ### Cambiado
 - La traducción usa una letra con o sin remates según el original (Noto Serif / Noto Sans), en vez
   de siempre la misma.

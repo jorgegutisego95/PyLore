@@ -26,7 +26,7 @@ import pymupdf
 from .. import config, glosario, idiomas, ocr, pdfutil, prompt, rutas, verificacion
 from ..proveedores import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, modelo_ligero, obtener_proveedor
 from ..textos import N_, tr
-from . import composicion
+from . import capitales, composicion
 from .traductor_llm import TraduccionCancelada, TraductorRolLLM
 
 log = logging.getLogger("pylore.motor")
@@ -230,8 +230,8 @@ class MotorBabelDOC:
                             "lang": lang_in, "destino": opciones.lang_out, "glosario": opciones.usar_glosario, "ocr": opciones.ocr}, sort_keys=True)
         firma_ruta = cw / "firma.json"
         if firma_ruta.exists() and firma_ruta.read_text(encoding="utf-8") != firma:
-            for f in cw.glob("tramo*.pdf"):
-                f.unlink()
+            for f in [*cw.glob("tramo*.pdf"), *cw.glob("capitales*")]:
+                f.unlink(missing_ok=True)
         firma_ruta.write_text(firma, encoding="utf-8")
 
         exito = False
@@ -254,6 +254,21 @@ class MotorBabelDOC:
             elif analisis.escaneado:
                 log.warning("PDF escaneado y OCR desactivado: es probable que no se traduzca casi nada.")
             resultado.ocr_aplicado = usar_ocr
+
+            # --- Capitales decorativas: párrafo normal para BabelDOC; se restauran tras cada tramo ---
+            lista_capitales: list[capitales.Capital] = []
+            pdf_capitales, info_capitales = cw / "capitales.pdf", cw / "capitales.json"
+            if info_capitales.exists() and pdfutil.es_pdf_valido(pdf_capitales):
+                lista_capitales = capitales.cargar(info_capitales)
+            elif not info_capitales.exists():
+                try:
+                    lista_capitales = capitales.preparar(pdf_a_traducir, pdf_capitales, paginas, cw)
+                except Exception:  # noqa: BLE001 - sin este paso se traduce como antes
+                    log.exception("No se pudieron preparar las capitales; se traduce sin conservarlas.")
+                    lista_capitales = []
+                capitales.guardar(lista_capitales, info_capitales)
+            if lista_capitales and pdfutil.es_pdf_valido(pdf_capitales):
+                pdf_a_traducir = pdf_capitales
 
             # --- Traductor con la cadena de modelos ---
             clientes = crear_cadena_clientes(ajustes)
@@ -317,6 +332,8 @@ class MotorBabelDOC:
                         pdf_a_traducir, cw, k, tramo, lang_in, opciones, ajustes, traductor, objeto_glosario,
                         usar_ocr, analisis.escaneado, aviso_tramo, parar,
                     )
+                if lista_capitales:
+                    self._componer_capitales(mono_k, tramo, lista_capitales, cw, traductor, opciones)
                 with pymupdf.open(mono_k) as d:
                     n_mono = d.page_count
                 for i, p in enumerate(tramo[:n_mono]):
@@ -361,6 +378,28 @@ class MotorBabelDOC:
                 shutil.rmtree(cw, ignore_errors=True)
 
     # ---------------------------------------------------------------------------------
+    def _componer_capitales(self, mono_k: Path, tramo: list[int], lista: list, cw: Path, traductor, opciones) -> None:
+        """Traduce (una petición) y compone los párrafos con capital de un tramo que aún no lo estén.
+        Lo compuesto se anota en `capitales_hechas.json`; si la petición falla, se reintenta al reanudar."""
+        hechas_ruta, trad_ruta = cw / "capitales_hechas.json", cw / "capitales_trad.json"
+        hechas = set(json.loads(hechas_ruta.read_text(encoding="utf-8"))) if hechas_ruta.exists() else set()
+        traducciones = json.loads(trad_ruta.read_text(encoding="utf-8")) if trad_ruta.exists() else {}
+        pendientes = [c for c in lista if c.pagina in tramo and c.clave not in hechas]
+        if not pendientes:
+            return
+        sin_traducir = [c for c in pendientes if c.clave not in traducciones]
+        if sin_traducir:
+            respuesta = traductor.traducir_aparte(
+                capitales.prompt_traduccion(sin_traducir, idiomas.destino(opciones.lang_out).nombre_en))
+            traducciones |= capitales.leer_traducciones(respuesta, sin_traducir)
+            trad_ruta.write_text(json.dumps(traducciones, ensure_ascii=False), encoding="utf-8")
+        listas = [c for c in pendientes if c.clave in traducciones]
+        por_indice: dict[int, list] = {}
+        for c in listas:
+            por_indice.setdefault(tramo.index(c.pagina), []).append(c)
+        capitales.restaurar(mono_k, por_indice, traducciones)
+        hechas_ruta.write_text(json.dumps(sorted(hechas | {c.clave for c in listas})), encoding="utf-8")
+
     def _ejecutar_babeldoc(
         self,
         pdf: Path,
