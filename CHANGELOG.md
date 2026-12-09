@@ -30,6 +30,9 @@ antes como 2.x se retiran de GitHub.
   pasa al modelo de respaldo o el trabajo se pausa 15 minutos y se reanuda solo.
 - **Lotes más grandes**: 12 bloques por petición en vez de 8 (un tercio menos de peticiones). Los
   ajustes que tenían el valor por defecto anterior se actualizan solos.
+- **Sin peticiones repetidas para lo que no se traduce**: los nombres, créditos, títulos de obras y
+  líneas de índice que el modelo deja iguales ya no se vuelven a pedir uno a uno (BabelDOC lo tomaba
+  como un fallo y repetía cada uno por separado).
 - **Tablas**: cada celda se divide en sus elementos (listas de dioses, armas…), la última fila llega
   hasta el marco de la tabla y cada columna usa un único tamaño de letra.
 
