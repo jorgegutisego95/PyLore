@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,6 +20,7 @@ log = logging.getLogger("pylore.consumo")
 
 CAMPOS = ("peticiones", "correctas", "errores", "tokens_entrada", "tokens_razonamiento", "tokens_salida")
 DIAS_GUARDADOS = 31
+LIMITES = "_limites"  # límite diario aprendido de cada modelo: {"gemini:modelo": 500}
 _lock = threading.Lock()
 
 
@@ -57,8 +59,9 @@ def _leer(ruta: Path) -> dict:
 
 
 def registrar(proveedor: str, modelo: str, correcta: bool, tokens_entrada: int = 0, tokens_razonamiento: int = 0,
-              tokens_salida: int = 0, carpeta: Path | None = None) -> None:
-    """Suma una petición al día de hoy. Nunca lanza: el consumo es informativo."""
+              tokens_salida: int = 0, carpeta: Path | None = None, tipo_error: str = "") -> None:
+    """Suma una petición al día de hoy. Nunca lanza: el consumo es informativo. `tipo_error` (si
+    falló): «saturado», «limite», «cuota»… para explicar en la interfaz por qué fallaron."""
     try:
         ruta = _ruta(carpeta)
         with _lock:
@@ -70,13 +73,61 @@ def registrar(proveedor: str, modelo: str, correcta: bool, tokens_entrada: int =
             m["tokens_entrada"] += tokens_entrada
             m["tokens_razonamiento"] += tokens_razonamiento
             m["tokens_salida"] += tokens_salida
-            for viejo in sorted(datos)[:-DIAS_GUARDADOS]:
+            if not correcta:
+                tipos = m.setdefault("tipos_error", {})
+                tipos[tipo_error or "otro"] = tipos.get(tipo_error or "otro", 0) + 1
+            for viejo in _dias(datos)[:-DIAS_GUARDADOS]:
                 del datos[viejo]
-            temporal = ruta.with_suffix(".tmp")
-            temporal.write_text(json.dumps(datos, indent=1), encoding="utf-8")
-            temporal.replace(ruta)
+            _escribir(ruta, datos)
     except Exception:  # noqa: BLE001
         log.exception("No se pudo registrar el consumo")
+
+
+def _dias(datos: dict) -> list[str]:
+    return sorted(k for k in datos if k[:1].isdigit())
+
+
+def _escribir(ruta: Path, datos: dict) -> None:
+    temporal = ruta.with_suffix(".tmp")
+    temporal.write_text(json.dumps(datos, indent=1), encoding="utf-8")
+    temporal.replace(ruta)
+
+
+def guardar_limite(proveedor: str, modelo: str, limite: int | None = None, carpeta: Path | None = None) -> None:
+    """Aprende el límite diario de un modelo al agotarse su cuota: el que dice el servicio en su
+    mensaje o, si no lo dice, las peticiones gastadas hoy. Sirve para prever cuánto durará un manual."""
+    try:
+        ruta = _ruta(carpeta)
+        clave = f"{proveedor}:{modelo}"
+        with _lock:
+            datos = _leer(ruta)
+            if not limite:
+                limite = datos.get(dia_de_cuota(), {}).get(clave, {}).get("peticiones", 0)
+            if not limite or limite <= 0:
+                return
+            datos.setdefault(LIMITES, {})[clave] = int(limite)
+            _escribir(ruta, datos)
+        log.info("Límite diario aprendido para %s: %d peticiones.", clave, limite)
+    except Exception:  # noqa: BLE001
+        log.exception("No se pudo guardar el límite diario")
+
+
+def limites(carpeta: Path | None = None) -> dict[str, int]:
+    with _lock:
+        return dict(_leer(_ruta(carpeta)).get(LIMITES, {}))
+
+
+def prevision(proveedor: str, modelo: str, necesarias: int, carpeta: Path | None = None) -> dict | None:
+    """¿Cabe hoy? Con el límite aprendido del modelo: cuántas peticiones quedan hoy y cuántos días
+    hará falta (0 = termina hoy). None si aún no se conoce el límite de ese modelo."""
+    clave = f"{proveedor}:{modelo}"
+    limite = limites(carpeta).get(clave)
+    if not limite or necesarias <= 0:
+        return None
+    usadas = de_hoy(carpeta).get(clave, {}).get("peticiones", 0)
+    quedan = max(0, limite - usadas)
+    dias = 0 if necesarias <= quedan else 1 + math.ceil((necesarias - quedan) / limite)
+    return {"modelo": modelo, "limite": limite, "usadas": usadas, "quedan": quedan, "dias": dias}
 
 
 def de_hoy(carpeta: Path | None = None) -> dict[str, dict]:
@@ -87,4 +138,19 @@ def de_hoy(carpeta: Path | None = None) -> dict[str, dict]:
 
 def resumen(carpeta: Path | None = None) -> dict:
     """Para la interfaz: el consumo de hoy por modelo y cuándo se renuevan las cuotas."""
-    return {"dia": dia_de_cuota(), "modelos": de_hoy(carpeta), "renovacion_en": segundos_hasta_renovacion()}
+    return {"dia": dia_de_cuota(), "modelos": de_hoy(carpeta), "renovacion_en": segundos_hasta_renovacion(),
+            "limites": limites(carpeta), "historico": historico(carpeta)}
+
+
+def historico(carpeta: Path | None = None) -> list[dict]:
+    """Peticiones y tokens de cada uno de los últimos días guardados (para la gráfica de Ajustes)."""
+    with _lock:
+        datos = _leer(_ruta(carpeta))
+    salida = []
+    for dia in _dias(datos):
+        modelos = datos[dia].values()
+        salida.append({"dia": dia, "peticiones": sum(m.get("peticiones", 0) for m in modelos),
+                       "errores": sum(m.get("errores", 0) for m in modelos),
+                       "tokens": sum(m.get("tokens_entrada", 0) + m.get("tokens_salida", 0) + m.get("tokens_razonamiento", 0)
+                                     for m in modelos)})
+    return salida

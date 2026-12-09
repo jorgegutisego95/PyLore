@@ -59,6 +59,23 @@ class RespuestaLLM:
 
 # --- Errores normalizados (independientes del proveedor) ---------------------------------
 
+TIPOS_DE_ERROR = ("saturado", "limite", "cuota", "clave", "rechazo", "incompleta", "bloqueo", "red", "otro")
+
+
+def tipo_de_error(exc: BaseException) -> str:
+    """Categoría corta para el desglose del consumo («¿por qué fallaron las peticiones?»)."""
+    nombre = type(exc).__name__
+    texto = str(exc)
+    if nombre == "ErrorServicio":
+        if any(m in texto for m in ("503", "UNAVAILABLE", "overloaded", "high demand", "529")):
+            return "saturado"
+        return "red"
+    return {
+        "ErrorLimiteTemporal": "limite", "ErrorCuotaAgotada": "cuota", "ErrorCredenciales": "clave",
+        "ErrorPeticion": "rechazo", "ErrorRespuestaIncompleta": "incompleta", "ErrorContenidoBloqueado": "bloqueo",
+    }.get(nombre, "otro")
+
+
 
 def motivo_legible(exc: BaseException) -> str:
     """Por qué un modelo deja de estar disponible, en palabras (sin nombres de clases de Python).
@@ -71,6 +88,7 @@ def motivo_legible(exc: BaseException) -> str:
         "ErrorPeticion": N_("ha rechazado la petición (modelo o ajustes no admitidos)"),
         "ErrorLimiteTemporal": N_("está limitando las peticiones"),
         "ErrorServicio": N_("no responde o está saturado"),
+        "ErrorSaturacion": N_("lleva demasiado tiempo saturado"),
         "ErrorRespuestaIncompleta": N_("ha devuelto respuestas incompletas"),
         "ErrorContenidoBloqueado": N_("ha bloqueado el contenido con sus filtros"),
     }.get(nombre, N_("ha fallado"))

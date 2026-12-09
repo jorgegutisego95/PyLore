@@ -1,7 +1,12 @@
 """Traductor para BabelDOC que usa la capa de proveedores (hoy: Gemini con google-genai).
 
 - Limita peticiones por minuto (las cuotas del plan gratuito son por minuto y por día).
-- Reintenta con espera exponencial y fluctuación ante 429 por minuto, 5xx y errores de red.
+- Errores pasajeros (servicio saturado 503, 429 por minuto, red): un FRENO común para todos los
+  hilos. Al primer fallo todos esperan juntos (5 s, 10 s, 20 s… hasta 2 min) y, mientras dura la
+  racha, solo sale una petición de prueba a la vez. Así un pico de demanda de Google no se convierte
+  en cientos de reintentos (cada uno cuenta como petición) ni en la retraducción párrafo a párrafo
+  de BabelDOC. Si la saturación dura más de `PACIENCIA_SATURACION`, se pasa al siguiente modelo o
+  el trabajo se pausa y sigue solo más tarde (`ErrorSaturacion`).
 - Ante errores fatales (cuota diaria agotada, clave no válida, modelo inexistente) pasa al
   siguiente modelo de la cadena de respaldo; si no quedan, se detiene a la primera sin gastar
   más peticiones y avisa al motor.
@@ -26,7 +31,14 @@ from babeldoc.utils.atomic_integer import AtomicInteger
 
 from .. import consumo
 from ..proveedores import ClienteLLM, ErrorProveedor
-from ..proveedores.base import ErrorContenidoBloqueado, ErrorCuotaAgotada, ErrorLimiteTemporal, motivo_legible
+from ..proveedores.base import (
+    ErrorContenidoBloqueado,
+    ErrorCuotaAgotada,
+    ErrorLimiteTemporal,
+    ErrorServicio,
+    motivo_legible,
+    tipo_de_error,
+)
 from ..textos import N_, tr
 from .agrupador import AgrupadorLotes
 
@@ -67,12 +79,80 @@ class LimitadorRPM:
                 raise TraduccionCancelada("Cancelado mientras esperaba turno")
 
 
+class Freno:
+    """Pausa común ante errores pasajeros y una sola petición en vuelo mientras dura la racha."""
+
+    PASOS = (5.0, 10.0, 20.0, 40.0, 60.0, 90.0, 120.0)
+
+    def __init__(self, concurrencia: int = 4, paciencia: float = 600.0) -> None:
+        self.concurrencia = max(1, int(concurrencia))
+        self.paciencia = paciencia
+        self._cond = threading.Condition()
+        self._en_vuelo = 0
+        self.fallos = 0  # fallos seguidos (0 = todo normal)
+        self._hasta = 0.0
+        self._desde: float | None = None  # inicio de la racha de fallos
+        self._generacion = 0  # sube en cada pausa: un fallo de algo enviado antes no la alarga otra vez
+
+    def entrar(self, parar: threading.Event) -> int:
+        """Espera turno (fin de la pausa y hueco libre). Devuelve la generación con la que se envía."""
+        with self._cond:
+            while True:
+                if parar.is_set():
+                    raise TraduccionCancelada("Cancelado mientras esperaba turno")
+                ahora = time.monotonic()
+                limite = 1 if self.fallos else self.concurrencia
+                if ahora >= self._hasta and self._en_vuelo < limite:
+                    self._en_vuelo += 1
+                    return self._generacion
+                self._cond.wait(min(max(0.05, self._hasta - ahora), 0.5))
+
+    def salir(self, generacion: int, resultado: bool | None, espera_sugerida: float | None = None) -> None:
+        """`resultado`: True = bien (se acaba la racha), False = fallo pasajero (pausa), None = otro error."""
+        with self._cond:
+            self._en_vuelo = max(0, self._en_vuelo - 1)
+            if resultado is True:
+                self.fallos, self._desde = 0, None
+            elif resultado is False and generacion == self._generacion:
+                ahora = time.monotonic()
+                self._desde = self._desde if self._desde is not None else ahora
+                paso = self.PASOS[min(self.fallos, len(self.PASOS) - 1)]
+                self.fallos += 1
+                self._generacion += 1
+                self._hasta = ahora + max(paso, min(espera_sugerida or 0.0, 300.0)) * random.uniform(0.9, 1.2)
+            self._cond.notify_all()
+
+    @property
+    def pausa_restante(self) -> float:
+        return max(0.0, self._hasta - time.monotonic())
+
+    def agotado(self) -> bool:
+        """¿La racha de fallos dura ya más que la paciencia?"""
+        return self._desde is not None and time.monotonic() - self._desde >= self.paciencia
+
+    def reiniciar(self) -> None:
+        with self._cond:
+            self.fallos, self._desde, self._hasta = 0, None, 0.0
+            self._generacion += 1
+            self._cond.notify_all()
+
+
+class ErrorSaturacion(ErrorProveedor):
+    """El servicio lleva demasiado tiempo saturado: el trabajo se pausa y sigue solo más tarde."""
+
+    cambiar_de_modelo = True  # merece la pena probar otro modelo; y no se reenvía nada por separado
+
+    mensaje_usuario = N_("El servicio de IA está saturado desde hace un rato (no es tu cuota). Lo traducido está "
+                         "guardado y la traducción seguirá sola en unos minutos.")
+
+
 @dataclass
 class Metricas:
     llamadas_api: int = 0
     llamadas_ok: int = 0
     reintentos: int = 0
     errores: int = 0
+    saturaciones: int = 0  # respuestas «servicio saturado» / «demasiadas peticiones»
     tokens_entrada: int = 0
     tokens_razonamiento: int = 0
     tokens_salida: int = 0
@@ -91,8 +171,9 @@ class TraductorRolLLM(BaseTranslator):
     """Adaptador BabelDOC → `ClienteLLM`."""
 
     name = "rol-llm"  # máx. 20 caracteres (limitación de la caché de BabelDOC)
-    MAX_INTENTOS = 8
+    MAX_INTENTOS = 8  # para errores que no son de saturación (respuestas raras, red caída…)
     ESPERA_MAXIMA = 90.0
+    PACIENCIA_SATURACION = 600.0  # 10 min de saturación seguida: otro modelo o pausa
 
     def __init__(
         self,
@@ -105,6 +186,7 @@ class TraductorRolLLM(BaseTranslator):
         parar: threading.Event | None = None,
         al_cambiar_modelo: Callable[[str], None] | None = None,
         lotes_por_peticion: int = 1,
+        concurrencia: int = 4,
     ) -> None:
         super().__init__(lang_in, lang_out, ignore_cache)
         self.lang_out_pylore = lang_out  # BaseTranslator puede normalizar lang_out; el prompt usa nuestro código
@@ -119,6 +201,7 @@ class TraductorRolLLM(BaseTranslator):
         self.model = cliente.modelo
         self.prompt_sistema = prompt_sistema
         self.limitador = LimitadorRPM(rpm)
+        self.freno = Freno(concurrencia, self.PACIENCIA_SATURACION)
         self.parar = parar or threading.Event()
         self.metricas = Metricas()
         self.error_fatal: ErrorProveedor | None = None
@@ -222,19 +305,30 @@ class TraductorRolLLM(BaseTranslator):
 
         intento = 0
         while True:
-            intento += 1
             cliente = self.cliente
-            self.limitador.esperar_turno(self.parar)
+            generacion = self.freno.entrar(self.parar)
+            try:
+                self.limitador.esperar_turno(self.parar)
+            except BaseException:
+                self.freno.salir(generacion, None)
+                raise
             self.metricas.sumar(llamadas_api=1)
             try:
                 r = self._generar_cancelable(cliente, prompt, sistema, formato_json)
             except ErrorContenidoBloqueado:
+                self.freno.salir(generacion, None)
                 self.metricas.sumar(errores=1)
-                consumo.registrar(getattr(cliente, "proveedor_id", ""), cliente.modelo, correcta=False)
+                consumo.registrar(getattr(cliente, "proveedor_id", ""), cliente.modelo, correcta=False, tipo_error="bloqueo")
                 raise
             except ErrorProveedor as exc:
-                self.metricas.sumar(errores=1)
-                consumo.registrar(getattr(cliente, "proveedor_id", ""), cliente.modelo, correcta=False)
+                pasajero = isinstance(exc, (ErrorLimiteTemporal, ErrorServicio))
+                self.freno.salir(generacion, False if pasajero else None, getattr(exc, "espera_sugerida", None))
+                self.metricas.sumar(errores=1, saturaciones=1 if pasajero else 0)
+                consumo.registrar(getattr(cliente, "proveedor_id", ""), cliente.modelo, correcta=False,
+                                  tipo_error=tipo_de_error(exc))
+                if isinstance(exc, ErrorCuotaAgotada) and not getattr(exc, "permanente", False):
+                    consumo.guardar_limite(getattr(cliente, "proveedor_id", ""), cliente.modelo,
+                                           getattr(exc, "limite_diario", None))
                 if not exc.reintentable:
                     if exc.cambiar_de_modelo and self._pasar_al_siguiente(cliente, exc):
                         intento = 0
@@ -242,10 +336,26 @@ class TraductorRolLLM(BaseTranslator):
                     self.error_fatal = exc
                     log.error("Error no recuperable del proveedor: %s", exc)
                     raise
-                if intento >= self.MAX_INTENTOS:
-                    raise
                 if isinstance(exc, ErrorLimiteTemporal) and self.limitador.rpm != 1:
                     log.info("Ritmo reducido a %d peticiones/minuto.", self.limitador.reducir())
+                if pasajero:
+                    # Saturación: se espera lo que diga el freno (común a todos los hilos), sin tope de
+                    # intentos; solo si dura demasiado se cambia de modelo o se pausa el trabajo.
+                    if self.freno.agotado():
+                        saturado = ErrorSaturacion(str(exc))
+                        if self._pasar_al_siguiente(cliente, saturado):
+                            self.freno.reiniciar()
+                            continue
+                        self.error_fatal = saturado
+                        log.error("Servicio saturado durante %.0f min: se pausa el trabajo.", self.PACIENCIA_SATURACION / 60)
+                        raise saturado from exc
+                    self.metricas.sumar(reintentos=1)
+                    log.warning("%s: servicio saturado (racha %d). Todas las peticiones esperan %.0f s.",
+                                type(exc).__name__, self.freno.fallos, self.freno.pausa_restante)
+                    continue
+                intento += 1
+                if intento >= self.MAX_INTENTOS:
+                    raise
                 espera = getattr(exc, "espera_sugerida", None) or min(self.ESPERA_MAXIMA, 2 ** intento)
                 espera = min(self.ESPERA_MAXIMA, espera) * random.uniform(0.85, 1.25)
                 self.metricas.sumar(reintentos=1)
@@ -255,7 +365,11 @@ class TraductorRolLLM(BaseTranslator):
                 if self.parar.wait(espera):
                     raise TraduccionCancelada("Cancelado durante la espera de reintento") from exc
                 continue
+            except BaseException:
+                self.freno.salir(generacion, None)
+                raise
 
+            self.freno.salir(generacion, True)
             consumo.registrar(getattr(cliente, "proveedor_id", ""), cliente.modelo, correcta=True,
                               tokens_entrada=r.tokens_entrada, tokens_razonamiento=r.tokens_razonamiento,
                               tokens_salida=r.tokens_salida)

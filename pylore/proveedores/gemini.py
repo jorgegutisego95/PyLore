@@ -80,6 +80,8 @@ def traducir_error(exc: Exception) -> ErrorProveedor:
             if re.search(r"PerDay", detalle) or re.search(r"limit: 0\b", detalle):
                 err = ErrorCuotaAgotada(detalle, _mensaje_cuota_diaria(detalle), _espera_sugerida(detalle))
                 err.permanente = bool(re.search(r'limit: 0\b|"quotaValue": "0"', detalle))
+                valor = re.search(r'"quotaValue": "(\d+)"', detalle)
+                err.limite_diario = int(valor.group(1)) if valor else None
                 return err
             return ErrorLimiteTemporal(detalle, _espera_sugerida(detalle))
         if codigo in (401, 403) or "API_KEY_INVALID" in detalle or "API key not valid" in detalle:

@@ -246,3 +246,11 @@ dialog.vista[open] { display: flex; }
 .pasos-compactos { margin: .3rem 0 .6rem 1.2rem; padding: 0; }
 .pasos-compactos li { margin: .2rem 0; }
 .insignia.gratis { background: var(--ok); color: #fff; margin-left: .5rem; font-size: .7rem; vertical-align: middle; }
+
+/* Consumo: gráfica de peticiones por día (una serie, barras finas ancladas a la base) */
+.grafica-consumo { margin: .8rem 0 0; }
+.grafica-consumo figcaption { color: var(--tenue); margin-bottom: .3rem; }
+.grafica-consumo .barras { display: flex; align-items: flex-end; gap: 2px; height: 70px; border-bottom: 1px solid var(--borde); }
+.barra-dia { flex: 1; height: 100%; display: flex; align-items: flex-end; cursor: default; }
+.barra-dia span { display: block; width: 100%; max-width: 14px; margin: 0 auto; background: var(--tenue); opacity: .55; border-radius: 4px 4px 0 0; }
+.barra-dia.actual span, .barra-dia:hover span, .barra-dia:focus span { background: var(--primario); opacity: 1; }

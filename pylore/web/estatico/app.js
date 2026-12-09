@@ -136,16 +136,48 @@ const tiempoActivo = (t) => (t.segundos_activos || (t.fin && !t.inicio_ejecucion
 const pct = (x) => `${Math.round((x || 0) * 100)} %`;
 const miles = (n) => Number(n || 0).toLocaleString(LOCALE);
 const tokensTotales = (m) => (m.tokens_entrada || 0) + (m.tokens_razonamiento || 0) + (m.tokens_salida || 0);
-function tablaConsumo(modelos) {
+// Por qué fallaron las peticiones (consumo.tipos_error), en palabras.
+const NOMBRES_ERROR = {
+  saturado: "servicio saturado", limite: "límite por minuto", cuota: "cuota agotada", clave: "clave no válida",
+  rechazo: "petición rechazada", incompleta: "respuesta cortada", bloqueo: "bloqueado por filtros", red: "sin conexión", otro: "otros",
+};
+function desgloseErrores(tipos) {
+  const partes = Object.entries(tipos || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${miles(n)} ${t(NOMBRES_ERROR[k] || k)}`);
+  return partes.length ? el("div", { class: "tenue pequeno" }, partes.join(" · ")) : null;
+}
+function tablaConsumo(modelos, limites = {}) {
   const filas = Object.entries(modelos || {});
   if (!filas.length) return el("p", { class: "tenue pequeno" }, t("Hoy aún no se ha hecho ninguna petición."));
-  return el("table", { class: "tabla-consumo" },
+  const saturado = filas.some(([, v]) => (v.tipos_error || {}).saturado);
+  return el("div", {}, el("table", { class: "tabla-consumo" },
     el("thead", {}, el("tr", {}, el("th", {}, t("Modelo")), el("th", {}, t("Peticiones")), el("th", {}, t("Con error")),
       el("th", {}, t("Tokens de entrada")), el("th", {}, t("Razonamiento")), el("th", {}, t("Tokens de salida")))),
     el("tbody", {}, filas.map(([clave, v]) => el("tr", {},
-      el("td", { translate: "no" }, clave.split(":").slice(1).join(":") || clave),
-      el("td", {}, miles(v.peticiones)), el("td", {}, miles(v.errores)), el("td", {}, miles(v.tokens_entrada)),
-      el("td", {}, miles(v.tokens_razonamiento)), el("td", {}, miles(v.tokens_salida))))));
+      el("td", { translate: "no" }, clave.split(":").slice(1).join(":") || clave,
+        limites[clave] ? el("div", { class: "tenue pequeno" }, t("límite: {n} al día", { n: miles(limites[clave]) })) : null),
+      el("td", {}, miles(v.peticiones)), el("td", {}, miles(v.errores), desgloseErrores(v.tipos_error)), el("td", {}, miles(v.tokens_entrada)),
+      el("td", {}, miles(v.tokens_razonamiento)), el("td", {}, miles(v.tokens_salida)))))),
+    saturado ? el("p", { class: "tenue pequeno" }, t("«Servicio saturado»: el modelo tenía demasiada demanda en ese momento (no es tu cuota ni tu clave). PyLore espera y reintenta solo, con una única petición de prueba hasta que vuelve a responder.")) : null);
+}
+// Peticiones de los últimos días: una barra por día (la de hoy, resaltada).
+function graficaConsumo(historico) {
+  const dias = (historico || []).slice(-31);
+  if (dias.length < 2) return null;
+  const maximo = Math.max(1, ...dias.map((d) => d.peticiones));
+  const hoy = dias[dias.length - 1].dia;
+  const barras = dias.map((d) => el("div", {
+    class: ["barra-dia", d.dia === hoy && "actual"].filter(Boolean).join(" "), tabindex: "0",
+    title: `${d.dia}: ${t("{n} peticiones ({e} con error)", { n: miles(d.peticiones), e: miles(d.errores) })}`,
+  }, el("span", { style: `height:${Math.max(2, Math.round((d.peticiones / maximo) * 100))}%` })));
+  return el("figure", { class: "grafica-consumo" },
+    el("figcaption", { class: "pequeno" }, t("Peticiones por día (últimos {n} días; máximo {m})", { n: dias.length, m: miles(maximo) })),
+    el("div", { class: "barras", role: "img", "aria-label": t("Peticiones por día") }, barras));
+}
+// Previsión de cuota antes de traducir (límite diario aprendido del modelo).
+function textoPrevision(p) {
+  if (!p) return "";
+  if (p.dias === 0) return tx("cabe en la cuota de hoy (quedan unas {q} de {l})", { q: miles(p.quedan), l: miles(p.limite) });
+  return tx("necesitará unos {d} días de cuota (quedan {q} hoy de {l}); PyLore seguirá sola cada día", { d: p.dias, q: miles(p.quedan), l: miles(p.limite) });
 }
 const tamano = (b) => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
 const nombreProveedor = (id) => (estadoApp.proveedores.find((p) => p.proveedor === id) || {}).nombre || id;
@@ -335,6 +367,7 @@ function detalleTrabajo(t) {
     partes.push(o.paginas ? tx("páginas {p}", { p: o.paginas }) : tx("{n} página(s)", { n: t.paginas_total || "?" }));
     if (t.estimacion && t.estimacion.peticiones) partes.push(tx("≈ {p} peticiones a la IA", { p: t.estimacion.peticiones }));
     if (estadoApp.ajustes) partes.push(estadoApp.ajustes.modelo);
+    if (t.estimacion && t.estimacion.prevision) partes.push(textoPrevision(t.estimacion.prevision));
     return partes.join(" · ");
   }
   if (t.estado === "en_cola") {
@@ -453,7 +486,9 @@ function pintarTrabajo(t) {
     const caja = $(".trabajo-cuota", n);
     caja.classList.remove("oculto");
     caja.append(
-      el("p", {}, el("strong", {}, tx("Cuota agotada.")), " ", tx("Esto es lo que se ha gastado hoy, por modelo:")),
+      (t.cuota && t.cuota.saturado)
+        ? el("p", {}, el("strong", {}, tx("Servicio saturado.")), " ", tx("No es tu cuota: el modelo no da abasto ahora mismo. Esto es lo que se ha gastado hoy, por modelo:"))
+        : el("p", {}, el("strong", {}, tx("Cuota agotada.")), " ", tx("Esto es lo que se ha gastado hoy, por modelo:")),
       (t.cuota && t.cuota.modelos) ? tablaConsumo(t.cuota.modelos)
         : el("p", { class: "tenue pequeno" }, tx("No hay detalle de consumo de esta espera: se registra a partir de esta versión. Míralo en Ajustes → Consumo de hoy.")),
       el("label", { class: "casilla" }, el("input", { type: "checkbox", ...(t.auto_reanudar !== false ? { checked: "" } : {}),
@@ -861,8 +896,9 @@ async function pintarAjustes() {
   $("#aj-tramo").value = a.paginas_por_tramo;
   $("#aj-lotes").value = a.lotes_por_peticion;
   $("#aj-terminologia").checked = a.extraer_terminologia;
-  api("GET", "/api/consumo").then((c) => $("#consumo-hoy").replaceChildren(tablaConsumo(c.modelos),
-    el("p", { class: "tenue pequeno" }, t("Las cuotas diarias se renuevan en {d}.", { d: duracion(c.renovacion_en) }))))
+  api("GET", "/api/consumo").then((c) => $("#consumo-hoy").replaceChildren(...[tablaConsumo(c.modelos, c.limites),
+    el("p", { class: "tenue pequeno" }, t("Las cuotas diarias se renuevan en {d}.", { d: duracion(c.renovacion_en) })),
+    graficaConsumo(c.historico)].filter(Boolean)))
     .catch(() => {});
 }
 

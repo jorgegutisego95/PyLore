@@ -27,7 +27,7 @@ from .. import config, glosario, idiomas, ocr, pdfutil, prompt, rutas, verificac
 from ..proveedores import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, modelo_ligero, obtener_proveedor
 from ..textos import N_, tr
 from . import capitales, composicion, guiones, tablas
-from .traductor_llm import TraduccionCancelada, TraductorRolLLM
+from .traductor_llm import ErrorSaturacion, TraduccionCancelada, TraductorRolLLM
 
 log = logging.getLogger("pylore.motor")
 
@@ -63,6 +63,16 @@ class ErrorCuota(ErrorTraduccion):
         super().__init__(mensaje_usuario, detalle)
         self.espera = espera
         self.permanente = permanente
+
+
+class ErrorSaturado(ErrorCuota):
+    """El servicio lleva un buen rato saturado (no es la cuota): el trabajo se pausa y sigue solo."""
+
+    ESPERA = 15 * 60
+    saturado = True
+
+    def __init__(self, mensaje_usuario: str, detalle: str = "") -> None:
+        super().__init__(mensaje_usuario, detalle, espera=self.ESPERA, permanente=False)
 
 
 class Cancelado(Exception):
@@ -321,6 +331,7 @@ class MotorBabelDOC:
                 parar=parar,
                 al_cambiar_modelo=al_cambiar,
                 lotes_por_peticion=ajustes.lotes_por_peticion,
+                concurrencia=ajustes.concurrencia,
             )
             objeto_glosario = None
             if opciones.usar_glosario:
@@ -549,6 +560,8 @@ class MotorBabelDOC:
 
             fatal = traductor.error_fatal
             if fatal is not None:
+                if isinstance(fatal, ErrorSaturacion):
+                    raise ErrorSaturado(fatal.mensaje_usuario, str(fatal))
                 if isinstance(fatal, ErrorCuotaAgotada):
                     raise ErrorCuota(fatal.mensaje_usuario, str(fatal), fatal.espera_sugerida, fatal.permanente)
                 raise ErrorTraduccion(fatal.mensaje_usuario, str(fatal))

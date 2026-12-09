@@ -256,7 +256,9 @@ class GestorTrabajos:
         estimacion: dict = {}
         try:
             paginas = pdfutil.analizar_paginas(opciones.paginas, pdfutil.numero_paginas(pdf))
-            estimacion = pdfutil.estimar_peticiones(pdf, paginas, config.cargar_ajustes().lotes_por_peticion)
+            ajustes = config.cargar_ajustes()
+            estimacion = pdfutil.estimar_peticiones(pdf, paginas, ajustes.lotes_por_peticion)
+            estimacion["prevision"] = consumo.prevision(ajustes.proveedor, ajustes.modelo, estimacion["peticiones"])
         except Exception:  # noqa: BLE001 - la estimación es orientativa
             pass
         with self._lock:
@@ -530,7 +532,18 @@ class GestorTrabajos:
             return
         except ErrorCuota as exc:
             with self._lock:
-                if ajustes.al_agotar_cuota == "esperar" and not exc.permanente:
+                if getattr(exc, "saturado", False):
+                    # Saturación del servicio (no es la cuota): siempre se espera y se sigue solo.
+                    self._acumular_tiempo(t)
+                    t.estado, t.reanudar_en = Estado.ESPERANDO_CUOTA, time.time() + (exc.espera or 900)
+                    t.etapa = N_("Esperando a que el servicio se descongestione")
+                    t.mensaje = exc.mensaje_usuario
+                    t.segundos_restantes = None
+                    t.cuota = {"modelos": consumo.de_hoy(), "agotada_en": time.time(), "saturado": True}
+                    log.warning("Trabajo %s en pausa por saturación del servicio.", t.id)
+                    self._guardar_cola()
+                    self._tocar()
+                elif ajustes.al_agotar_cuota == "esperar" and not exc.permanente:
                     espera = (exc.espera or ESPERA_CUOTA_POR_DEFECTO) + 60
                     self._acumular_tiempo(t)
                     t.estado, t.reanudar_en = Estado.ESPERANDO_CUOTA, time.time() + espera
