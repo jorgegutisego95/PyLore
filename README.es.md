@@ -158,7 +158,7 @@ uv pip install --python .venv-linux/bin/python -r requirements-dev.txt
 - **Compilar:** `./pylore.sh build` en Linux o `pylore.bat build` en Windows, desde una terminal en la carpeta de PyLore. Borran los restos de compilaciones anteriores, pasan las pruebas y dejan en `dist/` solo la AppImage o el `.zip` de Windows. Por debajo usan `python packaging/build.py` (`--help` para ver las opciones).
 - **Limpiar el equipo:** `./pylore.sh clean` en Linux o `pylore.bat clean` en Windows. Enseña lo que PyLore ha dejado (datos, caché del motor, entorno de Python, accesos directos y versiones antiguas) con su tamaño y pregunta grupo a grupo antes de borrar. Nunca toca tus PDF ni sus traducciones; las claves de API solo se quitan si lo pides. `--simular` enseña qué borraría sin borrar nada.
 - **GitHub Actions** usa el mismo script para compilar la AppImage y el zip de Windows en cada etiqueta `v*` (ver [`.github/workflows`](.github/workflows)).
-- **Prueba de regresión real** (gasta cuota): `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regresion_real.py`.
+- **Prueba de regresión real** (gasta cuota): `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regression.py`.
 - Lee [CONTRIBUTING.md](CONTRIBUTING.md) antes de proponer cambios.
 
 ## Cómo funciona

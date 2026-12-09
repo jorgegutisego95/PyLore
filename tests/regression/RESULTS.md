@@ -63,5 +63,5 @@ definitivo y `gemini-4-hydrogen` queda pendiente de cuota (ver abajo).
   cuando se renueve la cuota:
   ```bash
   .venv-linux/bin/python -m pylore pruebas/medicion/manual.pdf --paginas 6,12 --forzar
-  TRADUCTOR_PRUEBA_REAL=1 .venv-linux/bin/python -m pytest tests/test_regresion_real.py
+  TRADUCTOR_PRUEBA_REAL=1 .venv-linux/bin/python -m pytest tests/test_regression.py
   ```

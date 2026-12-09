@@ -1,7 +1,7 @@
 """Interfaz común de proveedores de modelos de lenguaje.
 
 Añadir un proveedor (o un flujo de inicio de sesión) = añadir un módulo que implemente
-`Proveedor` y registrarlo en `proveedores/__init__.py`. El resto de la app solo usa
+`Proveedor` y registrarlo en `providers/__init__.py`. El resto de la app solo usa
 `ClienteLLM.generar()` y las excepciones de este módulo.
 """
 

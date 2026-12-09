@@ -9,7 +9,7 @@ interfaz, nuevos proveedores…
   y se traduce al inglés en `pylore/resources/i18n/en.json`:
   - en la interfaz, los textos fijos se traducen solos; los que llevan datos van con `t("… {n} …", { n })`;
   - en Python, `tr("… {n} …", n=…)` al mostrar, o `N_("…")` si el texto se guarda antes de mostrarse;
-  - `python packaging/i18n_tool.py` lista lo que falta (la prueba `tests/test_textos.py` falla si falta algo).
+  - `python packaging/i18n_tool.py` lista lo que falta (la prueba `tests/test_i18n.py` falla si falta algo).
 - Nunca subas claves de API, archivos `.env` ni PDF de terceros con derechos de autor.
 
 ## Entorno de desarrollo
@@ -25,7 +25,7 @@ En Windows, usa `.venv` y `.venv\Scripts\python.exe`.
 - Cada cambio de comportamiento lleva su prueba en `tests/`. Las pruebas no pueden gastar cuota
   ni tocar el llavero real (usa los *fixtures* de `tests/conftest.py`).
 - Si cambias el motor o la versión de BabelDOC, pasa también la prueba real:
-  `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regresion_real.py`.
+  `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regression.py`.
 - Mensajes de commit en castellano y en imperativo («Añade…», «Corrige…»).
 
 ## Pull requests

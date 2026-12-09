@@ -15,7 +15,7 @@ una sola vez.
     tr("Quedan {n} páginas.", n=3)                       → "{n} pages left." con n=3
 
 Si falta una traducción se muestra el texto en español (nunca un hueco). La prueba
-`tests/test_textos.py` comprueba que no falte ninguna.
+`tests/test_i18n.py` comprueba que no falte ninguna.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """Prueba de regresión REAL (gasta cuota de la API). Solo se ejecuta si se pide:
 
-    TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regresion_real.py
+    TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regression.py
 """
 
 import os
