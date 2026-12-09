@@ -14,7 +14,7 @@ def test_env_con_finales_windows(carpeta_app):
 
 def test_valores_por_defecto(carpeta_app):
     a = config.cargar_ajustes()
-    assert (a.modelo, a.nivel_razonamiento, a.lotes_por_peticion) == ("gemini-4-hydrogen", "low", 8)
+    assert (a.modelo, a.nivel_razonamiento, a.lotes_por_peticion) == ("gemini-3.5-flash-lite", "low", 8)
 
 
 @pytest.mark.parametrize("nivel", ["minimal", "max", ""])
@@ -40,3 +40,13 @@ def test_ajustes_corruptos_vuelven_a_valores_por_defecto(carpeta_app):
 def test_lotes_por_peticion_fuera_de_rango(lotes):
     with pytest.raises(ValueError):
         config.Ajustes(lotes_por_peticion=lotes).validar()
+
+
+def test_cadena_con_respaldo_ligero():
+    a = config.Ajustes(proveedor="gemini", modelo="gemini-4-hydrogen",
+                       respaldo=[{"proveedor": "openai", "modelo": "gpt-x", "nivel": "low"}])
+    assert [e["modelo"] for e in a.cadena("gemini-3.5-flash-lite")] == ["gemini-4-hydrogen", "gpt-x", "gemini-3.5-flash-lite"]
+    a.respaldo_ligero = False
+    assert [e["modelo"] for e in a.cadena("gemini-3.5-flash-lite")] == ["gemini-4-hydrogen", "gpt-x"]
+    a.respaldo_ligero, a.modelo = True, "gemini-3.5-flash-lite"
+    assert [e["modelo"] for e in a.cadena("gemini-3.5-flash-lite")] == ["gemini-3.5-flash-lite", "gpt-x"]  # sin duplicar

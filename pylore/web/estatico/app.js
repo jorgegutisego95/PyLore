@@ -60,7 +60,7 @@ if (IDIOMA_UI !== "es") {
 }
 
 const NOMBRES_ESTADO = {
-  en_cola: "En cola", traduciendo: "Traduciendo", verificando: "Verificando", esperando_cuota: "Esperando cuota",
+  preparado: "Pendiente de confirmar", en_cola: "En cola", traduciendo: "Traduciendo", verificando: "Verificando", esperando_cuota: "Esperando cuota",
   terminado: "Terminado", error: "Error", cancelado: "Cancelado",
 };
 const NIVELES = { low: "Bajo: recomendado para traducir", medium: "Medio: más lento y más tokens", high: "Alto: más cuidadoso", xhigh: "Muy alto: el más lento" };
@@ -130,6 +130,19 @@ function duracion(seg) {
 const hora = (ts) => new Date(ts * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
 const fecha = (ts) => ts ? new Date(ts * 1000).toLocaleString(LOCALE, { dateStyle: "short", timeStyle: "short" }) : "";
 const pct = (x) => `${Math.round((x || 0) * 100)} %`;
+const miles = (n) => Number(n || 0).toLocaleString(LOCALE);
+const tokensTotales = (m) => (m.tokens_entrada || 0) + (m.tokens_razonamiento || 0) + (m.tokens_salida || 0);
+function tablaConsumo(modelos) {
+  const filas = Object.entries(modelos || {});
+  if (!filas.length) return el("p", { class: "tenue pequeno" }, t("Hoy aún no se ha hecho ninguna petición."));
+  return el("table", { class: "tabla-consumo" },
+    el("thead", {}, el("tr", {}, el("th", {}, t("Modelo")), el("th", {}, t("Peticiones")), el("th", {}, t("Con error")),
+      el("th", {}, t("Tokens de entrada")), el("th", {}, t("Razonamiento")), el("th", {}, t("Tokens de salida")))),
+    el("tbody", {}, filas.map(([clave, v]) => el("tr", {},
+      el("td", { translate: "no" }, clave.split(":").slice(1).join(":") || clave),
+      el("td", {}, miles(v.peticiones)), el("td", {}, miles(v.errores)), el("td", {}, miles(v.tokens_entrada)),
+      el("td", {}, miles(v.tokens_razonamiento)), el("td", {}, miles(v.tokens_salida))))));
+}
 const tamano = (b) => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
 const nombreProveedor = (id) => (estadoApp.proveedores.find((p) => p.proveedor === id) || {}).nombre || id;
 
@@ -227,6 +240,16 @@ zona.addEventListener("drop", (e) => subir([...e.dataTransfer.files]));
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => { e.preventDefault(); if (!zona.contains(e.target) && e.dataTransfer.files.length) subir([...e.dataTransfer.files]); });
 
+// Lo recién añadido queda «pendiente de confirmar»: se baja hasta su tarjeta y se resalta un momento.
+function resaltarAnadidos(ids) {
+  avisar(t("{n} PDF añadido(s). Revisa el resumen y pulsa «▶ Traducir» para empezar.", { n: ids.length }), "ok", 12);
+  setTimeout(() => {
+    const nodos = ids.map((i) => nodosTrabajo.get(i)).filter(Boolean).map((r) => r.nodo);
+    if (nodos[0]) nodos[0].scrollIntoView({ behavior: "smooth", block: "center" });
+    nodos.forEach((n) => { n.classList.remove("recien-anadido"); void n.offsetWidth; n.classList.add("recien-anadido"); });
+  }, 400);
+}
+
 async function subir(archivos) {
   const pdfs = archivos.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
   if (!pdfs.length) { avisar("Solo se pueden traducir archivos PDF.", "error"); return; }
@@ -239,7 +262,7 @@ async function subir(archivos) {
   avisar(t("Subiendo {n} PDF…", { n: pdfs.length }), "info", 0);
   try {
     const r = await api("POST", "/api/subir", datos, true);
-    avisar(t("{n} PDF añadido(s) a la cola.", { n: r.anadidos.length }), "ok");
+    resaltarAnadidos(r.anadidos);
   } catch (e) { avisar(e.message, "error"); }
 }
 
@@ -287,7 +310,7 @@ async function traducirRutas(rutas) {
   try {
     const r = await api("POST", "/api/traducir-rutas", { rutas, recursivo: $("#exp-recursivo").checked, opciones });
     dialogoExplorar.close();
-    avisar(t("{n} PDF añadido(s) a la cola.", { n: r.anadidos.length }), "ok");
+    resaltarAnadidos(r.anadidos);
   } catch (e) { avisar(e.message, "error"); }
 }
 $("#exp-traducir-seleccion").addEventListener("click", () => traducirRutas($$("#exp-lista input:checked").map((c) => c.value)));
@@ -301,6 +324,15 @@ function estadoVisible(t) {
 
 function detalleTrabajo(t) {
   const partes = [];
+  if (t.estado === "preparado") {
+    const o = t.opciones || {};
+    partes.push(tx("Revisa y pulsa «▶ Traducir»"));
+    if (o.lang_out) partes.push(tx("a {idioma}", { idioma: tx(nombreDestino(o.lang_out)) }));
+    partes.push(o.paginas ? tx("páginas {p}", { p: o.paginas }) : tx("{n} página(s)", { n: t.paginas_total || "?" }));
+    if (t.estimacion && t.estimacion.peticiones) partes.push(tx("≈ {p} peticiones a la IA", { p: t.estimacion.peticiones }));
+    if (estadoApp.ajustes) partes.push(estadoApp.ajustes.modelo);
+    return partes.join(" · ");
+  }
   if (t.estado === "en_cola") {
     partes.push(estadoApp.instantanea.pausada ? tx("Cola en pausa") : tx("Esperando turno"));
     if (t.estimacion && t.estimacion.peticiones) partes.push(tx("≈ {p} peticiones a la IA para {n} página(s)", { p: t.estimacion.peticiones, n: t.estimacion.paginas }));
@@ -314,9 +346,12 @@ function detalleTrabajo(t) {
     if (t.segundos_restantes) partes.push(tx("quedan unos {d}", { d: duracion(t.segundos_restantes) }));
     if (t.inicio) partes.push(tx("llevas {d}", { d: duracion(Date.now() / 1000 - t.inicio) }));
     if (t.modelo) partes.push(t.modelo);
+    const m = t.metricas || {};
+    if (m.llamadas_api) partes.push(tx("{n} petición(es) · {k} tokens", { n: m.llamadas_api, k: miles(tokensTotales(m)) }));
   }
   if (t.estado === "esperando_cuota" && t.reanudar_en) {
-    partes.push(tx("se reanudará a las {h} (en {d})", { h: hora(t.reanudar_en), d: duracion(t.reanudar_en - Date.now() / 1000) }));
+    const resto = { h: hora(t.reanudar_en), d: duracion(t.reanudar_en - Date.now() / 1000) };
+    partes.push(t.auto_reanudar !== false ? tx("se reanudará a las {h} (en {d})", resto) : tx("la cuota se renueva a las {h} (en {d}); pulsa «Reanudar ahora» cuando quieras", resto));
     if (t.paginas_total) partes.push(tx("{a} de {b} páginas ya traducidas", { a: (t.paginas_hechas || []).length, b: t.paginas_total }));
   }
   if (t.estado === "terminado") {
@@ -395,7 +430,22 @@ function pintarTrabajo(t) {
   actualizarTrabajo(n, t);
   const avisos = $(".trabajo-avisos", n);
   for (const a of t.avisos || []) avisos.append(el("li", {}, "🔁 ", a));
+  if (t.estado === "esperando_cuota") {
+    const caja = $(".trabajo-cuota", n);
+    caja.classList.remove("oculto");
+    caja.append(
+      el("p", {}, el("strong", {}, tx("Cuota agotada.")), " ", tx("Esto es lo que se ha gastado hoy, por modelo:")),
+      (t.cuota && t.cuota.modelos) ? tablaConsumo(t.cuota.modelos)
+        : el("p", { class: "tenue pequeno" }, tx("No hay detalle de consumo de esta espera: se registra a partir de esta versión. Míralo en Ajustes → Consumo de hoy.")),
+      el("label", { class: "casilla" }, el("input", { type: "checkbox", ...(t.auto_reanudar !== false ? { checked: "" } : {}),
+        onchange: (ev) => api("POST", `/api/trabajos/${t.id}/auto-reanudar`, { activo: ev.target.checked }).catch((e) => avisar(e.message, "error")) }),
+        el("span", {}, tx("Retomar la traducción automáticamente cuando la cuenta atrás llegue a cero"))));
+  }
   const acc = $(".trabajo-acciones", n);
+  if (t.estado === "preparado") {
+    acc.append(el("button", { class: "boton", onclick: accion("POST", `/api/trabajos/${t.id}/confirmar`) }, "▶ Traducir"),
+      el("button", { class: "boton enlace", onclick: accion("DELETE", `/api/trabajos/${t.id}`) }, "Quitar"));
+  }
   if (t.estado === "en_cola") {
     acc.append(el("button", { class: "boton-icono", title: "Subir en la cola", onclick: accion("POST", `/api/trabajos/${t.id}/mover`, { delta: -1 }) }, "↑"),
       el("button", { class: "boton-icono", title: "Bajar en la cola", onclick: accion("POST", `/api/trabajos/${t.id}/mover`, { delta: 1 }) }, "↓"));
@@ -422,7 +472,7 @@ function pintarTrabajo(t) {
 
 function actualizarTrabajo(n, t) {
   const [clase, texto] = estadoVisible(t);
-  n.className = `trabajo ${t.estado}`;
+  n.className = `trabajo ${t.estado}${n.classList.contains("recien-anadido") ? " recien-anadido" : ""}`;
   const ins = $(".insignia", n);
   ins.textContent = texto; ins.className = `insignia ${clase}`;
   const p = t.estado === "terminado" ? 100 : t.porcentaje;
@@ -435,12 +485,15 @@ function actualizarTrabajo(n, t) {
 // Las tarjetas se actualizan en su sitio: los botones solo se rehacen cuando cambia lo que ofrecen,
 // para que un clic nunca caiga sobre un botón que se está sustituyendo.
 const nodosTrabajo = new Map();
-const firmaTrabajo = (t) => JSON.stringify([t.estado, t.mono, t.bilingue, !!t.verificacion, verificacionesAbiertas.has(t.id),
+const firmaTrabajo = (t) => JSON.stringify([t.estado, t.mono, t.bilingue, !!t.verificacion, verificacionesAbiertas.has(t.id), t.auto_reanudar,
   (t.paginas_hechas || []).length > 0, (t.avisos || []).length]);
 
 function pintarCola(inst, forzar = false) {
   estadoApp.instantanea = inst;
   $("#boton-pausa").textContent = inst.pausada ? "▶ Reanudar cola" : "⏸ Pausar cola";
+  const pendientes = inst.trabajos.filter((x) => x.estado === "preparado").length;
+  $("#boton-confirmar-todo").classList.toggle("oculto", pendientes < 2);
+  $("#boton-confirmar-todo").textContent = t("▶ Traducir todo ({n})", { n: pendientes });
   $("#aviso-pausa").classList.toggle("oculto", !inst.pausada);
   const cola = $("#cola");
   if (!inst.trabajos.length) {
@@ -477,6 +530,7 @@ async function cancelar(t) {
   try { await api("POST", `/api/trabajos/${t.id}/cancelar`); } catch (e) { avisar(e.message, "error"); }
 }
 
+$("#boton-confirmar-todo").addEventListener("click", () => api("POST", "/api/cola/confirmar-todo").catch((e) => avisar(e.message, "error")));
 $("#boton-pausa").addEventListener("click", () => api("POST", "/api/cola/pausa", { pausada: !estadoApp.instantanea.pausada }).catch((e) => avisar(e.message, "error")));
 $("#boton-limpiar").addEventListener("click", async () => {
   for (const t of estadoApp.instantanea.trabajos) if (FINALES.includes(t.estado)) await api("DELETE", `/api/trabajos/${t.id}`).catch(() => {});
@@ -526,17 +580,50 @@ setInterval(() => {
 }, 1000);
 
 // ---------------------------------------------------------------- vista previa comparativa
-const vista = { id: null, datos: null, pagina: 1, ancho: 900, version: -1 };
+// Todas las páginas en filas (original | traducción) dentro de una sola zona de desplazamiento: la
+// rueda del ratón avanza de página y las dos columnas van siempre alineadas. Las imágenes se piden
+// solo cuando la fila se acerca a la vista (loading="lazy"). Los rótulos van fijos fuera del scroll.
+const vista = { id: null, datos: null, pagina: 1, ancho: 900, firma: "", filas: new Map() };
 const dialogoVista = $("#dialogo-vista");
+const cuerpoVista = $("#vista-cuerpo");
 
 async function abrirVista(id) {
   vista.id = id;
+  vista.filas.clear();
+  cuerpoVista.replaceChildren();
   $("#vista-modo").value = localStorage.getItem("pylore-modo-vista") || "ambas";
   const columnas = $("#vista-modo").value === "ambas" ? 2 : 1;
   const ajustado = Math.max(300, Math.floor(window.innerWidth / columnas) - 70);
   vista.ancho = Number(localStorage.getItem("pylore-zoom")) || Math.min(1000, ajustado);
-  await cargarVista(true);
   if (!dialogoVista.open) dialogoVista.showModal();
+  await cargarVista(true);
+}
+
+const urlPagina = (p, lado) => `/api/trabajos/${vista.id}/pagina/${p}?lado=${lado}&ancho=${Math.round(vista.ancho * window.devicePixelRatio)}`
+  + (lado === "traducido" ? `&v=${vista.datos.version}` : "");
+
+function paginasVista() {
+  const d = vista.datos;
+  if (!d) return [];
+  if ($("#vista-solo-traducidas").checked && d.paginas_traducidas.length) return d.paginas_traducidas;
+  return Array.from({ length: d.paginas_documento }, (_, i) => i + 1);
+}
+
+function ladoTraducido(p) {
+  const d = vista.datos;
+  if (d.hay_traduccion && d.paginas_traducidas.includes(p)) {
+    return el("img", { loading: "lazy", alt: t("Página traducida"), src: urlPagina(p, "traducido") });
+  }
+  return el("div", { class: "vista-pendiente" }, t("Esta página aún no está traducida."));
+}
+
+function crearFila(p) {
+  const fila = el("section", { class: "vista-fila", "data-pagina": p },
+    el("div", { class: "vista-celda", "data-lado": "original" }, el("img", { loading: "lazy", alt: t("Página original"), src: urlPagina(p, "original") })),
+    el("div", { class: "vista-celda", "data-lado": "traducido" }, ladoTraducido(p)),
+    el("div", { class: "vista-numero" }, t("Página {p}", { p })));
+  observadorPagina.observe(fila);
+  return fila;
 }
 
 async function cargarVista(primera = false) {
@@ -546,42 +633,59 @@ async function cargarVista(primera = false) {
   $("#vista-nombre").textContent = d.nombre;
   $("#vista-progreso").textContent = t("{a} página(s) traducida(s) de {b}", { a: d.paginas_traducidas.length, b: d.paginas_documento });
   const lista = paginasVista();
-  if (primera || !lista.includes(vista.pagina)) vista.pagina = lista.length ? (primera ? lista[0] : lista[lista.length - 1]) : 1;
-  $("#vista-pagina").replaceChildren(...lista.map((p) => el("option", { value: p }, d.paginas_traducidas.includes(p) ? t("Página {p}", { p }) : t("Página {p} (sin traducir)", { p }))));
-  mostrarPagina();
+  $("#vista-pagina").replaceChildren(...lista.map((p) => el("option", { value: p },
+    d.paginas_traducidas.includes(p) ? t("Página {p}", { p }) : t("Página {p} (sin traducir)", { p }))));
+  // Filas que faltan o que acaban de traducirse; el resto no se toca (no se pierde la posición).
+  const actuales = new Set(lista);
+  for (const [p, fila] of vista.filas) {
+    if (!actuales.has(p)) { observadorPagina.unobserve(fila); fila.replaceWith(); vista.filas.delete(p); }
+  }
+  let anterior = null;
+  for (const p of lista) {
+    let fila = vista.filas.get(p);
+    if (!fila) {
+      fila = crearFila(p);
+      vista.filas.set(p, fila);
+      if (anterior) anterior.after(fila); else cuerpoVista.prepend(fila);
+    } else if (!$("img", $('[data-lado="traducido"]', fila)) && d.paginas_traducidas.includes(p)) {
+      $('[data-lado="traducido"]', fila).replaceChildren(ladoTraducido(p));
+    }
+    anterior = fila;
+  }
+  aplicarModoYZoom();
+  if (primera) irAPagina(lista[0] || 1, "auto");
+  else $("#vista-pagina").value = String(vista.pagina);
 }
 
-function paginasVista() {
-  const d = vista.datos;
-  if (!d) return [];
-  if ($("#vista-solo-traducidas").checked && d.paginas_traducidas.length) return d.paginas_traducidas;
-  return Array.from({ length: d.paginas_documento }, (_, i) => i + 1);
+function aplicarModoYZoom() {
+  cuerpoVista.dataset.modo = $("#vista-modo").value;
+  $("#vista-rotulos").dataset.modo = $("#vista-modo").value;
+  dialogoVista.style.setProperty("--ancho-pagina", `${vista.ancho}px`);
 }
 
-function mostrarPagina() {
-  const d = vista.datos;
-  const p = vista.pagina;
+function irAPagina(p, comportamiento = "smooth") {
+  const fila = vista.filas.get(p);
+  if (!fila) return;
+  vista.pagina = p;
   $("#vista-pagina").value = String(p);
-  const modo = $("#vista-modo").value;
-  $("#vista-cuerpo").dataset.modo = modo;
-  const ancho = Math.round(vista.ancho * window.devicePixelRatio);
-  const [ladoO, ladoT] = $$(".vista-lado", dialogoVista);
-  ladoO.classList.toggle("oculto", modo === "traducido");
-  ladoT.classList.toggle("oculto", modo === "original");
-  $("img", ladoO).src = `/api/trabajos/${vista.id}/pagina/${p}?lado=original&ancho=${ancho}`;
-  const traducida = d.hay_traduccion && d.paginas_traducidas.includes(p);
-  $("img", ladoT).classList.toggle("oculto", !traducida);
-  $(".vista-pendiente", ladoT).classList.toggle("oculto", traducida);
-  if (traducida) $("img", ladoT).src = `/api/trabajos/${vista.id}/pagina/${p}?lado=traducido&ancho=${ancho}&v=${d.version}`;
-  $$("img", dialogoVista).forEach((i) => { i.style.width = `${vista.ancho}px`; });
+  fila.scrollIntoView({ behavior: comportamiento, block: "start" });
 }
 
 function moverPagina(delta) {
   const lista = paginasVista();
   const i = lista.indexOf(vista.pagina);
   const j = Math.max(0, Math.min(lista.length - 1, (i < 0 ? 0 : i) + delta));
-  if (lista[j] !== undefined) { vista.pagina = lista[j]; mostrarPagina(); }
+  if (lista[j] !== undefined) irAPagina(lista[j]);
 }
+
+// Al desplazarse, el selector muestra la página que ocupa la parte alta de la vista.
+const observadorPagina = new IntersectionObserver((entradas) => {
+  const visibles = entradas.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+  if (visibles[0]) {
+    vista.pagina = Number(visibles[0].target.dataset.pagina);
+    $("#vista-pagina").value = String(vista.pagina);
+  }
+}, { root: cuerpoVista, rootMargin: "0px 0px -70% 0px" });
 
 function refrescarVistaSiAbierta(inst) {
   if (!dialogoVista.open || !vista.id) return;
@@ -593,24 +697,24 @@ function refrescarVistaSiAbierta(inst) {
 
 $("#vista-anterior").addEventListener("click", () => moverPagina(-1));
 $("#vista-siguiente").addEventListener("click", () => moverPagina(1));
-$("#vista-pagina").addEventListener("change", (e) => { vista.pagina = Number(e.target.value); mostrarPagina(); });
+$("#vista-pagina").addEventListener("change", (e) => irAPagina(Number(e.target.value)));
 $("#vista-solo-traducidas").addEventListener("change", () => cargarVista(false));
-$("#vista-modo").addEventListener("change", (e) => { localStorage.setItem("pylore-modo-vista", e.target.value); mostrarPagina(); });
-$("#vista-mas").addEventListener("click", () => { vista.ancho = Math.min(2000, vista.ancho + 150); localStorage.setItem("pylore-zoom", vista.ancho); mostrarPagina(); });
-$("#vista-menos").addEventListener("click", () => { vista.ancho = Math.max(300, vista.ancho - 150); localStorage.setItem("pylore-zoom", vista.ancho); mostrarPagina(); });
+$("#vista-modo").addEventListener("change", (e) => { localStorage.setItem("pylore-modo-vista", e.target.value); aplicarModoYZoom(); });
+function cambiarZoom(delta) {
+  const p = vista.pagina;
+  vista.ancho = Math.max(300, Math.min(2000, vista.ancho + delta));
+  localStorage.setItem("pylore-zoom", vista.ancho);
+  for (const [n, fila] of vista.filas) $$("img", fila).forEach((img) => { img.src = urlPagina(n, img.closest("[data-lado]").dataset.lado); });
+  aplicarModoYZoom();
+  irAPagina(p, "auto");
+}
+$("#vista-mas").addEventListener("click", () => cambiarZoom(150));
+$("#vista-menos").addEventListener("click", () => cambiarZoom(-150));
 $("#vista-cerrar").addEventListener("click", () => dialogoVista.close());
 dialogoVista.addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft") { e.preventDefault(); moverPagina(-1); }
   if (e.key === "ArrowRight") { e.preventDefault(); moverPagina(1); }
 });
-// Desplazamiento sincronizado entre original y traducción.
-let sincronizando = false;
-$$(".vista-lado", dialogoVista).forEach((lado) => lado.addEventListener("scroll", () => {
-  if (sincronizando) return;
-  sincronizando = true;
-  $$(".vista-lado", dialogoVista).forEach((otro) => { if (otro !== lado) { otro.scrollTop = lado.scrollTop; otro.scrollLeft = lado.scrollLeft; } });
-  requestAnimationFrame(() => { sincronizando = false; });
-}));
 
 // ---------------------------------------------------------------- historial
 async function cargarHistorial() {
@@ -728,12 +832,16 @@ async function pintarAjustes() {
   rellenarSelect($("#respaldo-modelo"), await modelosDe($("#respaldo-proveedor").value), "");
   pintarRespaldo();
   $(`input[name=aj-agotar][value=${a.al_agotar_cuota}]`).checked = true;
+  $("#aj-respaldo-ligero").checked = a.respaldo_ligero !== false;
   $("#aj-concurrencia").value = a.concurrencia;
   $("#aj-rpm").value = a.peticiones_por_minuto;
   $("#aj-espera").value = a.espera_maxima_peticion;
   $("#aj-tramo").value = a.paginas_por_tramo;
   $("#aj-lotes").value = a.lotes_por_peticion;
   $("#aj-terminologia").checked = a.extraer_terminologia;
+  api("GET", "/api/consumo").then((c) => $("#consumo-hoy").replaceChildren(tablaConsumo(c.modelos),
+    el("p", { class: "tenue pequeno" }, t("Las cuotas diarias se renuevan en {d}.", { d: duracion(c.renovacion_en) }))))
+    .catch(() => {});
 }
 
 async function pintarModelosPrincipal(modelo, nivel, forzar = false) {
@@ -774,6 +882,7 @@ $("#boton-guardar-ajustes").addEventListener("click", async () => {
     const a = await api("PUT", "/api/ajustes", {
       proveedor: $("#aj-proveedor").value, modelo: $("#aj-modelo").value, nivel_razonamiento: $("#aj-nivel").value,
       respaldo: estadoApp.ajustes.respaldo || [], al_agotar_cuota: $("input[name=aj-agotar]:checked").value,
+      respaldo_ligero: $("#aj-respaldo-ligero").checked,
       concurrencia: Number($("#aj-concurrencia").value), peticiones_por_minuto: Number($("#aj-rpm").value),
       espera_maxima_peticion: Number($("#aj-espera").value), paginas_por_tramo: Number($("#aj-tramo").value),
       lotes_por_peticion: Number($("#aj-lotes").value),
@@ -816,6 +925,9 @@ function pasoClave(proveedor) {
   $("#clave-titulo").textContent = t("Clave de {nombre}", { nombre: proveedorAsistente.nombre });
   $("#clave-pista").textContent = proveedorAsistente.pista_clave || "";
   $("#clave-ayuda").textContent = proveedorAsistente.ayuda || "";
+  $("#clave-plan").textContent = proveedorAsistente.plan_gratuito
+    ? t("Este proveedor tiene plan gratuito: PyLore usará su modelo ligero ({m}), que da para un manual entero al día sin pagar.", { m: proveedorAsistente.modelo_ligero })
+    : t("Este proveedor no tiene plan gratuito de API: cada petición se paga (con el modelo ligero, muy poco). Si quieres traducir gratis, usa Gemini.");
   $("#clave-valor").value = "";
   $("#clave-valor").type = "password";
   $("#clave-resultado").classList.add("oculto");
@@ -824,6 +936,19 @@ function pasoClave(proveedor) {
 }
 
 $("#clave-abrir-pagina").addEventListener("click", () => abrirExterno(proveedorAsistente.url_claves));
+// Pegar: del portapapeles si el navegador lo permite; si no, el campo queda listo para Ctrl+V.
+$("#clave-pegar").addEventListener("click", async () => {
+  const campo = $("#clave-valor");
+  try {
+    campo.value = (await navigator.clipboard.readText()).trim();
+    if (campo.value) $("#clave-guardar").click();
+  } catch {
+    campo.focus();
+    nota("#clave-resultado", t("Pulsa Ctrl+V (o Cmd+V) para pegar la clave en el campo."), "info");
+  }
+});
+// Al pegar en el campo, se comprueba sola.
+$("#clave-valor").addEventListener("paste", () => setTimeout(() => { if ($("#clave-valor").value.trim()) $("#clave-guardar").click(); }, 50));
 $("#clave-mostrar").addEventListener("click", () => { const c = $("#clave-valor"); c.type = c.type === "password" ? "text" : "password"; });
 $("#clave-volver").addEventListener("click", () => { $("#clave-titulo").textContent = "Configura tu proveedor de IA"; mostrarPasoClave("proveedor"); });
 $("#clave-cerrar").addEventListener("click", () => dialogoClave.close());

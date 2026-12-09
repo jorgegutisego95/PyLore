@@ -1,6 +1,6 @@
 name: Publicar versión
 
-# Compila el instalador de Windows y la AppImage de Linux. En una etiqueta vX.Y.Z crea la versión
+# Compila el zip portátil de Windows y la AppImage de Linux. En una etiqueta vX.Y.Z crea la versión
 # en GitHub con ambos archivos y con las notas bilingües de docs/versiones/vX.Y.Z.md (inglés y
 # castellano). También se puede lanzar a mano (Actions → Publicar versión) para compilar sin publicar.
 on:
@@ -40,14 +40,12 @@ jobs:
           cache-dependency-path: requirements*.txt
       - name: Instalar dependencias
         run: python -m pip install -r requirements-dev.txt
-      - name: Instalar Inno Setup
-        run: choco install innosetup -y --no-progress
-      - name: Compilar el instalador (mismo script que en local)
+      - name: Compilar el zip portátil (mismo script que en local)
         run: python empaquetado/compilar.py
       - uses: actions/upload-artifact@v7
         with:
           name: PyLore-Windows
-          path: dist/PyLore-*-Setup.exe
+          path: dist/PyLore-*-Windows-x64.zip
 
   linux:
     needs: notas

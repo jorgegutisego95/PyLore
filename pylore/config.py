@@ -21,7 +21,9 @@ from .textos import N_, tr
 log = logging.getLogger("pylore.config")
 
 NIVELES_RAZONAMIENTO = ("low", "medium", "high", "xhigh")
-MODELO_POR_DEFECTO = "gemini-4-hydrogen"
+# Por defecto, el modelo ligero de Gemini: es el único con plan gratuito de API que da para un manual
+# entero (500 peticiones al día, medido). Los modelos mejores se eligen en Ajustes.
+MODELO_POR_DEFECTO = "gemini-3.5-flash-lite"
 # Traducir no necesita razonar mucho: con «medium», gemini-4-hydrogen gastaba en razonamiento
 # el 51 % de los tokens de una traducción (medido). «low» basta para una traducción fiel.
 NIVEL_POR_DEFECTO = "low"
@@ -42,6 +44,9 @@ class Ajustes:
     # Si se agotan todos: "esperar" (pausa y continúa sola cuando se renueve la cuota)
     # o "detener" (marca el trabajo con error; se puede reintentar luego).
     al_agotar_cuota: str = "esperar"
+    # Si el modelo principal agota su cuota, seguir automáticamente con el modelo ligero del mismo
+    # proveedor (en Gemini, el gratuito) aunque no esté en la lista de respaldo.
+    respaldo_ligero: bool = True
     # Peticiones simultáneas a la API (cada petición agrupa varios párrafos).
     concurrencia: int = 4
     # Límite de peticiones por minuto; 0 = sin límite. Si el servicio responde «demasiadas
@@ -64,11 +69,13 @@ class Ajustes:
     # Idioma de la interfaz: "auto" (el del sistema), "es" o "en".
     idioma_interfaz: str = "auto"
 
-    def cadena(self) -> list[dict]:
-        """Modelo principal seguido de los de respaldo (sin duplicados)."""
+    def cadena(self, ligero: str = "") -> list[dict]:
+        """Modelo principal seguido de los de respaldo (sin duplicados) y, si `respaldo_ligero` está
+        activado y se indica `ligero`, el modelo ligero del proveedor principal al final."""
         vistos: set[tuple[str, str]] = set()
         salida = []
-        for e in [{"proveedor": self.proveedor, "modelo": self.modelo, "nivel": self.nivel_razonamiento}, *self.respaldo]:
+        extra = [{"proveedor": self.proveedor, "modelo": ligero}] if ligero and self.respaldo_ligero else []
+        for e in [{"proveedor": self.proveedor, "modelo": self.modelo, "nivel": self.nivel_razonamiento}, *self.respaldo, *extra]:
             clave = (e.get("proveedor", ""), e.get("modelo", ""))
             if clave in vistos or not all(clave):
                 continue

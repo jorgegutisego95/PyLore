@@ -6,7 +6,7 @@
     python empaquetado/compilar.py --conservar     # no borra la carpeta intermedia dist/PyLore
 
 Linux   → dist/PyLore-<versión>-x86_64.AppImage   (con empaquetado/crear_appimage.sh)
-Windows → dist/PyLore-<versión>-Setup.exe         (con Inno Setup 6: https://jrsoftware.org/isinfo.php)
+Windows → dist/PyLore-<versión>-Windows-x64.zip  (portátil: se descomprime y se abre PyLore.exe)
 
 Se borran build/, dist/ y las cachés de Python y de las herramientas de prueba. Se conservan las
 descargas que se reutilizan (empaquetado/herramientas y empaquetado/linux-lib). Lo usa también
@@ -85,23 +85,18 @@ def pyinstaller() -> None:
               "--distpath", str(DIST), "--workpath", str(BUILD / "pyinstaller"), "empaquetado/PyLore.spec"])
 
 
-def iscc() -> str:
-    candidatos = [shutil.which("iscc"), shutil.which("ISCC")]
-    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
-        if base:
-            candidatos.append(str(Path(base) / "Inno Setup 6" / "ISCC.exe"))
-    for c in candidatos:
-        if c and Path(c).is_file():
-            return c
-    raise SystemExit("No se encuentra Inno Setup 6 (ISCC.exe). Instálalo desde https://jrsoftware.org/isinfo.php "
-                     "o con «choco install innosetup» y vuelve a ejecutar este script.")
+def comprimir_portatil(carpeta: Path, destino: Path) -> Path:
+    """Zip con la carpeta del programa dentro (PyLore/PyLore.exe…). Los datos del usuario no van en
+    el zip: PyLore los guarda en su carpeta de usuario (%LOCALAPPDATA%\\PyLore)."""
+    destino.unlink(missing_ok=True)
+    archivo = shutil.make_archive(str(destino.with_suffix("")), "zip", root_dir=carpeta.parent, base_dir=carpeta.name)
+    return Path(archivo)
 
 
 def empaquetar(v: str) -> Path:
     if ES_WINDOWS:
-        paso("Creando el instalador de Windows (Inno Setup)")
-        ejecutar([iscc(), f"/DVersion={v}", str(RAIZ / "empaquetado" / "instalador.iss")])
-        return DIST / f"PyLore-{v}-Setup.exe"
+        paso("Creando el zip portátil de Windows")
+        return comprimir_portatil(DIST / "PyLore", DIST / f"PyLore-{v}-Windows-x64.zip")
     paso("Creando la AppImage de Linux")
     ejecutar(["bash", "empaquetado/crear_appimage.sh", "--sin-compilar"], env={**os.environ, "PYTHON": sys.executable})
     return DIST / f"PyLore-{v}-x86_64.AppImage"

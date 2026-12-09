@@ -24,7 +24,7 @@ from pathlib import Path
 import pymupdf
 
 from .. import config, glosario, idiomas, ocr, pdfutil, prompt, rutas, verificacion
-from ..proveedores import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, obtener_proveedor
+from ..proveedores import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, modelo_ligero, obtener_proveedor
 from ..textos import N_, tr
 from . import composicion
 from .traductor_llm import TraduccionCancelada, TraductorRolLLM
@@ -96,6 +96,7 @@ class Progreso:
     modelo: str = ""
     parcial: str | None = None  # PDF parcial actualizado
     cambio_modelo: str = ""  # aviso de cambio a un modelo de respaldo (se guarda en los avisos del trabajo)
+    metricas: dict | None = None  # peticiones y tokens de esta ejecución, en directo
 
 
 @dataclass
@@ -125,7 +126,13 @@ def rutas_salida(pdf: Path, paginas: str | None, lang_out: str = idiomas.DESTINO
 def crear_cadena_clientes(ajustes: config.Ajustes) -> list:
     """Clientes de la cadena principal + respaldo; se saltan los proveedores sin clave."""
     clientes = []
-    for e in ajustes.cadena():
+    ligero = ""
+    if ajustes.respaldo_ligero:
+        try:
+            ligero = modelo_ligero(ajustes.proveedor)
+        except Exception:  # noqa: BLE001 - sin respaldo ligero si no se puede saber cuál es
+            log.warning("No se pudo determinar el modelo ligero de %s.", ajustes.proveedor)
+    for e in ajustes.cadena(ligero):
         try:
             c = crear_cliente(e["proveedor"], e["modelo"], e["nivel"], ajustes.espera_maxima_peticion)
         except ErrorCredenciales:
@@ -135,6 +142,7 @@ def crear_cadena_clientes(ajustes: config.Ajustes) -> list:
             log.warning("Modelo de la cadena no válido (%s): %s", e, exc)
             continue
         c.etiqueta = f"{obtener_proveedor(e['proveedor']).info.nombre.split(' (')[0]} · {e['modelo']}"
+        c.proveedor_id = e["proveedor"]
         clientes.append(c)
     return clientes
 
@@ -302,6 +310,7 @@ class MotorBabelDOC:
                             etapa, 3 + (k + pct / 100) / len(tramos) * 94, actual, total_etapa,
                             mensaje=estado["mensaje"], cambio_modelo=estado["mensaje"], tramo=k + 1, tramos=len(tramos),
                             paginas_hechas=sorted(traducidas), paginas_total=len(paginas), modelo=estado["modelo"],
+                            metricas=traductor.metricas_completas(),
                         ))
 
                     self._ejecutar_babeldoc(
@@ -319,6 +328,7 @@ class MotorBabelDOC:
                     tr("Tramo {k} de {n} terminado", k=k + 1, n=len(tramos)), 3 + (k + 1) / len(tramos) * 94,
                     mensaje=estado["mensaje"], cambio_modelo=estado["mensaje"], tramo=k + 1, tramos=len(tramos), paginas_hechas=sorted(traducidas),
                     paginas_total=len(paginas), modelo=estado["modelo"], parcial=str(parcial),
+                    metricas=traductor.metricas_completas(),
                 ))
 
             # --- Resultado final ---

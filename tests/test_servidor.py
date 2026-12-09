@@ -41,7 +41,10 @@ def test_subir_pdf_lo_pone_en_cola(cliente, fabrica_pdf, carpeta_app):
                data={"opciones": '{"paginas": "1", "salida": "mono"}'})
     assert r.status_code == 200, r.text
     t = gestor.obtener(r.json()["anadidos"][0])
-    assert t.estado.value == "en_cola" and t.opciones["paginas"] == "1"
+    assert t.estado.value == "preparado" and t.opciones["paginas"] == "1"  # espera a que el usuario confirme
+    assert c.post(f"/api/trabajos/{t.id}/confirmar", headers=CABECERA).status_code == 200
+    assert t.estado.value == "en_cola"
+    assert c.post(f"/api/trabajos/{t.id}/confirmar", headers=CABECERA).status_code == 409
     assert (carpeta_app / "manuales" / "Mi manual.pdf").is_file()
     # Subir el mismo archivo otra vez reutiliza el trabajo y no duplica el PDF.
     r2 = c.post("/api/subir", headers=CABECERA, files={"archivos": ("Mi manual.pdf", pdf.read_bytes(), "application/pdf")},
@@ -165,3 +168,16 @@ def test_idioma_de_destino_en_las_opciones(cliente, fabrica_pdf):
     r = c.post("/api/subir", headers=CABECERA, files={"archivos": ("Libro.pdf", pdf.read_bytes(), "application/pdf")},
                data={"opciones": '{"lang_out": "xx"}'})
     assert r.status_code == 400
+
+
+def test_confirmar_todo_y_quitar_pendiente(cliente, fabrica_pdf):
+    c, gestor = cliente
+    a, b, d = fabrica_pdf("a.pdf", ["x"]), fabrica_pdf("b.pdf", ["y"]), fabrica_pdf("d.pdf", ["z"])
+    ids = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(a), str(b), str(d)], "opciones": {}}).json()["anadidos"]
+    assert {gestor.obtener(i).estado.value for i in ids} == {"preparado"}
+    assert c.delete(f"/api/trabajos/{ids[2]}", headers=CABECERA).status_code == 200  # quitar sin empezar
+    assert gestor.obtener(ids[2]) is None and c.get("/api/historial").json()["historial"] == []
+    assert c.post("/api/cola/confirmar-todo", headers=CABECERA).json()["confirmados"] == 2
+    assert {gestor.obtener(i).estado.value for i in ids[:2]} == {"en_cola"}
+    directo = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(d)], "opciones": {}, "confirmar": False}).json()
+    assert gestor.obtener(directo["anadidos"][0]).estado.value == "en_cola"

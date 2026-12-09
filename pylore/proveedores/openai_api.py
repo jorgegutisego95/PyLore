@@ -131,6 +131,7 @@ class ProveedorOpenAI(Proveedor):
         nombre="OpenAI (ChatGPT)",
         tipos_credencial=(TipoCredencial.API_KEY,),
         niveles_razonamiento=("low", "medium", "high"),
+        patrones_ligero=("nano", "mini"),  # sin reserva fija: se elige de la lista real de modelos
         url_claves="https://platform.openai.com/api-keys",
         pista_clave=N_("Empieza por «sk-…»"),
         ayuda=(

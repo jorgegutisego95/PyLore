@@ -86,3 +86,16 @@ def test_modelo_sin_cuota_en_el_plan():
     e = traducir_error(_error(429, mensaje=MENSAJE_GOOGLE + " Quota exceeded for metric: x, limit: 0, model: gemini-4-carbon"))
     assert isinstance(e, ErrorCuotaAgotada)
     assert "no está incluido en tu plan" in e.mensaje_usuario
+
+
+def test_eleccion_del_modelo_ligero():
+    from pylore.proveedores import obtener_proveedor
+
+    gemini = obtener_proveedor("gemini")
+    assert gemini.elegir_ligero(["gemini-4-hydrogen", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite",
+                                 "gemini-3.6-flash-lite-preview"]) == "gemini-3.5-flash-lite"
+    assert gemini.elegir_ligero([]) == "gemini-3.5-flash-lite"  # reserva conocida
+    assert obtener_proveedor("anthropic").elegir_ligero(["claude-opus-5-5", "claude-haiku-5-5"]) == "claude-haiku-5-5"
+    assert obtener_proveedor("openai").elegir_ligero(["modelo-grande", "modelo-mini", "modelo-nano"]) == "modelo-nano"
+    assert obtener_proveedor("openai").elegir_ligero([]) == ""  # sin reserva fija
+    assert gemini.info.plan_gratuito and not obtener_proveedor("openai").info.plan_gratuito

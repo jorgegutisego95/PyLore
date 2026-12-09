@@ -94,6 +94,7 @@
       <div class="titulo-fila">
         <h2>3. Cola de traducciones</h2>
         <div class="botonera compacta">
+          <button id="boton-confirmar-todo" class="boton oculto">▶ Traducir todo</button>
           <button id="boton-pausa" class="boton secundario">⏸ Pausar cola</button>
           <button id="boton-limpiar" class="boton enlace">Quitar terminados</button>
         </div>
@@ -177,12 +178,19 @@
           <select id="respaldo-modelo" aria-label="Modelo del respaldo"></select>
           <button id="boton-anadir-respaldo" class="boton secundario">＋ Añadir</button>
         </div>
+        <label class="casilla"><input type="checkbox" id="aj-respaldo-ligero" checked> <span>Seguir siempre con el modelo ligero del proveedor (en Gemini, el gratuito) cuando se agote el principal</span></label>
         <fieldset class="campo">
           <legend>Si se agotan todos</legend>
           <label class="casilla"><input type="radio" name="aj-agotar" value="esperar"> <span>Esperar y continuar solo cuando se renueve la cuota (recomendado)</span></label>
           <label class="casilla"><input type="radio" name="aj-agotar" value="detener"> <span>Detener el trabajo (podrás reintentarlo después)</span></label>
         </fieldset>
       </div>
+    </div>
+
+    <div class="tarjeta estrecha">
+      <h2>Consumo de hoy</h2>
+      <p class="tenue pequeno">Peticiones y tokens que PyLore ha gastado hoy con cada modelo. Las cuotas diarias de Gemini se renuevan a medianoche, hora del Pacífico.</p>
+      <div id="consumo-hoy"></div>
     </div>
 
     <div class="tarjeta estrecha">
@@ -268,11 +276,13 @@
         <li>Copia la clave y pégala aquí:
           <div class="fila-campo">
             <input id="clave-valor" type="password" autocomplete="off" spellcheck="false" placeholder="Pega aquí tu clave">
+            <button id="clave-pegar" class="boton secundario" type="button" title="Pegar la clave copiada">📋 Pegar</button>
             <button id="clave-mostrar" class="boton-icono" type="button" title="Mostrar u ocultar" aria-label="Mostrar u ocultar la clave">👁</button>
           </div>
           <span id="clave-pista" class="tenue pequeno"></span></li>
       </ol>
       <p id="clave-ayuda" class="tenue pequeno"></p>
+      <p id="clave-plan" class="nota info pequeno"></p>
       <div id="clave-resultado" class="nota oculto" role="status"></div>
       <div class="botonera">
         <button id="clave-guardar" class="boton" type="button">Comprobar y guardar</button>
@@ -309,10 +319,8 @@
       <button id="vista-cerrar" class="boton" title="Cerrar (Esc)">Cerrar</button>
     </div>
   </div>
-  <div id="vista-cuerpo" class="vista-cuerpo">
-    <figure class="vista-lado" data-lado="original"><figcaption>Original</figcaption><img alt="Página original"></figure>
-    <figure class="vista-lado" data-lado="traducido"><figcaption>Traducción</figcaption><img alt="Página traducida"><p class="vista-pendiente oculto">Esta página aún no está traducida.</p></figure>
-  </div>
+  <div id="vista-rotulos" class="vista-rotulos"><span data-lado="original">Original</span><span data-lado="traducido">Traducción</span></div>
+  <div id="vista-cuerpo" class="vista-cuerpo"></div>
 </dialog>
 
 <template id="plantilla-trabajo">
@@ -325,6 +333,7 @@
     <div class="trabajo-detalle tenue"></div>
     <div class="trabajo-mensaje"></div>
     <ul class="trabajo-avisos"></ul>
+    <div class="trabajo-cuota oculto"></div>
     <div class="trabajo-acciones"></div>
     <div class="verificacion oculto"></div>
   </article>

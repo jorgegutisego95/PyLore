@@ -53,7 +53,7 @@
 - **Claves en el llavero del sistema** (Credential Manager en Windows, GNOME Keyring o KWallet en Linux). Nunca se muestran ni se escriben en el registro.
 - **Interfaz en español o en inglés**, con un selector arriba a la derecha (por defecto, el idioma del sistema).
 - **Consumo bajo:** los párrafos se agrupan en el menor número de peticiones posible y el razonamiento es bajo, así los planes gratuitos dan para mucho más (10 páginas: de 71 a 18 peticiones).
-- **Aplicación de escritorio** con ventana propia, instalador para Windows y AppImage para Linux.
+- **Aplicación de escritorio** con ventana propia, versión portátil para Windows y AppImage para Linux.
 
 ## Idiomas
 
@@ -84,9 +84,9 @@
 ## Instalación
 
 ### Windows
-1. Descarga `PyLore-x.y.z-Setup.exe` de la [última versión](https://github.com/jorgegutisego95/PyLore/releases/latest).
-2. Ejecútalo y sigue el asistente.
-3. Abre **PyLore** desde el menú Inicio o el escritorio.
+1. Descarga `PyLore-x.y.z-Windows-x64.zip` de la [última versión](https://github.com/jorgegutisego95/PyLore/releases/latest).
+2. Descomprímelo donde quieras (no hace falta instalar nada).
+3. Abre `PyLore.exe`, dentro de la carpeta `PyLore`. Tus ajustes y traducciones se guardan en tu carpeta de usuario, así que puedes sustituir la carpeta del programa por una versión nueva sin perder nada.
 
 ### Linux
 1. Descarga `PyLore-x.y.z-x86_64.AppImage` de la [última versión](https://github.com/jorgegutisego95/PyLore/releases/latest).
@@ -155,8 +155,8 @@ uv pip install --python .venv-linux/bin/python -r requirements-dev.txt
 .venv-linux/bin/python -m pylore --navegador       # interfaz en el navegador
 ```
 
-- **Compilar:** `./Compilar_PyLore.sh` en Linux o `Compilar_PyLore.bat` en Windows (doble clic). Borran los restos de compilaciones anteriores, pasan las pruebas y dejan en `dist/` solo la AppImage o el instalador `.exe` (en Windows hace falta [Inno Setup 6](https://jrsoftware.org/isinfo.php)). Por debajo usan `python empaquetado/compilar.py` (`--help` para ver las opciones).
-- **GitHub Actions** usa el mismo script para compilar la AppImage y el instalador en cada etiqueta `v*` (ver [`.github/workflows`](.github/workflows)).
+- **Compilar:** `./Compilar_PyLore.sh` en Linux o `Compilar_PyLore.bat` en Windows (doble clic). Borran los restos de compilaciones anteriores, pasan las pruebas y dejan en `dist/` solo la AppImage o el `.zip` de Windows. Por debajo usan `python empaquetado/compilar.py` (`--help` para ver las opciones).
+- **GitHub Actions** usa el mismo script para compilar la AppImage y el zip de Windows en cada etiqueta `v*` (ver [`.github/workflows`](.github/workflows)).
 - **Prueba de regresión real** (gasta cuota): `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regresion_real.py`.
 - Lee [CONTRIBUTING.md](CONTRIBUTING.md) antes de proponer cambios.
 

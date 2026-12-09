@@ -53,7 +53,7 @@
 - **Keys in the system keyring** (Credential Manager on Windows, GNOME Keyring or KWallet on Linux). They are never shown or written to the log.
 - **Interface in English or Spanish**, switchable from the top-right corner (it follows your system language by default).
 - **Low usage:** paragraphs are grouped into as few requests as possible and reasoning stays low, so the free tiers go a long way (10 pages: 71 → 18 requests).
-- **Desktop app** with its own window, a Windows installer and a Linux AppImage.
+- **Desktop app** with its own window, a portable Windows version and a Linux AppImage.
 
 > The screenshots below show the Spanish interface.
 
@@ -86,9 +86,9 @@
 ## Installation
 
 ### Windows
-1. Download `PyLore-x.y.z-Setup.exe` from the [latest release](https://github.com/jorgegutisego95/PyLore/releases/latest).
-2. Run it and follow the wizard.
-3. Open **PyLore** from the Start menu or the desktop.
+1. Download `PyLore-x.y.z-Windows-x64.zip` from the [latest release](https://github.com/jorgegutisego95/PyLore/releases/latest).
+2. Extract it wherever you like (no installation needed).
+3. Open `PyLore.exe` inside the `PyLore` folder. Your settings and translations are kept in your user folder, so you can replace the program folder with a newer version without losing anything.
 
 ### Linux
 1. Download `PyLore-x.y.z-x86_64.AppImage` from the [latest release](https://github.com/jorgegutisego95/PyLore/releases/latest).
@@ -157,7 +157,7 @@ uv pip install --python .venv-linux/bin/python -r requirements-dev.txt
 .venv-linux/bin/python -m pylore --navegador       # interface in the browser
 ```
 
-- **Build:** `./Compilar_PyLore.sh` on Linux or `Compilar_PyLore.bat` on Windows (double-click). They delete leftovers from previous builds, run the tests and leave only the AppImage or the `.exe` installer in `dist/` (Windows needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)). Under the hood they run `python empaquetado/compilar.py` (`--help` for options).
+- **Build:** `./Compilar_PyLore.sh` on Linux or `Compilar_PyLore.bat` on Windows (double-click). They delete leftovers from previous builds, run the tests and leave only the AppImage or the Windows `.zip` in `dist/`. Under the hood they run `python empaquetado/compilar.py` (`--help` for options).
 - **GitHub Actions** uses the same script to build the AppImage and the installer on every `v*` tag (see [`.github/workflows`](.github/workflows)).
 - **Real regression test** (spends quota): `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regresion_real.py`.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before proposing changes. The code and its documentation are written in Spanish.

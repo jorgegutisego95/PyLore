@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from . import config, pdfutil, rutas
+from . import config, consumo, pdfutil, rutas
 from .motor.babeldoc_motor import Cancelado, ErrorCuota, ErrorTraduccion, OpcionesTraduccion, Progreso, motor
 from .textos import N_, tr
 
@@ -32,6 +32,7 @@ ESPERA_CUOTA_POR_DEFECTO = 3600.0
 
 
 class Estado(str, Enum):
+    PREPARADO = "preparado"  # añadido, esperando a que el usuario confirme la traducción
     EN_COLA = "en_cola"
     TRADUCIENDO = "traduciendo"
     VERIFICANDO = "verificando"
@@ -79,6 +80,8 @@ class Trabajo:
     avisos: list[str] = field(default_factory=list)
     estimacion: dict = field(default_factory=dict)
     reanudar_en: float | None = None
+    auto_reanudar: bool = True  # al renovarse la cuota, seguir solo (casilla «Retomar automáticamente»)
+    cuota: dict = field(default_factory=dict)  # detalle del consumo cuando se agotó la cuota (para la interfaz)
 
     def publico(self) -> dict:
         d = asdict(self)
@@ -105,6 +108,14 @@ def opciones_desde_dict(d: dict) -> OpcionesTraduccion:
         d["glosario_personalizado"] = Path(d["glosario_personalizado"])
     nombres = OpcionesTraduccion.__dataclass_fields__.keys()
     return OpcionesTraduccion(**{k: v for k, v in d.items() if k in nombres})
+
+
+def sumar_metricas(a: dict, b: dict) -> dict:
+    """Suma las métricas numéricas de dos ejecuciones (las de texto, como el modelo final, de la última)."""
+    salida = dict(a)
+    for k, v in (b or {}).items():
+        salida[k] = salida.get(k, 0) + v if isinstance(v, (int, float)) and isinstance(salida.get(k, 0), (int, float)) else v
+    return salida
 
 
 class EstimadorTiempo:
@@ -220,7 +231,9 @@ class GestorTrabajos:
     def _tocar(self) -> None:
         self._version += 1
 
-    def anadir(self, pdf: Path, opciones: OpcionesTraduccion) -> Trabajo:
+    def anadir(self, pdf: Path, opciones: OpcionesTraduccion, confirmar: bool = False) -> Trabajo:
+        """Añade un PDF. Con `confirmar=True` queda «pendiente de confirmar» (no gasta nada hasta que
+        el usuario pulsa Traducir); si no, entra directamente en la cola."""
         pdf = pdf.resolve()
         with self._lock:
             for i in self._orden:
@@ -236,6 +249,8 @@ class GestorTrabajos:
         with self._lock:
             t = Trabajo(id=uuid.uuid4().hex[:12], pdf=str(pdf), nombre=pdf.name, opciones=opciones_a_dict(opciones),
                         estimacion=estimacion, paginas_total=estimacion.get("paginas", 0))
+            if confirmar:
+                t.estado, t.etapa = Estado.PREPARADO, N_("Pendiente de confirmar")
             self._trabajos[t.id] = t
             self._orden.append(t.id)
             self._cancelaciones[t.id] = threading.Event()
@@ -245,13 +260,28 @@ class GestorTrabajos:
             log.info("Añadido a la cola: %s", pdf)
             return t
 
+    def confirmar(self, ids: list[str] | None = None) -> int:
+        """Pasa a la cola los trabajos pendientes de confirmar (todos si `ids` es None)."""
+        with self._lock:
+            n = 0
+            for i in self._orden:
+                t = self._trabajos[i]
+                if t.estado == Estado.PREPARADO and (ids is None or i in ids):
+                    t.estado, t.etapa = Estado.EN_COLA, N_("En cola")
+                    n += 1
+            if n:
+                self._guardar_cola()
+                self._tocar()
+                self._hay_trabajo.notify_all()
+            return n
+
     def cancelar(self, id_trabajo: str) -> bool:
         with self._lock:
             t = self._trabajos.get(id_trabajo)
             if t is None or t.estado in ESTADOS_FINALES:
                 return False
             self._cancelaciones[id_trabajo].set()
-            if t.estado in (Estado.EN_COLA, Estado.ESPERANDO_CUOTA):
+            if t.estado in (Estado.PREPARADO, Estado.EN_COLA, Estado.ESPERANDO_CUOTA):
                 self._finalizar(t, Estado.CANCELADO, N_("Cancelado. Lo ya traducido se conserva si lo reintentas."))
             else:
                 t.etapa = N_("Cancelando…")
@@ -279,12 +309,24 @@ class GestorTrabajos:
             self._hay_trabajo.notify_all()
             return t
 
+    def fijar_auto_reanudar(self, id_trabajo: str, activo: bool) -> bool:
+        with self._lock:
+            t = self._trabajos.get(id_trabajo)
+            if t is None:
+                return False
+            t.auto_reanudar = bool(activo)
+            self._guardar_cola()
+            self._tocar()
+            self._hay_trabajo.notify_all()
+            return True
+
     def reanudar_ahora(self, id_trabajo: str) -> bool:
         with self._lock:
             t = self._trabajos.get(id_trabajo)
             if t is None or t.estado != Estado.ESPERANDO_CUOTA:
                 return False
             t.reanudar_en = time.time()
+            t.auto_reanudar = True  # «Reanudar ahora» es una orden explícita
             self._guardar_cola()
             self._tocar()
             self._hay_trabajo.notify_all()
@@ -309,10 +351,11 @@ class GestorTrabajos:
             self._hay_trabajo.notify_all()
 
     def quitar(self, id_trabajo: str) -> bool:
-        """Quita de la lista visible un trabajo ya terminado (sigue en el historial)."""
+        """Quita de la lista visible un trabajo terminado (sigue en el historial) o uno pendiente de
+        confirmar (no llegó a empezar: no deja rastro)."""
         with self._lock:
             t = self._trabajos.get(id_trabajo)
-            if t is None or t.estado not in ESTADOS_FINALES:
+            if t is None or (t.estado not in ESTADOS_FINALES and t.estado != Estado.PREPARADO):
                 return False
             self._orden.remove(id_trabajo)
             del self._trabajos[id_trabajo]
@@ -377,7 +420,7 @@ class GestorTrabajos:
                         t = self._trabajos[i]
                         if t.estado == Estado.EN_COLA:
                             return t
-                        if t.estado == Estado.ESPERANDO_CUOTA and (t.reanudar_en or 0) <= ahora:
+                        if t.estado == Estado.ESPERANDO_CUOTA and t.auto_reanudar and (t.reanudar_en or 0) <= ahora:
                             return t
                 self._hay_trabajo.wait(timeout=1.0)
         return None
@@ -408,6 +451,7 @@ class GestorTrabajos:
     def _procesar(self, t: Trabajo) -> None:
         parar = self._cancelaciones[t.id]
         estimador = EstimadorTiempo()
+        previas = dict(t.metricas or {})  # de ejecuciones anteriores (reanudaciones): se suman
         with self._lock:
             t.estado, t.inicio, t.etapa, t.mensaje, t.reanudar_en = Estado.TRADUCIENDO, t.inicio or time.time(), N_("Empezando"), "", None
             self._guardar_cola()
@@ -433,6 +477,8 @@ class GestorTrabajos:
                     t.mensaje = p.mensaje
                 if p.cambio_modelo and p.cambio_modelo not in t.avisos:
                     t.avisos.append(p.cambio_modelo)
+                if p.metricas is not None:
+                    t.metricas = sumar_metricas(previas, p.metricas)
                 if p.etapa == N_("Verificando"):
                     t.estado = Estado.VERIFICANDO
                 t.segundos_restantes = estimador.actualizar(t.porcentaje)
@@ -458,6 +504,7 @@ class GestorTrabajos:
                         "la traducción seguirá sola cuando se renueve (deja el programa abierto) o al pulsar «Reanudar ahora».")
                     )
                     t.segundos_restantes = None
+                    t.cuota = {"modelos": consumo.de_hoy(), "agotada_en": time.time()}
                     log.warning("Trabajo %s en espera de cuota durante %.0f s.", t.id, espera)
                     self._guardar_cola()
                     self._tocar()
@@ -480,7 +527,7 @@ class GestorTrabajos:
             t.bilingue = str(res.bilingue) if res.bilingue else None
             t.parcial = None
             t.omitido, t.idioma_origen, t.ocr_aplicado = res.omitido, res.idioma_origen, res.ocr_aplicado
-            t.paginas, t.metricas = res.paginas_traducidas, res.metricas
+            t.paginas, t.metricas = res.paginas_traducidas, sumar_metricas(previas, res.metricas)
             t.verificacion = res.verificacion.como_dict() if res.verificacion else None
             for aviso in res.cambios_de_modelo:
                 if aviso not in t.avisos:

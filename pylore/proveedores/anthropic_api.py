@@ -130,7 +130,9 @@ class ProveedorAnthropic(Proveedor):
         tipos_credencial=(TipoCredencial.API_KEY,),
         modelos_sugeridos=(MODELO_RECOMENDADO, "claude-sonnet-5-5", "claude-haiku-5-5"),
         niveles_razonamiento=("low", "medium", "high", "xhigh"),
-        modelo_recomendado=MODELO_RECOMENDADO,
+        modelo_recomendado="claude-haiku-5-5",
+        modelo_ligero="claude-haiku-5-5",
+        patrones_ligero=("haiku",),
         url_claves="https://platform.claude.com/settings/keys",
         pista_clave=N_("Empieza por «sk-ant-…»"),
         ayuda=(

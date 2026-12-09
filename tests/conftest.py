@@ -86,3 +86,11 @@ def idioma_espanol(monkeypatch):
     textos.fijar_idioma("es")
     yield
     textos.fijar_idioma("es")
+
+
+@pytest.fixture(autouse=True)
+def consumo_aislado(tmp_path, monkeypatch):
+    """Las pruebas nunca escriben en el consumo real del usuario (datos/consumo.json)."""
+    from pylore import consumo
+
+    monkeypatch.setattr(consumo, "_ruta", lambda carpeta=None: (carpeta or tmp_path) / "consumo.json")

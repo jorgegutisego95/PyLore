@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from babeldoc.translator.translator import BaseTranslator
 from babeldoc.utils.atomic_integer import AtomicInteger
 
+from .. import consumo
 from ..proveedores import ClienteLLM, ErrorProveedor
 from ..proveedores.base import ErrorContenidoBloqueado, ErrorLimiteTemporal
 from ..textos import tr
@@ -224,9 +225,11 @@ class TraductorRolLLM(BaseTranslator):
                 r = self._generar_cancelable(cliente, prompt, sistema, formato_json)
             except ErrorContenidoBloqueado:
                 self.metricas.sumar(errores=1)
+                consumo.registrar(getattr(cliente, "proveedor_id", ""), cliente.modelo, correcta=False)
                 raise
             except ErrorProveedor as exc:
                 self.metricas.sumar(errores=1)
+                consumo.registrar(getattr(cliente, "proveedor_id", ""), cliente.modelo, correcta=False)
                 if not exc.reintentable:
                     if exc.cambiar_de_modelo and self._pasar_al_siguiente(cliente, exc):
                         intento = 0
@@ -248,6 +251,9 @@ class TraductorRolLLM(BaseTranslator):
                     raise TraduccionCancelada("Cancelado durante la espera de reintento") from exc
                 continue
 
+            consumo.registrar(getattr(cliente, "proveedor_id", ""), cliente.modelo, correcta=True,
+                              tokens_entrada=r.tokens_entrada, tokens_razonamiento=r.tokens_razonamiento,
+                              tokens_salida=r.tokens_salida)
             self.metricas.sumar(
                 llamadas_ok=1,
                 tokens_entrada=r.tokens_entrada,

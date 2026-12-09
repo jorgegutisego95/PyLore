@@ -27,7 +27,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import ID_APP, NOMBRE_APP, __version__, config, credenciales, idiomas, pdfutil, rutas, textos
+from .. import ID_APP, NOMBRE_APP, __version__, config, consumo, credenciales, idiomas, pdfutil, rutas, textos
 from .. import glosario as glosario_mod
 from ..motor.babeldoc_motor import OpcionesTraduccion
 from ..proveedores import ErrorProveedor, crear_cliente, listar_modelos, obtener_proveedor, proveedores_disponibles
@@ -228,14 +228,15 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         return StreamingResponse(flujo(), media_type="text/event-stream")
 
     @app.post("/api/subir")
-    def subir(archivos: list[UploadFile] = File(...), opciones: str = Form("{}")):
+    def subir(archivos: list[UploadFile] = File(...), opciones: str = Form("{}"), confirmar: str = Form("1")):
+        """Por defecto los PDF quedan «pendientes de confirmar» (confirmar=0: a la cola directamente)."""
         opts = _opciones(json.loads(opciones or "{}"))
         anadidos = []
         for a in archivos:
             if not (a.filename or "").lower().endswith(".pdf"):
                 continue
             ruta = _guardar_subida(a, rutas.carpeta_biblioteca())
-            anadidos.append(gestor.anadir(ruta, opts).id)
+            anadidos.append(gestor.anadir(ruta, opts, confirmar=confirmar != "0").id)
         if not anadidos:
             raise HTTPException(400, N_("No se ha recibido ningún PDF."))
         return {"anadidos": anadidos}
@@ -247,7 +248,18 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         pdfs = recoger_pdfs(list(datos.get("rutas", [])), bool(datos.get("recursivo", False)))
         if not pdfs:
             raise HTTPException(400, N_("No se han encontrado PDFs en lo que has elegido."))
-        return {"anadidos": [gestor.anadir(p, opts).id for p in pdfs]}
+        confirmar = bool(datos.get("confirmar", True))
+        return {"anadidos": [gestor.anadir(p, opts, confirmar=confirmar).id for p in pdfs]}
+
+    @app.post("/api/trabajos/{id_trabajo}/confirmar")
+    def confirmar_trabajo(id_trabajo: str):
+        if not gestor.confirmar([id_trabajo]):
+            raise HTTPException(409, N_("Ese trabajo ya no está pendiente de confirmar."))
+        return {"ok": True}
+
+    @app.post("/api/cola/confirmar-todo")
+    def confirmar_todo():
+        return {"confirmados": gestor.confirmar()}
 
     @app.get("/api/explorar")
     def explorar(ruta: str = ""):
@@ -398,7 +410,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
                 mensaje = N_("La clave no es válida. Comprueba que la has copiado entera y que está activa.")
             return JSONResponse({"ok": False, "mensaje": mensaje}, status_code=400)
         donde = credenciales.guardar(prov.info.id, clave)
-        return {"ok": True, "donde": donde, "modelos": modelos, "recomendado": prov.info.modelo_recomendado}
+        return {"ok": True, "donde": donde, "modelos": modelos, "recomendado": prov.elegir_ligero(modelos) or prov.info.modelo_recomendado}
 
     @app.delete("/api/proveedores/{id_proveedor}/clave")
     def borrar_clave(id_proveedor: str):
@@ -410,7 +422,8 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     def modelos(id_proveedor: str):
         prov = _proveedor_o_404(id_proveedor)
         try:
-            return {"modelos": listar_modelos(prov.info.id), "recomendado": prov.info.modelo_recomendado}
+            modelos = listar_modelos(prov.info.id)
+            return {"modelos": modelos, "recomendado": prov.elegir_ligero(modelos) or prov.info.modelo_recomendado}
         except ErrorProveedor as exc:
             return JSONResponse({"modelos": list(prov.info.modelos_sugeridos), "mensaje": exc.mensaje_usuario}, status_code=200)
 
@@ -441,6 +454,16 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         if not gestor.reanudar_ahora(id_trabajo):
             raise HTTPException(409, N_("Ese trabajo no está esperando cuota."))
         return {"ok": True}
+
+    @app.post("/api/trabajos/{id_trabajo}/auto-reanudar")
+    async def auto_reanudar(id_trabajo: str, request: Request):
+        if not gestor.fijar_auto_reanudar(id_trabajo, bool((await request.json()).get("activo", True))):
+            raise HTTPException(404, N_("No se encuentra ese trabajo."))
+        return {"ok": True}
+
+    @app.get("/api/consumo")
+    def ver_consumo():
+        return consumo.resumen()
 
     @app.post("/api/trabajos/{id_trabajo}/mover")
     async def mover(id_trabajo: str, request: Request):

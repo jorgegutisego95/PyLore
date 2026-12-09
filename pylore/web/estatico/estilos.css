@@ -211,15 +211,34 @@ dialog.vista[open] { display: flex; }
 .vista-barra { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; padding: .6rem 1rem; border-bottom: 1px solid var(--borde); background: var(--tarjeta); }
 .vista-nombre { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vista-controles { display: flex; gap: .4rem; align-items: center; margin-left: auto; flex-wrap: wrap; }
-.vista-cuerpo { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--borde); min-height: 0; }
-.vista-cuerpo[data-modo="original"], .vista-cuerpo[data-modo="traducido"] { grid-template-columns: 1fr; }
-.vista-lado { margin: 0; overflow: auto; background: var(--fondo); padding: .8rem; text-align: center; }
-.vista-lado figcaption { position: sticky; top: 0; font-size: .8rem; color: var(--tenue); margin-bottom: .4rem; background: var(--fondo); }
-.vista-lado img { max-width: none; box-shadow: 0 2px 12px rgba(0,0,0,.18); background: #fff; }
-.vista-pendiente { margin-top: 30vh; color: var(--tenue); }
+/* Rótulos fijos bajo la barra; debajo, una sola zona de desplazamiento con una fila por página. */
+.vista-rotulos { display: grid; grid-template-columns: 1fr 1fr; background: var(--tarjeta); border-bottom: 1px solid var(--borde);
+  font-size: .8rem; color: var(--tenue); text-align: center; padding: .25rem 0; }
+.vista-cuerpo { flex: 1; min-height: 0; overflow: auto; background: var(--borde); }
+.vista-fila { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; position: relative; }
+.vista-celda { background: var(--fondo); padding: .8rem; text-align: center; overflow-x: auto; }
+.vista-celda img { width: var(--ancho-pagina, 900px); max-width: none; aspect-ratio: auto 612 / 792; box-shadow: 0 2px 12px rgba(0,0,0,.18); background: #fff; }
+.vista-numero { position: absolute; left: .5rem; top: .4rem; font-size: .75rem; color: var(--tenue); }
+.vista-cuerpo[data-modo="original"] .vista-fila, .vista-cuerpo[data-modo="traducido"] .vista-fila,
+.vista-rotulos[data-modo="original"], .vista-rotulos[data-modo="traducido"] { grid-template-columns: 1fr; }
+.vista-cuerpo[data-modo="original"] [data-lado="traducido"], .vista-cuerpo[data-modo="traducido"] [data-lado="original"],
+.vista-rotulos[data-modo="original"] [data-lado="traducido"], .vista-rotulos[data-modo="traducido"] [data-lado="original"] { display: none; }
+.vista-pendiente { padding: 30vh 1rem; color: var(--tenue); }
 .lista-respaldo li.tenue { list-style: none; margin-left: -1.4rem; border: 0; }
 
 /* Selector de idioma de la interfaz (cabecera) */
 .selector-idioma { font: inherit; font-size: .85rem; height: 2.2rem; padding: 0 .4rem; border: 1px solid var(--borde);
   background: var(--tarjeta); color: var(--texto); border-radius: 8px; cursor: pointer; }
 .selector-idioma:hover { border-color: var(--primario); }
+
+/* Consumo de la API (Ajustes y tarjeta de cuota agotada) */
+.tabla-consumo { width: 100%; border-collapse: collapse; font-size: .85rem; margin: .4rem 0; }
+.tabla-consumo th, .tabla-consumo td { text-align: right; padding: .25rem .4rem; border-bottom: 1px solid var(--borde); }
+.tabla-consumo th:first-child, .tabla-consumo td:first-child { text-align: left; }
+.trabajo-cuota { margin: .6rem 0; padding: .6rem .8rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--fondo); }
+
+/* Trabajo pendiente de confirmar y resaltado al añadir */
+.trabajo.preparado { border-style: dashed; border-color: var(--primario); }
+.insignia.preparado { background: var(--primario); color: #fff; }
+@keyframes resaltar { 0%, 100% { box-shadow: none; } 30% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--primario) 45%, transparent); } }
+.trabajo.recien-anadido { animation: resaltar 1.6s ease-in-out 2; }

@@ -64,7 +64,7 @@ def textos_html() -> set[str]:
 _RUIDO = {"(prefers-color-scheme: dark)", "ArrowLeft", "ArrowRight", "Content-Type", "DELETE", "Enter", "GET", "POST", "PUT",
           "Notification", "SCRIPT", "STYLE", "PyLore", "use strict", "boton enlace", "boton peligro", "boton secundario",
           "botonera compacta", "estado-conexion mal", "estado-conexion ok", "nota error", "nota info", "nota ok",
-          "tarjeta estrecha", "tarjeta-proveedor opcion", "tenue pequeno"}
+          "tarjeta estrecha", "tarjeta-proveedor opcion", "tenue pequeno", "recien-anadido", "0px 0px -70% 0px"}
 _RE_LLAMADA_T = re.compile(r"""\btx?\(\s*"((?:[^"\\]|\\.)*)\"""")
 _RE_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _NO_UI = re.compile(r"^(#|\.|/|\[|input\[|pylore-|application/|text/|image/|X-|[a-z_]+$|[a-z-]+$)|\$\{|=>|=")

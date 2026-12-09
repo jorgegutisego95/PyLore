@@ -1,7 +1,7 @@
 @echo off
-rem PyLore - compila el instalador de Windows desde cero (doble clic). Borra los restos de
-rem compilaciones anteriores y deja en dist\ solo PyLore-<version>-Setup.exe.
-rem Necesita Inno Setup 6 (https://jrsoftware.org/isinfo.php). Opciones: empaquetado\compilar.py --help
+rem PyLore - compila la version portatil de Windows desde cero (doble clic). Borra los restos de
+rem compilaciones anteriores y deja en dist\ solo PyLore-<version>-Windows-x64.zip.
+rem Opciones: empaquetado\compilar.py --help
 setlocal
 chcp 65001 >nul
 cd /d "%~dp0"

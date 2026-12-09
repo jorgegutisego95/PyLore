@@ -154,6 +154,12 @@ class InfoProveedor:
     pista_clave: str = ""  # cómo empieza una clave válida (solo orientativo)
     ayuda: str = ""
     extra: dict = field(default_factory=dict)
+    # Modelo ligero: el más barato/rápido, el que se usa por defecto y como respaldo automático.
+    # `patrones_ligero`: trozos de nombre que lo identifican en la lista real de modelos, por
+    # preferencia; `modelo_ligero`: reserva conocida si no se puede consultar la lista.
+    patrones_ligero: tuple[str, ...] = ()
+    modelo_ligero: str = ""
+    plan_gratuito: bool = False  # ¿tiene la API un plan gratuito? (hoy solo Gemini)
 
 
 class Proveedor(abc.ABC):
@@ -178,6 +184,20 @@ class Proveedor(abc.ABC):
     @abc.abstractmethod
     def listar_modelos(self, credenciales: Credenciales) -> list[str]:
         """Modelos de texto disponibles para esa clave (consultados a la API del proveedor)."""
+
+    def elegir_ligero(self, modelos: list[str]) -> str:
+        """El modelo ligero de una lista real: el primer patrón que encaje y, dentro de él, la versión
+        más alta (gemini-3.5-flash-lite antes que gemini-2.5-flash-lite). Si nada encaja, la reserva."""
+        import re
+
+        def version(nombre: str) -> tuple:
+            return tuple(int(n) for n in re.findall(r"\d+", nombre))
+
+        for patron in self.info.patrones_ligero:
+            candidatos = [m for m in modelos if patron in m.lower() and "preview" not in m.lower()]
+            if candidatos:
+                return max(candidatos, key=lambda m: (version(m), -len(m)))
+        return self.info.modelo_ligero
 
     def nivel_admitido(self, nivel: str | None) -> str | None:
         """Ajusta el nivel de razonamiento a los que admite el proveedor."""
@@ -204,6 +224,8 @@ class Proveedor(abc.ABC):
             "pista_clave": self.info.pista_clave,
             "modelos_sugeridos": list(self.info.modelos_sugeridos),
             "modelo_recomendado": self.info.modelo_recomendado,
+            "modelo_ligero": self.info.modelo_ligero,
+            "plan_gratuito": self.info.plan_gratuito,
             "niveles": list(self.info.niveles_razonamiento),
             "ayuda": self.info.ayuda,
         }

@@ -1,5 +1,29 @@
 # Registro de cambios
 
+PyLore aún no tiene una versión definitiva: a partir de aquí se numera 0.x. Las versiones publicadas
+antes como 2.x se retiran de GitHub.
+
+## [0.3.0] — sin publicar
+### Añadido
+- **Contador de consumo real**: peticiones (correctas y con error) y tokens de entrada, razonamiento
+  y salida, por día y modelo (`datos/consumo.json`), en Ajustes → «Consumo de hoy» y en directo en
+  cada trabajo.
+- **Cuota agotada**: el trabajo muestra lo gastado hoy por modelo, la cuenta atrás hasta que se
+  renueva y una casilla «Retomar automáticamente» (si se desmarca, espera a «Reanudar ahora»).
+- **Confirmar antes de traducir**: lo que se añade queda «Pendiente de confirmar» con un resumen
+  (idioma, páginas, peticiones estimadas, modelo) y los botones «▶ Traducir» / «▶ Traducir todo»; la
+  tarjeta nueva se resalta.
+- **Visor con desplazamiento continuo**: todas las páginas en filas (original | traducción) con la
+  rueda del ratón; los rótulos quedan fijos arriba.
+- Asistente de clave: botón «📋 Pegar», comprobación automática al pegar y aviso de qué proveedores
+  tienen plan gratuito (hoy, solo Gemini).
+
+### Cambiado
+- **Modelo ligero por defecto** (`gemini-3.5-flash-lite`, 500 peticiones gratis al día) y, si el
+  principal agota su cuota, la traducción sigue sola con el modelo ligero del mismo proveedor.
+- **Windows portátil**: un `.zip` (`PyLore-x.y.z-Windows-x64.zip`) en lugar del instalador; los
+  datos siguen en la carpeta del usuario.
+
 ## [2.2.2] — 2026-12-09
 Primera publicación con los cambios de 2.2.1, que no llegó a publicarse.
 

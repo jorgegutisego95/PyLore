@@ -52,6 +52,22 @@ def crear_cliente(identificador: str, modelo: str, nivel_razonamiento: str | Non
     return proveedor.crear_cliente(credenciales, modelo, nivel_razonamiento, timeout_s)
 
 
+_LIGEROS: dict[str, str] = {}
+
+
+def modelo_ligero(identificador: str) -> str:
+    """Modelo ligero del proveedor, elegido de su lista real de modelos (se consulta una vez por
+    sesión); si la lista no se puede consultar, la reserva conocida ("" si no hay)."""
+    if identificador not in _LIGEROS:
+        proveedor = obtener_proveedor(identificador)
+        try:
+            modelos = listar_modelos(identificador)
+        except Exception:  # noqa: BLE001 - sin red o sin clave: la reserva conocida
+            modelos = []
+        _LIGEROS[identificador] = proveedor.elegir_ligero(modelos)
+    return _LIGEROS[identificador]
+
+
 def listar_modelos(identificador: str) -> list[str]:
     proveedor = obtener_proveedor(identificador)
     credenciales = proveedor.obtener_credenciales()
@@ -75,6 +91,7 @@ __all__ = [
     "RespuestaLLM",
     "crear_cliente",
     "listar_modelos",
+    "modelo_ligero",
     "obtener_proveedor",
     "proveedores_disponibles",
 ]
