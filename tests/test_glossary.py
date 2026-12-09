@@ -68,3 +68,20 @@ def test_glosario_por_idioma_de_destino(tmp_path):
     assert a_glosario_babeldoc(entradas, "es").get_active_entries_for_text(texto) == [("hit points", "puntos de golpe")]
     assert a_glosario_babeldoc(entradas, "pt-PT").get_active_entries_for_text(texto) == [("hit points", "pontos de vida")]
     assert a_glosario_babeldoc(entradas, "ja") is None
+
+
+def test_sugerir_terminos_descarta_fichas_creditos_y_marcas_de_tienda(fabrica_pdf):
+    from pylore.glossary import sugerir_terminos
+
+    pagina = (
+        "The priests of Mordiggian wait in Lankhmar. Pilgrims of Mordiggian come to Lankhmar by night, "
+        "and the cult of Mordiggian grows. Will McAusland drew the maps; ask Will McAusland. Many thanks to Will McAusland.\n"
+        "Death Cultist (4): Init +1; Atk claw +0 melee; AC 12; Act 1d20; SV Fort +1, Ref +1, Will +0.\n"
+        "Writer: Ana Gil. Editor: Ana Gil. This product is Open Game Content under the Open Game License. "
+        "Wizards of the Coast, Inc. Copyright Goodman Games.\n"
+        "Lucia Perez (Order #53616427)\n"
+    )
+    nombres = {t["original"] for t in sugerir_terminos(fabrica_pdf("ficha.pdf", [pagina] * 4))}
+    assert {"Mordiggian", "Lankhmar", "Will McAusland"} <= nombres
+    assert not nombres & {"Atk", "Act", "Fort", "Ref", "Init", "Open Game Content", "Open Game License", "Inc", "Writer", "Editor"}
+    assert not any("Lucia" in n or "Perez" in n for n in nombres)  # el comprador del PDF no es un término

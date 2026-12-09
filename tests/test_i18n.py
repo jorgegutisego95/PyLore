@@ -140,3 +140,18 @@ def test_servidor_en_ingles(carpeta_app):
     r = c.post("/api/trabajos/no-existe/cancelar", headers=cab)
     assert r.json()["detail"] in ("That job cannot be found.", "That job can no longer be cancelled.")
     assert c.put("/api/ajustes", headers=cab, json={"idioma_interfaz": "klingon"}).json()["detail"] == "Invalid interface language."
+
+
+def test_app_js_no_usa_t_cuando_t_es_un_trabajo():
+    """En las funciones cuyo parámetro se llama `t` (un trabajo), `t("…")` no traduce: hay que usar tx()."""
+    import re
+
+    codigo = (RAIZ / "pylore" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    errores = []
+    for m in re.finditer(r"function\s+(\w+)\s*\(([^)]*)\)\s*\{", codigo):
+        if "t" not in [p.split("=")[0].strip() for p in m.group(2).split(",")]:
+            continue
+        cuerpo = codigo[m.end():codigo.find("\n}\n", m.end())]
+        for uso in re.finditer(r"(?<![\w.])t\(", cuerpo):
+            errores.append(f"{m.group(1)}: línea {codigo[:m.end()].count(chr(10)) + 1 + cuerpo[:uso.start()].count(chr(10))}")
+    assert not errores, errores

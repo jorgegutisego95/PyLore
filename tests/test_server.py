@@ -303,3 +303,15 @@ def test_retraducir_una_pagina_la_sustituye(cliente, fabrica_pdf, monkeypatch):
     with pymupdf.open(original.mono) as doc:
         assert [p.get_text().strip() for p in doc] == ["UNO viejo", "DOS bien", "TRES viejo"]
     assert not pieza.exists() and nuevo.mono == original.mono and "sustituida" in nuevo.mensaje
+
+
+def test_la_pagina_carga_todos_sus_recursos(cliente):
+    """Cada CSS, JS e icono que enlaza index.html se sirve (si no, la interfaz sale sin estilos)."""
+    import re
+
+    c, _ = cliente
+    html = c.get("/").text
+    enlaces = set(re.findall(r'(?:href|src)="(/[^"]+)"', html))
+    assert {"/static/styles.css", "/static/app.js", "/static/icon.svg"} <= enlaces
+    for enlace in enlaces:
+        assert c.get(enlace).status_code == 200, enlace

@@ -409,7 +409,7 @@ function botonesResultado(t) {
   if (t.mono) b.push(el("button", { class: "boton", onclick: () => guardarResultado(t.id, "mono") }, "⬇️ Guardar traducido"));
   if (t.bilingue) b.push(el("button", { class: "boton secundario", onclick: () => guardarResultado(t.id, "bilingue") }, "⬇️ Guardar bilingüe"));
   if (t.mono) b.push(el("button", { class: "boton secundario", onclick: () => api("POST", `/api/trabajos/${t.id}/abrir/mono`).catch((e) => avisar(e.message, "error")) }, "📖 Abrir PDF"));
-  if (t.mono) b.push(el("button", { class: "boton secundario", title: t("Libro electrónico con el texto traducido, para leerlo en el móvil o en un lector de libros (sin la maquetación del PDF)."), onclick: () => guardarResultado(t.id, "epub") }, "📚 EPUB"));
+  if (t.mono) b.push(el("button", { class: "boton secundario", title: tx("Libro electrónico con el texto traducido, para leerlo en el móvil o en un lector de libros (sin la maquetación del PDF)."), onclick: () => guardarResultado(t.id, "epub") }, "📚 EPUB"));
   b.push(el("button", { class: "boton secundario", onclick: () => abrirCarpetaSalida(t.id) }, "📂 Abrir carpeta"));
   return b;
 }
@@ -512,7 +512,7 @@ function pintarTrabajo(t) {
   if (t.estado === "esperando_cuota") acc.append(el("button", { class: "boton secundario", onclick: accion("POST", `/api/trabajos/${t.id}/reanudar`) }, "▶ Reanudar ahora"));
   if ([...ACTIVOS, "en_cola", "esperando_cuota"].includes(t.estado)) acc.append(el("button", { class: "boton peligro", onclick: () => cancelar(t) }, "✖ Cancelar"));
   if (t.estado === "terminado") acc.append(...botonesResultado(t));
-  if (["preparado", "en_cola", "terminado"].includes(t.estado)) acc.append(el("button", { class: "boton secundario", title: t("Busca nombres propios que se repiten (lugares, dioses…) para fijar su traducción en el glosario. No gasta cuota."), onclick: () => sugerirTerminos(t) }, "🔎 Términos"));
+  if (["preparado", "en_cola", "terminado"].includes(t.estado)) acc.append(el("button", { class: "boton secundario", title: tx("Busca nombres propios que se repiten (lugares, dioses…) para fijar su traducción en el glosario. No gasta cuota."), onclick: () => sugerirTerminos(t) }, "🔎 Términos"));
   if (["error", "cancelado"].includes(t.estado)) acc.append(el("button", { class: "boton", onclick: accion("POST", `/api/trabajos/${t.id}/reintentar`) }, "↻ Reintentar"));
   if (t.verificacion) {
     const abierta = verificacionesAbiertas.has(t.id);

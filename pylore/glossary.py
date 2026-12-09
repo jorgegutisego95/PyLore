@@ -94,7 +94,7 @@ def a_glosario_babeldoc(entradas: list[EntradaGlosario], lang_out: str = i18n.DE
 
 
 # --- Términos del manual (sugerencias para el glosario, sin gastar cuota) ---------------------
-_PALABRA = r"[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'’]+(?:-[A-Za-zÀ-ÿ'’]+)*"
+_PALABRA = r"[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'’]+(?:[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'’]+)?(?:-[A-Za-zÀ-ÿ'’]+)*"  # también «McAusland»
 _RE_NOMBRE = re.compile(rf"(?<![\w'’-]){_PALABRA}(?:\s+(?:(?:of|the|de|del|la|el|von|van)\s+){{0,2}}{_PALABRA}){{0,3}}")
 # Palabras que empiezan con mayúscula por estar al principio de una frase o ser de uso general.
 _COMUNES = {
@@ -105,6 +105,20 @@ _COMUNES = {
     "page", "table", "chapter", "figure", "appendix", "note", "example", "see", "one", "two", "three", "four",
     "five", "six", "seven", "eight", "nine", "ten", "first", "second", "third", "level", "roll", "result",
 }
+
+
+# Marca de agua de las tiendas de PDF con el nombre del comprador («Ana Pérez (Order #123456)»):
+# es un dato personal y no un término del manual.
+_RE_MARCA_TIENDA = re.compile(r"[^\n]{0,80}\((?:Order|Pedido)\s*#\s*\d+\)", re.IGNORECASE)
+_LEGALES = {"license", "licence", "licensed", "copyright", "trademark", "trademarks", "ogl", "inc", "ltd", "llc",
+            "writer", "writers", "editor", "editors", "contributor", "contributors", "artist", "artists", "layout",
+            "publisher", "playtesters", "proofreader", "cartographer", "illustrator"}  # créditos y avisos legales
+_LEGALES_FRASES = {"open game content", "product identity", "open game license", "all rights reserved"}
+
+
+def _es_texto_legal(termino: str) -> bool:
+    bajo = termino.lower()
+    return bajo in _LEGALES_FRASES or any(p in _LEGALES for p in bajo.split())
 
 
 def sugerir_terminos(pdf: Path, paginas: list[int] | None = None, conocidos: Iterable[str] = (), maximo: int = 80) -> list[dict]:
@@ -118,11 +132,12 @@ def sugerir_terminos(pdf: Path, paginas: list[int] | None = None, conocidos: Ite
     textos = []
     with pymupdf.open(pdf) as doc:
         for n in (paginas or range(1, doc.page_count + 1))[:400]:
-            textos.append(doc[n - 1].get_text())
+            textos.append(_RE_MARCA_TIENDA.sub(" ", doc[n - 1].get_text()))
     texto = re.sub(r"-\n(?=[a-z])", "", "\n".join(textos))
     texto = re.sub(r"\s+", " ", texto)
     total: Counter[str] = Counter()
     en_medio: Counter[str] = Counter()
+    estadistica: Counter[str] = Counter()
     contexto: dict[str, str] = {}
     corrientes = set(re.findall(r"(?<![\w'’-])[a-zß-öø-ÿ]+", texto))  # palabras que se usan en minúscula
     for m in _RE_NOMBRE.finditer(texto):
@@ -146,6 +161,9 @@ def sugerir_terminos(pdf: Path, paginas: list[int] | None = None, conocidos: Ite
         if len(termino) < 3 or termino.lower() in _COMUNES:
             continue
         total[termino] += 1
+        siguiente = texto[m.end():m.end() + 3].lstrip()[:1]
+        if (siguiente and (siguiente.isdigit() or siguiente in "+-−–")) or previo.endswith(";"):
+            estadistica[termino] += 1  # «Fort +1», «; Atk claw…»: abreviaturas de una ficha de estadísticas
         if not al_inicio:
             en_medio[termino] += 1
         contexto.setdefault(termino, texto[max(0, m.start() - 60):m.end() + 60].strip())
@@ -153,6 +171,8 @@ def sugerir_terminos(pdf: Path, paginas: list[int] | None = None, conocidos: Ite
     salida = []
     for termino, veces in total.most_common():
         if veces < 3 or en_medio[termino] < 2 or termino.lower() in vistos:
+            continue
+        if estadistica[termino] >= veces * 0.4 or _es_texto_legal(termino):
             continue
         minusculas = len(re.findall(rf"(?<![\w-]){re.escape(termino.lower())}(?![\w-])", texto))
         if minusculas > veces * 0.3:

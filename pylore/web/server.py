@@ -161,7 +161,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         return JSONResponse({"detail": tr("Ha ocurrido un error inesperado. Los detalles están en el registro.")}, status_code=500)
 
     estaticos = system.recurso("web", "static")
-    app.mount("/estatico", StaticFiles(directory=str(estaticos)), name="static")
+    app.mount("/static", StaticFiles(directory=str(estaticos)), name="static")
 
     @app.get("/")
     def inicio():
