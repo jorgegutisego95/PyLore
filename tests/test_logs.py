@@ -26,3 +26,53 @@ def test_el_registro_no_escribe_la_clave(tmp_path):
     contenido = ruta.read_text(encoding="utf-8")
     assert CLAVE not in contenido
     assert contenido.count("«clave oculta»") >= 2
+
+
+def test_beta_se_lee_del_numero_de_version():
+    for v in ("0.3.0-beta.3", "1.0.0b2", "1.0.0rc1", "2.0.0.dev1", "0.4.0-alpha"):
+        assert logs.es_beta(v), v
+    for v in ("1.0.0", "0.4.0", "10.2.3"):
+        assert not logs.es_beta(v), v
+
+
+def _niveles(tmp_path, version):
+    ruta = tmp_path / f"{version}.log"
+    logs.configurar_registro(ruta, version=version)
+    logging.getLogger("pylore.test").debug("detalle fino")
+    logging.getLogger("pylore.test").info("algo normal")
+    for h in logging.getLogger().handlers:
+        h.flush()
+    return ruta.read_text(encoding="utf-8")
+
+
+def test_registro_exhaustivo_solo_en_beta(tmp_path):
+    beta, estable = _niveles(tmp_path, "0.4.0-beta.1"), _niveles(tmp_path, "0.4.0")
+    assert "detalle fino" in beta and "exhaustivo" in beta
+    assert "detalle fino" not in estable and "algo normal" in estable
+
+
+def test_diagnostico_sin_claves_ni_datos_personales(tmp_path, monkeypatch):
+    import json
+    import zipfile
+    from pathlib import Path
+
+    casa = tmp_path / "home" / "anagarcia"
+    casa.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: casa)
+    monkeypatch.setenv("USER", "anagarcia")
+    monkeypatch.setenv("USERNAME", "anagarcia")
+    registro = tmp_path / "pylore.log"
+    registro.write_text(f"Abriendo {casa}/Documentos/manual.pdf con key={CLAVE} para ana.garcia@ejemplo.com\n"
+                        "La usuaria anagarcia pulsó traducir\n", encoding="utf-8")
+    ajustes = {"proveedor": "gemini", "modelo": "gemini-x", "api_key": CLAVE, "carpeta_salida": f"{casa}/PyLore"}
+    zip_ = logs.crear_diagnostico(tmp_path / "d.zip", registro, ajustes, {"dia": "2026-12-10"},
+                                  [{"estado": "terminado", "nombre": "secreto.pdf", "pdf": f"{casa}/secreto.pdf"}], "0.4.0")
+    with zipfile.ZipFile(zip_) as z:
+        nombres = set(z.namelist())
+        todo = "\n".join(z.read(n).decode("utf-8") for n in nombres)
+        info = json.loads(z.read("version.json"))
+    assert {"version.json", "ajustes.json", "uso.json", "trabajos.json", "pylore.log"} <= nombres
+    assert info["pylore"] == "0.4.0" and info["sistema"] and info["python"]
+    assert CLAVE not in todo and "anagarcia" not in todo and "ana.garcia@ejemplo.com" not in todo
+    assert "secreto.pdf" not in todo  # los trabajos se resumen sin nombres de archivo
+    assert "~/Documentos/manual.pdf" in todo and "gemini-x" in todo

@@ -151,11 +151,14 @@ class ProveedorGeminiApiKey(Proveedor):
         id="gemini",
         nombre="Google Gemini",
         tipos_credencial=(TipoCredencial.API_KEY,),
-        modelos_sugeridos=("gemini-4-hydrogen", "gemini-4-neon", "gemini-3.5-flash", "gemini-3.5-flash-lite"),
+        # Modelos gratuitos según la página oficial de precios (aistudio.google.com/docs/pricing,
+        # consultada el 2026-12-10): 3.8 Flash, 3.6 Flash, 4 Hydrogen y 3.5 Flash-Lite, entre otros.
+        modelos_sugeridos=("gemini-3.8-flash", "gemini-3.6-flash", "gemini-4-hydrogen", "gemini-3.5-flash-lite"),
         niveles_razonamiento=("low", "medium", "high", "xhigh"),
-        modelo_recomendado="gemini-3.5-flash-lite",
+        modelo_recomendado="gemini-3.8-flash",
         modelo_ligero="gemini-3.5-flash-lite",
-        patrones_ligero=("flash-lite", "flash"),
+        # Solo «flash-lite»: antes, si no encontraba uno, el «ligero» acababa siendo un «flash».
+        patrones_ligero=("flash-lite",),
         plan_gratuito=True,
         url_claves="https://aistudio.google.com/apikey",
         pista_clave=N_("Empieza por «AIza…»"),

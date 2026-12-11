@@ -21,9 +21,12 @@ from .i18n import N_, tr
 log = logging.getLogger(__name__)
 
 NIVELES_RAZONAMIENTO = ("low", "medium", "high", "xhigh")
-# Por defecto, el modelo ligero de Gemini: es el único con plan gratuito de API que da para un manual
-# entero (500 peticiones al día, medido). Los modelos mejores se eligen en Ajustes.
-MODELO_POR_DEFECTO = "gemini-3.5-flash-lite"
+# Por defecto, el mejor modelo de Gemini con plan gratuito (página oficial de precios, consultada el
+# 2026-12-10). Cada modelo tiene su propia cuota diaria: cuando se agota, la traducción sigue con el
+# respaldo (otro Flash gratuito) y, al final, con el ligero (Flash-Lite, 500 peticiones al día, medido).
+MODELO_POR_DEFECTO = "gemini-3.8-flash"
+RESPALDO_POR_DEFECTO = ({"proveedor": "gemini", "modelo": "gemini-3.6-flash", "nivel": "low"},)
+_MODELOS_ANTIGUOS = ("gemini-3.5-flash-lite", "gemini-3.5-flash")  # los de antes por defecto (versión 2)
 # Traducir no necesita razonar mucho: con «medium», gemini-4-hydrogen gastaba en razonamiento
 # el 51 % de los tokens de una traducción (medido). «low» basta para una traducción fiel.
 NIVEL_POR_DEFECTO = "low"
@@ -40,7 +43,7 @@ class Ajustes:
     nivel_razonamiento: str = NIVEL_POR_DEFECTO
     # Modelos de respaldo, en orden: si el principal agota su cuota (o su clave falla), la
     # traducción sigue con el siguiente sin perder nada. [{"proveedor", "modelo", "nivel"}]
-    respaldo: list[dict] = field(default_factory=list)
+    respaldo: list[dict] = field(default_factory=lambda: [dict(e) for e in RESPALDO_POR_DEFECTO])
     # Si se agotan todos: "esperar" (pausa y continúa sola cuando se renueve la cuota)
     # o "detener" (marca el trabajo con error; se puede reintentar luego).
     al_agotar_cuota: str = "esperar"
@@ -70,7 +73,7 @@ class Ajustes:
     # Idioma de la interfaz: "auto" (el del sistema), "es" o "en".
     idioma_interfaz: str = "auto"
     # Versión del formato de los ajustes guardados (para actualizar valores por defecto antiguos).
-    version: int = 2
+    version: int = 3
 
     def cadena(self, ligero: str = "") -> list[dict]:
         """Modelo principal seguido de los de respaldo (sin duplicados) y, si `respaldo_ligero` está
@@ -157,6 +160,15 @@ def cargar_ajustes(carpeta: Path | None = None) -> Ajustes:
                 if guardados.get("lotes_por_peticion") == 8:
                     guardados["lotes_por_peticion"] = 12
                 guardados["version"] = 2
+            if int(guardados.get("version", 1)) < 3:
+                # Versión 2: Flash-Lite (o 3.5 Flash) por defecto. Pasa al mejor Flash gratuito con otro de
+                # respaldo; Flash-Lite sigue al final de la cadena como modelo ligero.
+                if guardados.get("proveedor", "gemini") == "gemini" and guardados.get("modelo", MODELO_POR_DEFECTO) in _MODELOS_ANTIGUOS:
+                    guardados["modelo"] = MODELO_POR_DEFECTO
+                    respaldo = [e for e in guardados.get("respaldo") or [] if isinstance(e, dict)
+                                and not (e.get("proveedor") == "gemini" and e.get("modelo") in (*_MODELOS_ANTIGUOS, MODELO_POR_DEFECTO))]
+                    guardados["respaldo"] = respaldo or [dict(e) for e in RESPALDO_POR_DEFECTO]
+                guardados["version"] = 3
             nombres = {f.name for f in fields(Ajustes)}
             for clave, valor in guardados.items():
                 if clave in nombres:

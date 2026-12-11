@@ -214,10 +214,22 @@ dialog.vista[open] { display: flex; }
 /* Rótulos fijos bajo la barra; debajo, una sola zona de desplazamiento con una fila por página. */
 .vista-rotulos { display: grid; grid-template-columns: 1fr 1fr; background: var(--tarjeta); border-bottom: 1px solid var(--borde);
   font-size: .8rem; color: var(--tenue); text-align: center; padding: .25rem 0; }
+.vista-contenido { flex: 1; min-height: 0; display: flex; }
+.vista-columna { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .vista-cuerpo { flex: 1; min-height: 0; overflow: auto; background: var(--borde); }
 .vista-fila { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; position: relative; }
 .vista-celda { background: var(--fondo); padding: .8rem; text-align: center; overflow-x: auto; }
-.vista-celda img { width: var(--ancho-pagina, 900px); max-width: none; aspect-ratio: auto 612 / 792; box-shadow: 0 2px 12px rgba(0,0,0,.18); background: #fff; }
+.vista-celda img { width: var(--ancho-pagina, 900px); max-width: none; aspect-ratio: auto 612 / 792; box-shadow: 0 2px 12px rgba(0,0,0,.18); background: #fff;
+  display: block; user-select: none; -webkit-user-drag: none; }
+/* Página: imagen + capa de texto transparente (para seleccionar y copiar) + resaltes de la búsqueda. */
+.vista-hoja { position: relative; display: inline-block; text-align: left; vertical-align: top; }
+.capa-texto, .capa-resaltes { position: absolute; inset: 0; overflow: hidden; }
+.capa-resaltes { pointer-events: none; }
+.capa-texto span { position: absolute; color: transparent; white-space: pre; line-height: 1; overflow: hidden; cursor: text;
+  font-family: serif; transform-origin: 0 0; }
+.capa-texto span::selection { background: rgba(51, 144, 255, .35); color: transparent; }
+.resalte { position: absolute; background: rgba(255, 196, 0, .35); border-radius: 2px; mix-blend-mode: multiply; }
+.resalte.actual { background: rgba(51, 144, 255, .45); outline: 2px solid rgba(51, 144, 255, .9); }
 .vista-cuerpo[data-modo="original"] .vista-fila, .vista-cuerpo[data-modo="traducido"] .vista-fila,
 .vista-rotulos[data-modo="original"], .vista-rotulos[data-modo="traducido"] { grid-template-columns: 1fr; }
 .vista-cuerpo[data-modo="original"] [data-lado="traducido"], .vista-cuerpo[data-modo="traducido"] [data-lado="original"],
@@ -255,20 +267,35 @@ dialog.vista[open] { display: flex; }
 .barra-dia span { display: block; width: 100%; max-width: 14px; margin: 0 auto; background: var(--tenue); opacity: .55; border-radius: 4px 4px 0 0; }
 .barra-dia.actual span, .barra-dia:hover span, .barra-dia:focus span { background: var(--primario); opacity: 1; }
 
-/* Buscador del visor */
-.vista-busqueda { position: relative; }
-.vista-busqueda input { width: 15rem; }
-.vista-resultados { position: absolute; top: calc(100% + 4px); right: 0; z-index: 5; width: min(34rem, 90vw); max-height: 60vh; overflow: auto;
-  background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 8px; box-shadow: var(--sombra); padding: .4rem; }
-.vista-resultado { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--borde);
-  padding: .4rem .3rem; color: var(--texto); cursor: pointer; font: inherit; }
+/* Buscador del visor: texto, «buscar en», anterior/siguiente; resultados en una columna a la derecha */
+.vista-busqueda { display: flex; align-items: center; gap: .3rem; }
+.vista-busqueda input { width: 13rem; }
+.vista-res-cuenta { min-width: 3.2rem; text-align: center; }
+.segmentado { display: inline-flex; border: 1px solid var(--borde); border-radius: 8px; overflow: hidden; }
+.segmentado label { display: flex; cursor: pointer; }
+.segmentado input { position: absolute; opacity: 0; pointer-events: none; }
+.segmentado span { padding: .3rem .6rem; font-size: .85rem; color: var(--tenue); }
+.segmentado input:checked + span { background: var(--primario); color: #fff; }
+.segmentado input:focus-visible + span { outline: 2px solid var(--primario); outline-offset: -2px; }
+.vista-zoom { min-width: 4.2rem; font-size: .85rem; }
+.vista-resultados { width: min(22rem, 35vw); border-left: 1px solid var(--borde); background: var(--tarjeta); overflow: auto; padding: .5rem; }
+.vista-resultados-titulo { padding: .2rem .3rem .5rem; }
+.vista-lista-resultados { list-style: none; margin: 0; padding: 0; }
+.vista-resultado { display: flex; flex-direction: column; gap: .15rem; width: 100%; text-align: left; background: none; border: 0;
+  border-bottom: 1px solid var(--borde); padding: .45rem .4rem; color: var(--texto); cursor: pointer; font: inherit; border-radius: 6px; }
 .vista-resultado:hover, .vista-resultado:focus { background: var(--primario-claro); }
+.vista-resultado.actual { background: var(--primario-claro); box-shadow: inset 3px 0 0 var(--primario); }
+.vista-resultado-donde { font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vista-resultado mark { background: rgba(255, 196, 0, .45); color: inherit; border-radius: 2px; }
 .vista-fila.destacada { animation: destacar 1.6s ease-out; }
 @keyframes destacar { from { box-shadow: inset 0 0 0 4px var(--primario); } to { box-shadow: inset 0 0 0 0 transparent; } }
 /* Glosario: términos sugeridos desde un PDF */
 .tabla-glosario tr.sugerido td { background: var(--aviso-claro); }
 
 /* Visor: retraducir una página */
-.vista-con-accion { position: relative; display: inline-block; }
-.vista-retraducir { position: absolute; top: .5rem; right: .5rem; opacity: 0; transition: opacity .15s; }
-.vista-con-accion:hover .vista-retraducir, .vista-retraducir:focus { opacity: 1; }
+.vista-retraducir { position: absolute; top: .5rem; right: .5rem; opacity: 0; transition: opacity .15s; z-index: 2; }
+.vista-hoja:hover .vista-retraducir, .vista-retraducir:focus { opacity: 1; }
+.vista-retraduciendo { position: absolute; left: 50%; top: 1rem; transform: translateX(-50%); z-index: 3; width: min(22rem, 80%);
+  display: flex; flex-direction: column; gap: .35rem; padding: .6rem .8rem; background: var(--tarjeta); border: 1px solid var(--borde);
+  border-radius: 8px; box-shadow: var(--sombra); text-align: center; }
+.vista-retraduciendo.error { border-color: var(--error, #c0392b); }

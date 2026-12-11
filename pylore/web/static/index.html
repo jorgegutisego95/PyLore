@@ -227,8 +227,9 @@
       <h3>Preguntas frecuentes</h3>
       <p><strong>Se ha agotado la cuota.</strong> PyLore pasa a tus modelos de respaldo y, si se agotan todos, espera a que se renueve y continúa solo. Nada de lo traducido se pierde ni se vuelve a pagar.</p>
       <p><strong>¿Cuánto cuesta?</strong> Cada trabajo muestra una estimación de peticiones antes de empezar. La API de cada proveedor se paga aparte de su suscripción de chat.</p>
-      <p><strong>Algo ha ido mal.</strong> Abre el registro técnico y adjúntalo al pedir ayuda.</p>
+      <p><strong>Algo ha ido mal.</strong> Pulsa <em>Exportar todo</em> y adjunta el archivo al pedir ayuda: lleva el registro técnico, los ajustes, la versión, el sistema y el consumo, sin tus claves ni datos personales.</p>
       <div class="botonera">
+        <button id="boton-diagnostico" class="boton secundario">Exportar todo</button>
         <button id="boton-registro" class="boton secundario">Abrir el registro técnico</button>
         <button id="boton-github" class="boton enlace">PyLore en GitHub</button>
       </div>
@@ -304,9 +305,16 @@
     <strong id="vista-nombre" class="vista-nombre" translate="no"></strong>
     <span id="vista-progreso" class="tenue pequeno"></span>
     <div class="vista-controles">
-      <div class="vista-busqueda">
-        <input id="vista-buscar" type="search" placeholder="Buscar en el documento…" aria-label="Buscar en el original y en la traducción" title="Busca en el original y en la traducción (Intro)">
-        <div id="vista-resultados" class="vista-resultados oculto" role="listbox" aria-label="Resultados de la búsqueda"></div>
+      <div class="vista-busqueda" role="search">
+        <input id="vista-buscar" type="search" placeholder="Buscar en el documento…" aria-label="Texto a buscar"
+               title="Intro: buscar o ir al siguiente resultado · Mayús+Intro: anterior · Esc: cerrar la búsqueda">
+        <div class="segmentado" role="radiogroup" aria-label="Buscar en">
+          <label title="Buscar en el original"><input type="radio" name="vista-buscar-en" value="original" checked><span>Original</span></label>
+          <label title="Buscar en la traducción"><input type="radio" name="vista-buscar-en" value="traduccion"><span>Traducción</span></label>
+        </div>
+        <button id="vista-res-anterior" class="boton-icono" title="Resultado anterior (Mayús+Intro)" aria-label="Resultado anterior" disabled>▲</button>
+        <span id="vista-res-cuenta" class="tenue pequeno vista-res-cuenta" aria-live="polite"></span>
+        <button id="vista-res-siguiente" class="boton-icono" title="Resultado siguiente (Intro)" aria-label="Resultado siguiente" disabled>▼</button>
       </div>
       <button id="vista-anterior" class="boton-icono" title="Página anterior (←)" aria-label="Página anterior">◀</button>
       <select id="vista-pagina" aria-label="Página"></select>
@@ -317,13 +325,22 @@
         <option value="traducido">Solo traducción</option>
         <option value="original">Solo original</option>
       </select>
-      <button id="vista-menos" class="boton-icono" title="Alejar" aria-label="Alejar">−</button>
-      <button id="vista-mas" class="boton-icono" title="Acercar" aria-label="Acercar">＋</button>
+      <button id="vista-menos" class="boton-icono" title="Alejar (Ctrl −)" aria-label="Alejar">−</button>
+      <button id="vista-zoom" class="boton-icono vista-zoom" title="Volver al 100 % (Ctrl 0)" aria-label="Volver al 100 %">100 %</button>
+      <button id="vista-mas" class="boton-icono" title="Acercar (Ctrl +)" aria-label="Acercar">＋</button>
       <button id="vista-cerrar" class="boton" title="Cerrar (Esc)">Cerrar</button>
     </div>
   </div>
-  <div id="vista-rotulos" class="vista-rotulos"><span data-lado="original">Original</span><span data-lado="traducido">Traducción</span></div>
-  <div id="vista-cuerpo" class="vista-cuerpo"></div>
+  <div class="vista-contenido">
+    <div class="vista-columna">
+      <div id="vista-rotulos" class="vista-rotulos"><span data-lado="original">Original</span><span data-lado="traducido">Traducción</span></div>
+      <div id="vista-cuerpo" class="vista-cuerpo"></div>
+    </div>
+    <aside id="vista-resultados" class="vista-resultados oculto" aria-label="Resultados de la búsqueda">
+      <div id="vista-resultados-titulo" class="vista-resultados-titulo tenue pequeno"></div>
+      <ol id="vista-lista-resultados" class="vista-lista-resultados"></ol>
+    </aside>
+  </div>
 </dialog>
 
 <template id="plantilla-trabajo">

@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -485,3 +486,69 @@ def verificar(
         paginas=metricas,
         avisos=avisos,
     )
+
+
+# ─── Visor: capa de texto y búsqueda ─────────────────────────────────────────────────────────────
+def palabras_pagina(ruta: Path, numero: int) -> dict:
+    """Palabras de una página con su posición (en puntos), para la capa de texto seleccionable del visor."""
+    with pymupdf.open(ruta) as doc:
+        if not 1 <= numero <= doc.page_count:
+            raise ValueError(N_("Esa página no existe."))
+        pag = doc[numero - 1]
+        palabras = [[round(w[0], 1), round(w[1], 1), round(w[2], 1), round(w[3], 1), w[4]]
+                    for w in pag.get_text("words")]
+        return {"ancho": round(pag.rect.width, 1), "alto": round(pag.rect.height, 1), "palabras": palabras}
+
+
+def _normal(texto: str) -> str:
+    """Minúsculas y sin tildes ni puntuación de los bordes («Fate,» → «fate»; «Destíno» → «destino»)."""
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFD", texto.lower()) if unicodedata.category(c) != "Mn")
+    return sin_tildes.strip(".,;:!?¡¿()[]{}«»\"'“”‘’…—–-*")
+
+
+def _seccion(toc: list, pagina: int) -> str:
+    """Título de la última entrada del índice (marcadores) que empieza en o antes de `pagina`."""
+    actual = ""
+    for _nivel, titulo, p in toc:
+        if 0 < p <= pagina:
+            actual = titulo
+        elif p > pagina:
+            break
+    return actual
+
+
+def buscar_en_pdf(ruta: Path, consulta: str, paginas: list[int], toc: list | None = None, maximo: int = 500) -> list[dict]:
+    """Apariciones de `consulta` en las páginas dadas, en orden de lectura. Busca palabras completas (sin
+    distinguir mayúsculas ni tildes: «fate» no encuentra «Fatesworn»); cada aparición lleva sus recuadros
+    (para resaltarla), un extracto y la sección del manual donde está."""
+    claves = [_normal(t) for t in consulta.split() if _normal(t)]
+    if not claves:
+        return []
+    salida: list[dict] = []
+    with pymupdf.open(ruta) as doc:
+        toc = toc if toc is not None else doc.get_toc(simple=True)
+        for numero in paginas:
+            if not 1 <= numero <= doc.page_count:
+                continue
+            pag = doc[numero - 1]
+            palabras = pag.get_text("words")
+            normales = [_normal(w[4]) for w in palabras]
+            for i in range(len(palabras) - len(claves) + 1):
+                if normales[i:i + len(claves)] != claves:
+                    continue
+                grupo = palabras[i:i + len(claves)]
+                cajas: list[list[float]] = []
+                for w in grupo:  # un recuadro por línea (una búsqueda de varias palabras puede partirse)
+                    if cajas and abs(cajas[-1][1] - w[1]) < 2:
+                        cajas[-1][2] = max(cajas[-1][2], w[2])
+                    else:
+                        cajas.append([w[0], w[1], w[2], w[3]])
+                antes = " ".join(w[4] for w in palabras[max(0, i - 8):i])
+                despues = " ".join(w[4] for w in palabras[i + len(claves):i + len(claves) + 10])
+                salida.append({"pagina": numero, "cajas": [[round(v, 1) for v in c] for c in cajas],
+                               "ancho": round(pag.rect.width, 1), "alto": round(pag.rect.height, 1),
+                               "antes": antes, "texto": " ".join(w[4] for w in grupo), "despues": despues,
+                               "seccion": _seccion(toc, numero)})
+                if len(salida) >= maximo:
+                    return salida
+    return salida

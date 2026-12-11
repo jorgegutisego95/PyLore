@@ -66,6 +66,9 @@ def test_traduccion_y_recomposicion(pdf_con_capital, tmp_path):
 def test_primera_letra_y_guiones():
     assert cm._primera_letra("<i>Érase</i> una vez") == ("É", "<i>rase</i> una vez")
     assert cm._sin_tilde("É") == "E"
+    # Un signo de apertura no es la capital (traducción real de la pág. 3 de Lankhmar).
+    assert cm._primera_letra("¡Bienvenido al mundo!") == ("B", "ienvenido al mundo!")
+    assert cm._primera_letra("<i>¿Quién</i> sabe?") == ("Q", "<i>uién</i> sabe?")
     lineas = [{"spans": [{"text": "with the charac-", "font": "Times", "flags": 0}]},
               {"spans": [{"text": "ters awakening", "font": "Times", "flags": 0}]}]
     from pylore.engine import layout

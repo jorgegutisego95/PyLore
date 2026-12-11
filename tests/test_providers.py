@@ -95,6 +95,11 @@ def test_eleccion_del_modelo_ligero():
     assert gemini.elegir_ligero(["gemini-4-hydrogen", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite",
                                  "gemini-3.6-flash-lite-preview"]) == "gemini-3.5-flash-lite"
     assert gemini.elegir_ligero([]) == "gemini-3.5-flash-lite"  # reserva conocida
+    # Sin ningún «flash-lite» estable no se elige un «flash»: se usa la reserva conocida.
+    assert gemini.elegir_ligero(["gemini-3.8-flash", "gemini-3.6-flash"]) == "gemini-3.5-flash-lite"
+    # Al configurar se propone el mejor modelo gratuito, no el ligero.
+    assert gemini.recomendar(["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-carbon"]) == "gemini-3.8-flash"
+    assert gemini.recomendar(["gemini-3.5-flash-lite"]) == "gemini-3.5-flash-lite"
     assert obtener_proveedor("anthropic").elegir_ligero(["claude-opus-5-5", "claude-haiku-5-5"]) == "claude-haiku-5-5"
     assert obtener_proveedor("openai").elegir_ligero(["modelo-grande", "modelo-mini", "modelo-nano"]) == "modelo-nano"
     assert obtener_proveedor("openai").elegir_ligero([]) == ""  # sin reserva fija

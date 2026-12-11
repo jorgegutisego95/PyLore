@@ -8,6 +8,7 @@ idioma coincide con el de destino (se compara el idioma base: `pt` vale para `pt
 from __future__ import annotations
 
 import csv
+import json
 import logging
 import re
 from collections import Counter
@@ -181,3 +182,64 @@ def sugerir_terminos(pdf: Path, paginas: list[int] | None = None, conocidos: Ite
         if len(salida) >= maximo:
             break
     return salida
+
+
+# ─── Propuesta de traducción para los términos sugeridos ───────────────────────────────────────
+def clasificar_terminos(terminos: list[dict], texto_original: str, texto_traducido: str) -> None:
+    """Marca cada término sugerido según cómo quedó en la traducción ya hecha (sin gastar cuota):
+    «igual» si sigue apareciendo tal cual (un nombre propio: «Lankhmar»), «traducir» si no («Fate» ya
+    no aparece porque se tradujo por «Destino») y «sin_datos» si no hay traducción con la que comparar.
+    Antes todos se proponían sin traducir, también «Fate» o «Strength»."""
+    for t in terminos:
+        if not texto_traducido.strip():
+            t["tipo"] = "sin_datos"
+            continue
+        patron = rf"(?<![\w-]){re.escape(t['original'])}(?![\w-])"
+        en_original = len(re.findall(patron, texto_original)) or 1
+        en_traduccion = len(re.findall(patron, texto_traducido))
+        t["tipo"] = "igual" if en_traduccion >= en_original * 0.5 else "traducir"
+
+
+def prompt_terminos(terminos: list[dict], nombre_destino: str) -> str:
+    entradas = [{"id": str(i), "input": t["original"], "context": t.get("contexto", "")[:160]} for i, t in enumerate(terminos)]
+    return (
+        f"These terms recur in a tabletop role-playing book (places, gods, factions, game attributes, rules). "
+        f"For each item give the translation into {nombre_destino} that should be used consistently through the whole "
+        "book, following all the rules above: translate game terms and common words; keep proper names unchanged "
+        "when they are not normally translated. Use the context only to understand the term. "
+        'Return only a JSON array: [{"id": "...", "output": "..."}, ...], one item per input, same ids.\n\n'
+        + json.dumps(entradas, ensure_ascii=False)
+    )
+
+
+def leer_propuestas(respuesta: str, total: int) -> dict[int, str]:
+    texto = re.sub(r"^```(?:json)?\s*|\s*```$", "", respuesta.strip())
+    try:
+        datos = json.loads(texto)
+    except json.JSONDecodeError:
+        return {}
+    salida = {}
+    for d in datos if isinstance(datos, list) else []:
+        if isinstance(d, dict) and isinstance(d.get("output"), str) and d["output"].strip() and str(d.get("id", "")).isdigit():
+            if 0 <= int(d["id"]) < total:
+                salida[int(d["id"])] = d["output"].strip()
+    return salida
+
+
+def proponer_traducciones(terminos: list[dict], lang_in: str, lang_out: str) -> dict[int, str]:
+    """Una petición al modelo (con la cadena de respaldo y el contador de consumo de siempre) con la
+    traducción propuesta de cada término. Sin ningún proveedor con clave, no propone nada."""
+    from . import config, i18n
+    from . import prompt as prompt_mod
+    from .engine.llm import TraductorRolLLM
+    from .engine.pipeline import crear_cadena_clientes
+
+    ajustes = config.cargar_ajustes()
+    clientes = crear_cadena_clientes(ajustes)
+    if not clientes or not terminos:
+        return {}
+    lang_in = lang_in if lang_in not in ("", "auto") else "en"
+    traductor = TraductorRolLLM(clientes, prompt_mod.construir_prompt_sistema(lang_in, lang_out), lang_in=lang_in,
+                                lang_out=lang_out, rpm=ajustes.peticiones_por_minuto)
+    respuesta = traductor.traducir_aparte(prompt_terminos(terminos, i18n.destino(lang_out).nombre_en))
+    return leer_propuestas(respuesta, len(terminos))

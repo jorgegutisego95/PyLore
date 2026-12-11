@@ -516,3 +516,24 @@ def test_los_textos_que_el_modelo_dejo_igual_no_se_vuelven_a_pedir():
     assert t.do_llm_translate(suelto + prosa) == "Los gules de Nehwon…"
     assert len(t.cliente.llamadas) == 2
     assert t.metricas.como_dict()["sin_cambios_evitadas"] == 2
+
+
+def test_titulos_en_mayusculas_y_cabeceras_no_se_dan_por_traducidos():
+    """«LANGUAGES OF NEHWON» (pág. 10 de Lankhmar) y «Page 8» volvían iguales en el lote y el atajo los
+    daba por buenos: se quedaban en inglés. Solo nombres, números y códigos pueden quedarse igual."""
+    from pylore.engine.llm import _no_hace_falta_traducir
+
+    for igual in ("Fafhrd", "Gray Mouser", "1d6", "DC 15", "+2", "Lankhmar"):
+        assert _no_hace_falta_traducir(igual), igual
+    for traducir in ("LANGUAGES OF NEHWON", "Page 8", "Table 4-3", "Chapter IV", "the lost city"):
+        assert not _no_hace_falta_traducir(traducir), traducir
+
+
+def test_quita_caracteres_de_control():
+    """Pág. 18 de Lankhmar: un «\\x07» antes de «Roll 1d6» salía como un rombo en la traducción."""
+    from pylore.engine.llm import sin_control
+
+    assert sin_control("Corruption:\x07Roll 1d6") == "Corruption:Roll 1d6"
+    assert sin_control('[{"id": 1, "input": "\\u0007Roll 1d6"}]') == '[{"id": 1, "input": "Roll 1d6"}]'
+    assert sin_control("línea\nsiguiente\tcon tab") == "línea\nsiguiente\tcon tab"
+    assert sin_control('"\\u00e9"') == '"\\u00e9"'  # una «é» escrita en JSON no se toca

@@ -431,13 +431,22 @@ async function abrirCarpetaSalida(id) {
   catch (e) { avisar(e.message, "error", 12); }
 }
 
+// «115 %» no se entendía: es cuánto ocupa la traducción frente al original (en caracteres).
+function datoLongitud(proporcion) {
+  const dif = Math.round(((proporcion || 0) - 1) * 100);
+  const titulo = tx("Caracteres de la traducción frente a los del original. Al traducir desde el inglés lo habitual es que el texto crezca algo; si sale mucho más corto, puede faltar texto.");
+  return el("div", { class: "dato", title: titulo },
+    el("b", {}, dif === 0 ? "=" : `${dif > 0 ? "+" : "−"}${Math.abs(dif)} %`),
+    el("span", {}, dif > 0 ? tx("más largo que el original") : dif < 0 ? tx("más corto que el original") : tx("igual de largo que el original")));
+}
+
 function pintarVerificacion(v) {
   const caja = el("div");
   const sosp = v.paginas.filter((p) => p.sospechosa);
   caja.append(el("div", { class: "resumen-verif" },
     el("div", { class: "dato" }, el("b", {}, `${v.paginas_original} / ${v.paginas_traducido}`), el("span", {}, "páginas original / traducido")),
     el("div", { class: "dato" }, el("b", {}, v.paginas_comprobadas), el("span", {}, "páginas comprobadas")),
-    el("div", { class: "dato" }, el("b", {}, pct(v.proporcion_global)), el("span", {}, "longitud traducida frente al original")),
+    datoLongitud(v.proporcion_global),
     el("div", { class: "dato" }, el("b", {}, pct(v.sin_traducir_global)), el("span", {}, "texto que sigue igual que el original")),
     el("div", { class: "dato" }, el("b", {}, sosp.length), el("span", {}, "páginas para revisar")),
   ));
@@ -642,23 +651,28 @@ setInterval(() => {
 // ---------------------------------------------------------------- vista previa comparativa
 // Todas las páginas en filas (original | traducción) dentro de una sola zona de desplazamiento: la
 // rueda del ratón avanza de página y las dos columnas van siempre alineadas. Las imágenes se piden
-// solo cuando la fila se acerca a la vista (loading="lazy"). Los rótulos van fijos fuera del scroll.
-const vista = { id: null, datos: null, pagina: 1, ancho: 900, firma: "", filas: new Map() };
+// solo cuando la fila se acerca a la vista (loading="lazy"). Encima de cada imagen va una capa con
+// su texto, invisible, para poder seleccionarlo y copiarlo, y otra con los resaltes de la búsqueda.
+const vista = { id: null, datos: null, pagina: 1, ancho: 900, firma: "", filas: new Map(), retraducciones: new Map() };
 const dialogoVista = $("#dialogo-vista");
 const cuerpoVista = $("#vista-cuerpo");
+const PASOS_ZOOM = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
 
 async function abrirVista(id) {
+  // Cada vez que se entra, todo vuelve a empezar: búsqueda, modo de vista y zoom.
   vista.id = id;
   vista.filas.clear();
+  vista.retraducciones.clear();
   cuerpoVista.replaceChildren();
-  $("#vista-modo").value = localStorage.getItem("pylore-modo-vista") || "ambas";
-  const columnas = $("#vista-modo").value === "ambas" ? 2 : 1;
-  const ajustado = Math.max(300, Math.floor(window.innerWidth / columnas) - 70);
-  vista.ancho = Number(localStorage.getItem("pylore-zoom")) || Math.min(1000, ajustado);
+  cerrarBusqueda(false);
+  $("#vista-buscar").value = "";
+  $("#vista-modo").value = "ambas";
+  vista.ancho = 0;
   if (!dialogoVista.open) dialogoVista.showModal();
   await cargarVista(true);
 }
 
+const anchoNatural = () => ((vista.datos && vista.datos.ancho_pagina) || 612) * 96 / 72;
 const urlPagina = (p, lado) => `/api/trabajos/${vista.id}/pagina/${p}?lado=${lado}&ancho=${Math.round(vista.ancho * window.devicePixelRatio)}`
   + (lado === "traducido" ? `&v=${vista.datos.version}` : "");
 
@@ -669,14 +683,21 @@ function paginasVista() {
   return Array.from({ length: d.paginas_documento }, (_, i) => i + 1);
 }
 
+// Página con su imagen, la capa de texto (se pide al acercarse a la vista) y la de resaltes.
+function hojaPagina(p, lado, alt) {
+  const img = el("img", { loading: "lazy", alt, src: urlPagina(p, lado), draggable: "false" });
+  return el("div", { class: "vista-hoja", "data-pagina": p, "data-lado-hoja": lado },
+    img, el("div", { class: "capa-texto", "aria-hidden": "true" }), el("div", { class: "capa-resaltes" }));
+}
+
 function ladoTraducido(p) {
   const d = vista.datos;
   if (d.hay_traduccion && d.paginas_traducidas.includes(p)) {
-    const imagen = el("img", { loading: "lazy", alt: t("Página traducida"), src: urlPagina(p, "traducido") });
-    if (d.estado !== "terminado") return imagen;
-    return el("div", { class: "vista-con-accion" }, imagen,
-      el("button", { class: "boton secundario vista-retraducir", title: t("Vuelve a traducir solo esta página y la sustituye en el PDF traducido."),
-        onclick: () => retraducirPagina(p) }, "↻ Retraducir esta página"));
+    const hoja = hojaPagina(p, "traducido", t("Página traducida"));
+    if (d.estado !== "terminado") return hoja;
+    hoja.append(el("button", { class: "boton secundario vista-retraducir", title: t("Vuelve a traducir solo esta página y la sustituye en el PDF traducido."),
+      onclick: () => retraducirPagina(p) }, "↻ Retraducir esta página"));
+    return hoja;
   }
   return el("div", { class: "vista-pendiente" }, t("Esta página aún no está traducida."));
 }
@@ -684,16 +705,38 @@ function ladoTraducido(p) {
 async function retraducirPagina(p) {
   if (!confirm(t("¿Volver a traducir la página {p}? Gasta unas pocas peticiones y, al terminar, sustituye esa página en el PDF traducido (y en el bilingüe).", { p }))) return;
   try {
-    await api("POST", `/api/trabajos/${vista.id}/retraducir-pagina`, { pagina: p });
-    tostada(t("Página {p} añadida a la cola: verás el resultado aquí cuando termine.", { p }));
+    const r = await api("POST", `/api/trabajos/${vista.id}/retraducir-pagina`, { pagina: p });
+    vista.retraducciones.set(p, r.id);
+    pintarRetraduccion(p, { estado: "en_cola", porcentaje: 0, etapa: "En cola" });
   } catch (e) { avisar(e.message, "error"); }
+}
+
+// Progreso de la retraducción encima de la propia página (con su barra) hasta que se sustituye.
+function pintarRetraduccion(p, trabajo) {
+  const fila = vista.filas.get(p);
+  const hoja = fila && $('[data-lado-hoja="traducido"]', fila);
+  if (!hoja) return;
+  let capa = $(".vista-retraduciendo", hoja);
+  if (!trabajo) { if (capa) capa.remove(); return; }
+  if (!capa) {
+    capa = el("div", { class: "vista-retraduciendo", role: "status" },
+      el("div", { class: "barra" }, el("div", { class: "barra-relleno" })), el("span", { class: "pequeno" }));
+    hoja.append(capa);
+  }
+  const pct = Math.round(trabajo.porcentaje || 0);
+  $(".barra-relleno", capa).style.width = `${pct}%`;
+  $("span", capa).textContent = trabajo.estado === "error"
+    ? t("No se pudo retraducir: {m}", { m: trabajo.mensaje || "" })
+    : t("Retraduciendo la página… {pct} % · {etapa}", { pct, etapa: t(trabajo.etapa || "") });
+  capa.classList.toggle("error", trabajo.estado === "error");
 }
 
 function crearFila(p) {
   const fila = el("section", { class: "vista-fila", "data-pagina": p },
-    el("div", { class: "vista-celda", "data-lado": "original" }, el("img", { loading: "lazy", alt: t("Página original"), src: urlPagina(p, "original") })),
+    el("div", { class: "vista-celda", "data-lado": "original" }, hojaPagina(p, "original", t("Página original"))),
     el("div", { class: "vista-celda", "data-lado": "traducido" }, ladoTraducido(p)));
   observadorPagina.observe(fila);
+  observadorTexto.observe(fila);
   return fila;
 }
 
@@ -701,6 +744,10 @@ async function cargarVista(primera = false) {
   try { vista.datos = await api("GET", `/api/trabajos/${vista.id}/vista`); }
   catch (e) { avisar(e.message, "error"); dialogoVista.close(); return; }
   const d = vista.datos;
+  if (!vista.ancho) {
+    const columnas = $("#vista-modo").value === "ambas" ? 2 : 1;
+    vista.ancho = Math.max(300, Math.min(anchoNatural(), Math.floor((cuerpoVista.clientWidth || window.innerWidth) / columnas) - 50));
+  }
   $("#vista-nombre").textContent = d.nombre;
   $("#vista-progreso").textContent = t("{a} página(s) traducida(s) de {b}", { a: d.paginas_traducidas.length, b: d.paginas_documento });
   const lista = paginasVista();
@@ -709,7 +756,7 @@ async function cargarVista(primera = false) {
   // Filas que faltan o que acaban de traducirse; el resto no se toca (no se pierde la posición).
   const actuales = new Set(lista);
   for (const [p, fila] of vista.filas) {
-    if (!actuales.has(p)) { observadorPagina.unobserve(fila); fila.replaceWith(); vista.filas.delete(p); }
+    if (!actuales.has(p)) { observadorPagina.unobserve(fila); observadorTexto.unobserve(fila); fila.replaceWith(); vista.filas.delete(p); }
   }
   let anterior = null;
   for (const p of lista) {
@@ -726,12 +773,15 @@ async function cargarVista(primera = false) {
   aplicarModoYZoom();
   if (primera) irAPagina(lista[0] || 1, "auto");
   else $("#vista-pagina").value = String(vista.pagina);
+  pintarResaltes();
 }
 
 function aplicarModoYZoom() {
   cuerpoVista.dataset.modo = $("#vista-modo").value;
   $("#vista-rotulos").dataset.modo = $("#vista-modo").value;
   dialogoVista.style.setProperty("--ancho-pagina", `${vista.ancho}px`);
+  for (const capa of $$(".capa-texto[data-ancho]", cuerpoVista)) capa.style.setProperty("--escala", vista.ancho / Number(capa.dataset.ancho));
+  $("#vista-zoom").textContent = `${Math.round(vista.ancho / anchoNatural() * 100)} %`;
 }
 
 function irAPagina(p, comportamiento = "smooth") {
@@ -758,8 +808,43 @@ const observadorPagina = new IntersectionObserver((entradas) => {
   }
 }, { root: cuerpoVista, rootMargin: "0px 0px -70% 0px" });
 
+// Capa de texto: se pide cuando la fila se acerca a la vista. Cada palabra es un <span> transparente
+// en su sitio; al seleccionarlo se ve el resaltado y al copiar sale el texto.
+const observadorTexto = new IntersectionObserver((entradas) => {
+  for (const e of entradas) if (e.isIntersecting) for (const hoja of $$(".vista-hoja", e.target)) cargarCapaTexto(hoja);
+}, { root: cuerpoVista, rootMargin: "600px 0px" });
+
+async function cargarCapaTexto(hoja) {
+  const capa = $(".capa-texto", hoja);
+  if (!capa || capa.dataset.estado) return;
+  capa.dataset.estado = "cargando";
+  const lado = hoja.dataset.ladoHoja;
+  try {
+    const d = await api("GET", `/api/trabajos/${vista.id}/texto/${hoja.dataset.pagina}?lado=${lado}` + (lado === "traducido" ? `&v=${vista.datos.version}` : ""));
+    const trozos = document.createDocumentFragment();
+    for (const [x0, y0, x1, y1, palabra] of d.palabras) {
+      const s = document.createElement("span");
+      s.textContent = `${palabra} `;
+      s.style.cssText = `left:${x0 / d.ancho * 100}%;top:${y0 / d.alto * 100}%;width:${(x1 - x0) / d.ancho * 100}%;`
+        + `height:${(y1 - y0) / d.alto * 100}%;font-size:calc(var(--escala) * ${((y1 - y0) * 0.82).toFixed(2)}px)`;
+      trozos.append(s);
+    }
+    capa.dataset.ancho = d.ancho;
+    capa.dataset.alto = d.alto;
+    capa.style.setProperty("--escala", vista.ancho / d.ancho);
+    capa.replaceChildren(trozos);
+    capa.dataset.estado = "lista";
+  } catch { delete capa.dataset.estado; }
+}
+
 function refrescarVistaSiAbierta(inst) {
   if (!dialogoVista.open || !vista.id) return;
+  // Retraducciones de páginas de este documento: progreso encima de la página mientras van.
+  for (const x of inst.trabajos.filter((x) => x.sustituye && x.sustituye.trabajo === vista.id)) {
+    const p = x.sustituye.pagina;
+    if (["terminado", "cancelado"].includes(x.estado)) { if (vista.retraducciones.has(p)) { vista.retraducciones.delete(p); pintarRetraduccion(p, null); } }
+    else { vista.retraducciones.set(p, x.id); pintarRetraduccion(p, x); }
+  }
   // Páginas retraducidas y ya sustituidas en este documento: se vuelven a pedir sus imágenes.
   const sustituidas = inst.trabajos.filter((x) => x.sustituye && x.sustituye.trabajo === vista.id && x.estado === "terminado")
     .map((x) => x.sustituye.pagina);
@@ -771,53 +856,151 @@ function refrescarVistaSiAbierta(inst) {
   cargarVista(false).then(() => {
     for (const p of sustituidas) {
       const fila = vista.filas.get(p);
-      if (fila && !antes.has(p)) $('[data-lado="traducido"]', fila).replaceChildren(ladoTraducido(p));
+      if (fila && !antes.has(p)) {
+        $('[data-lado="traducido"]', fila).replaceChildren(ladoTraducido(p));
+        for (const hoja of $$(".vista-hoja", fila)) cargarCapaTexto(hoja);
+        tostada(tx("Página {p} retraducida y sustituida.", { p }));
+      }
     }
   });
 }
 
-// Buscador del visor: páginas donde aparece el texto en el original y en la traducción.
-const cajaResultados = $("#vista-resultados");
+// ---- Buscador del visor: busca en el original o en la traducción (no mezcla idiomas). Mientras hay
+// una búsqueda abierta, la vista muestra solo ese documento; a la derecha queda la lista de resultados
+// (como un índice) y ▲▼ / Intro / Mayús+Intro pasan de uno a otro sin volver a buscar.
+const busqueda = { consulta: "", lado: "original", resultados: [], actual: -1, modoPrevio: null };
+const ladoBusqueda = () => $("input[name=vista-buscar-en]:checked").value;
+const ladoHoja = (lado) => (lado === "traduccion" ? "traducido" : "original");
+
 async function buscarEnVista() {
   const q = $("#vista-buscar").value.trim();
-  if (q.length < 2) { cajaResultados.classList.add("oculto"); return; }
+  if (q.length < 2) { cerrarBusqueda(); return; }
+  const lado = ladoBusqueda();
   let r;
-  try { r = await api("GET", `/api/trabajos/${vista.id}/buscar?q=${encodeURIComponent(q)}`); }
+  try { r = await api("GET", `/api/trabajos/${vista.id}/buscar?q=${encodeURIComponent(q)}&lado=${lado}`); }
   catch (e) { avisar(e.message, "error"); return; }
-  const filas = r.resultados.map((x) => el("button", { class: "vista-resultado", role: "option", onclick: () => saltarAResultado(x.pagina) },
-    el("strong", {}, t("Página {p}", { p: x.pagina })), " ",
-    el("span", { class: "tenue pequeno" }, [x.original ? t("original: {n}", { n: x.original }) : "", x.traduccion ? t("traducción: {n}", { n: x.traduccion }) : ""].filter(Boolean).join(" · ")),
-    el("div", { class: "pequeno", translate: "no" }, x.extracto)));
-  cajaResultados.replaceChildren(el("div", { class: "tenue pequeno" }, t("{n} página(s) con «{q}»", { n: r.resultados.length, q })), ...filas);
-  cajaResultados.classList.remove("oculto");
+  Object.assign(busqueda, { consulta: q, lado, resultados: r.resultados, actual: -1 });
+  if (busqueda.modoPrevio === null) busqueda.modoPrevio = $("#vista-modo").value;
+  $("#vista-modo").value = ladoHoja(lado);
+  aplicarModoYZoom();
+  pintarListaResultados();
+  pintarResaltes();
+  if (r.resultados.length) await irAResultado(0);
 }
-async function saltarAResultado(p) {
-  cajaResultados.classList.add("oculto");
-  if (!paginasVista().includes(p)) { $("#vista-solo-traducidas").checked = false; await cargarVista(false); }
-  irAPagina(p);
-  const fila = vista.filas.get(p);
-  if (fila) { fila.classList.remove("destacada"); void fila.offsetWidth; fila.classList.add("destacada"); }
+
+function pintarListaResultados() {
+  const { resultados, consulta, lado } = busqueda;
+  $("#vista-resultados-titulo").textContent = resultados.length
+    ? t("{n} resultado(s) de «{q}» en {donde}", { n: resultados.length, q: consulta, donde: lado === "traduccion" ? t("la traducción") : t("el original") })
+    : t("No aparece «{q}» en {donde}.", { q: consulta, donde: lado === "traduccion" ? t("la traducción") : t("el original") });
+  $("#vista-lista-resultados").replaceChildren(...resultados.map((x, i) => el("li", {},
+    el("button", { class: "vista-resultado", "data-indice": i, onclick: () => irAResultado(i) },
+      el("span", { class: "vista-resultado-donde" }, el("strong", {}, t("Pág. {p}", { p: x.pagina })),
+        x.seccion ? el("span", { class: "tenue", translate: "no" }, ` · ${x.seccion}`) : ""),
+      el("span", { class: "pequeno", translate: "no" }, `…${x.antes} `, el("mark", {}, x.texto), ` ${x.despues}…`)))));
+  $("#vista-resultados").classList.remove("oculto");
+  actualizarCuenta();
 }
-$("#vista-buscar").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); buscarEnVista(); } if (e.key === "Escape" && !cajaResultados.classList.contains("oculto")) { e.preventDefault(); e.stopPropagation(); cajaResultados.classList.add("oculto"); } });
-$("#vista-buscar").addEventListener("search", () => { if (!$("#vista-buscar").value) cajaResultados.classList.add("oculto"); });
+
+function actualizarCuenta() {
+  const n = busqueda.resultados.length;
+  $("#vista-res-cuenta").textContent = n ? `${busqueda.actual + 1} / ${n}` : (busqueda.consulta ? "0" : "");
+  $("#vista-res-anterior").disabled = $("#vista-res-siguiente").disabled = n < 2;
+  for (const b of $$(".vista-resultado", $("#vista-lista-resultados"))) b.classList.toggle("actual", Number(b.dataset.indice) === busqueda.actual);
+}
+
+// Resaltes de la búsqueda sobre las páginas (el resultado actual, como una selección de texto).
+function pintarResaltes() {
+  for (const capa of $$(".capa-resaltes", cuerpoVista)) capa.replaceChildren();
+  busqueda.resultados.forEach((x, i) => {
+    const fila = vista.filas.get(x.pagina);
+    const capa = fila && $(`[data-lado-hoja="${ladoHoja(busqueda.lado)}"] .capa-resaltes`, fila);
+    if (!capa) return;
+    for (const [x0, y0, x1, y1] of x.cajas) {
+      capa.append(el("div", { class: `resalte${i === busqueda.actual ? " actual" : ""}`, "data-indice": i,
+        style: `left:${x0 / x.ancho * 100}%;top:${y0 / x.alto * 100}%;width:${(x1 - x0) / x.ancho * 100}%;height:${(y1 - y0) / x.alto * 100}%` }));
+    }
+  });
+}
+
+async function irAResultado(i) {
+  const n = busqueda.resultados.length;
+  if (!n) return;
+  busqueda.actual = ((i % n) + n) % n;
+  const x = busqueda.resultados[busqueda.actual];
+  if (!paginasVista().includes(x.pagina)) { $("#vista-solo-traducidas").checked = false; await cargarVista(false); }
+  pintarResaltes();
+  actualizarCuenta();
+  const resalte = $(`.resalte.actual`, cuerpoVista);
+  if (resalte) resalte.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+  else irAPagina(x.pagina);
+  vista.pagina = x.pagina;
+  $("#vista-pagina").value = String(x.pagina);
+  const boton = $(`.vista-resultado[data-indice="${busqueda.actual}"]`);
+  if (boton) boton.scrollIntoView({ block: "nearest" });
+}
+
+// Cierra la búsqueda sin mover la vista: quita la lista y los resaltes y recupera el modo de vista.
+function cerrarBusqueda(restaurarModo = true) {
+  Object.assign(busqueda, { consulta: "", resultados: [], actual: -1 });
+  $("#vista-resultados").classList.add("oculto");
+  $("#vista-lista-resultados").replaceChildren();
+  actualizarCuenta();
+  pintarResaltes();
+  if (restaurarModo && busqueda.modoPrevio !== null) { $("#vista-modo").value = busqueda.modoPrevio; aplicarModoYZoom(); }
+  busqueda.modoPrevio = null;
+}
+
+$("#vista-buscar").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    const q = $("#vista-buscar").value.trim();
+    if (q && q === busqueda.consulta && ladoBusqueda() === busqueda.lado && busqueda.resultados.length) irAResultado(busqueda.actual + (e.shiftKey ? -1 : 1));
+    else buscarEnVista();
+  }
+  if (e.key === "Escape" && busqueda.consulta) { e.preventDefault(); e.stopPropagation(); $("#vista-buscar").value = ""; cerrarBusqueda(); }
+});
+$("#vista-buscar").addEventListener("input", () => { if (!$("#vista-buscar").value.trim() && busqueda.consulta) cerrarBusqueda(); });
+for (const radio of $$("input[name=vista-buscar-en]")) radio.addEventListener("change", () => { if ($("#vista-buscar").value.trim().length >= 2) buscarEnVista(); });
+$("#vista-res-anterior").addEventListener("click", () => irAResultado(busqueda.actual - 1));
+$("#vista-res-siguiente").addEventListener("click", () => irAResultado(busqueda.actual + 1));
 
 $("#vista-anterior").addEventListener("click", () => moverPagina(-1));
 $("#vista-siguiente").addEventListener("click", () => moverPagina(1));
 $("#vista-pagina").addEventListener("change", (e) => irAPagina(Number(e.target.value)));
 $("#vista-solo-traducidas").addEventListener("change", () => cargarVista(false));
-$("#vista-modo").addEventListener("change", (e) => { localStorage.setItem("pylore-modo-vista", e.target.value); aplicarModoYZoom(); });
-function cambiarZoom(delta) {
-  const p = vista.pagina;
-  vista.ancho = Math.max(300, Math.min(2000, vista.ancho + delta));
-  localStorage.setItem("pylore-zoom", vista.ancho);
-  for (const [n, fila] of vista.filas) $$("img", fila).forEach((img) => { img.src = urlPagina(n, img.closest("[data-lado]").dataset.lado); });
+$("#vista-modo").addEventListener("change", () => aplicarModoYZoom());
+
+// Zoom como en los navegadores: pasos fijos, el porcentaje a la vista (pulsarlo vuelve al 100 %),
+// Ctrl+rueda y Ctrl +/−/0. Se conserva el punto que se estaba leyendo.
+function fijarZoom(ancho) {
+  const nuevo = Math.round(Math.max(anchoNatural() * 0.5, Math.min(anchoNatural() * 3, ancho)));
+  if (nuevo === Math.round(vista.ancho)) return;
+  const proporcion = cuerpoVista.scrollHeight ? (cuerpoVista.scrollTop + cuerpoVista.clientHeight / 2) / cuerpoVista.scrollHeight : 0;
+  vista.ancho = nuevo;
+  for (const [n, fila] of vista.filas) $$("img", fila).forEach((img) => { img.src = urlPagina(n, img.closest("[data-lado-hoja]").dataset.ladoHoja); });
   aplicarModoYZoom();
-  irAPagina(p, "auto");
+  cuerpoVista.scrollTop = proporcion * cuerpoVista.scrollHeight - cuerpoVista.clientHeight / 2;
 }
-$("#vista-mas").addEventListener("click", () => cambiarZoom(150));
-$("#vista-menos").addEventListener("click", () => cambiarZoom(-150));
+function pasoZoom(sentido) {
+  const actual = vista.ancho / anchoNatural() * 100;
+  const siguiente = sentido > 0 ? PASOS_ZOOM.find((p) => p > actual + 0.5) : [...PASOS_ZOOM].reverse().find((p) => p < actual - 0.5);
+  if (siguiente) fijarZoom(anchoNatural() * siguiente / 100);
+}
+$("#vista-mas").addEventListener("click", () => pasoZoom(1));
+$("#vista-menos").addEventListener("click", () => pasoZoom(-1));
+$("#vista-zoom").addEventListener("click", () => fijarZoom(anchoNatural()));
+cuerpoVista.addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  pasoZoom(e.deltaY < 0 ? 1 : -1);
+}, { passive: false });
 $("#vista-cerrar").addEventListener("click", () => dialogoVista.close());
 dialogoVista.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && ["+", "=", "Add"].includes(e.key)) { e.preventDefault(); pasoZoom(1); return; }
+  if (e.ctrlKey && ["-", "Subtract"].includes(e.key)) { e.preventDefault(); pasoZoom(-1); return; }
+  if (e.ctrlKey && e.key === "0") { e.preventDefault(); fijarZoom(anchoNatural()); return; }
+  if (e.target.closest && e.target.closest("input, select, textarea")) return;
   if (e.key === "ArrowLeft") { e.preventDefault(); moverPagina(-1); }
   if (e.key === "ArrowRight") { e.preventDefault(); moverPagina(1); }
 });
@@ -865,21 +1048,31 @@ async function cargarGlosario() {
     pintarGlosario();
   } catch (e) { avisar(e.message, "error"); }
 }
+// Última fila editada: al vaciar el filtro, la lista se coloca en ella en vez de volver al principio.
+let glosarioTocado = null;
 function pintarGlosario() {
   const filtro = $("#filtro-glosario").value.trim().toLowerCase();
   const filas = glosario.map((e, i) => ({ e, i })).filter(({ e }) => !filtro || `${e.original} ${e.traduccion}`.toLowerCase().includes(filtro))
     .map(({ e, i }) => el("tr", e.sugerido ? { class: "sugerido", title: t("Aparece {n} veces: «{c}»", { n: e.veces, c: e.contexto }) } : {},
-      el("td", {}, el("input", { value: e.original, "aria-label": "Término original", oninput: (ev) => { glosario[i].original = ev.target.value; } })),
-      el("td", {}, el("input", { value: e.traduccion, "aria-label": "Traducción", oninput: (ev) => { glosario[i].traduccion = ev.target.value; } })),
+      el("td", {}, el("input", { value: e.original, "aria-label": "Término original", oninput: (ev) => { glosario[i].original = ev.target.value; glosarioTocado = glosario[i]; } })),
+      el("td", {}, el("input", { value: e.traduccion, "aria-label": "Traducción", oninput: (ev) => { glosario[i].traduccion = ev.target.value; glosarioTocado = glosario[i]; } })),
       el("td", {}, el("select", { "aria-label": "Idioma de destino", onchange: (ev) => { glosario[i].idioma = ev.target.value; } },
         ...opcionesDestino(e.idioma || "es"))),
       el("td", {}, el("button", { class: "boton-icono", title: "Quitar", onclick: () => { glosario.splice(i, 1); pintarGlosario(); } }, "✕"))));
   $("#cuerpo-glosario").replaceChildren(...filas);
   $("#resumen-glosario").textContent = t("{n} término(s).", { n: glosario.length });
 }
-$("#filtro-glosario").addEventListener("input", pintarGlosario);
-// Términos del manual: nombres propios que se repiten, propuestos arriba del glosario (por defecto,
-// sin traducir); el usuario cambia los que quiera y guarda.
+$("#filtro-glosario").addEventListener("input", () => {
+  pintarGlosario();
+  const i = glosarioTocado ? glosario.indexOf(glosarioTocado) : -1;
+  if (!$("#filtro-glosario").value.trim() && i >= 0) {
+    const fila = $("#cuerpo-glosario").children[i];
+    if (fila) fila.scrollIntoView({ block: "center" });
+  }
+});
+// Términos del manual: nombres y términos que se repiten, propuestos arriba del glosario con su
+// traducción (los nombres que la traducción dejó igual, igual; el resto, propuestos por el modelo en
+// una sola petición); el usuario revisa y guarda.
 async function sugerirTerminos(trabajo) {
   tostada(t("Buscando nombres propios en «{pdf}»…", { pdf: trabajo.nombre }), "info");
   let r;
@@ -888,10 +1081,12 @@ async function sugerirTerminos(trabajo) {
   irA("panel-glosario");
   await cargarGlosario();
   if (!r.terminos.length) { tostada(t("No hay nombres propios nuevos en «{pdf}»: ya están todos en el glosario.", { pdf: r.nombre })); return; }
-  glosario.unshift(...r.terminos.map((x) => ({ original: x.original, traduccion: x.original, idioma: r.lang_out, sugerido: true, veces: x.veces, contexto: x.contexto })));
+  glosario.unshift(...r.terminos.map((x) => ({ original: x.original, traduccion: x.propuesta || "", idioma: r.lang_out, sugerido: true, veces: x.veces, contexto: x.contexto })));
   $("#filtro-glosario").value = "";
   pintarGlosario();
-  avisar(t("{n} nombres propios de «{pdf}» añadidos arriba (resaltados). Por defecto se dejan sin traducir: cambia la traducción de los que quieras, quita los que sobren con ✕ y pulsa «Guardar».", { n: r.terminos.length, pdf: r.nombre }), "info", 14);
+  const vacios = r.terminos.filter((x) => !x.propuesta).length;
+  avisar(t("{n} términos de «{pdf}» añadidos arriba (resaltados), con la traducción propuesta. Revísalos, quita los que sobren con ✕ y pulsa «Guardar».", { n: r.terminos.length, pdf: r.nombre })
+    + (vacios ? " " + t("{n} no tienen propuesta: escribe su traducción o no se guardarán.", { n: vacios }) : ""), "info", 14);
 }
 $("#boton-anadir-termino").addEventListener("click", () => {
   glosario.unshift({ original: "", traduccion: "", idioma: $("#op-destino").value || "es" });
@@ -1119,7 +1314,10 @@ $("#clave-terminar").addEventListener("click", async () => {
       if (a.proveedor !== proveedorAsistente.proveedor || a.modelo !== modelo) {
         const anterior = { proveedor: a.proveedor, modelo: a.modelo, nivel: a.nivel_razonamiento };
         const respaldo = (a.respaldo || []).filter((r) => !(r.proveedor === proveedorAsistente.proveedor && r.modelo === modelo));
-        if (estadoApp.proveedores.some((p) => p.proveedor === anterior.proveedor && p.configurado)) respaldo.unshift(anterior);
+        // El modelo anterior pasa al final del respaldo (no delante de los que ya había) y el ligero no
+        // hace falta: va siempre el último de la cadena.
+        if (estadoApp.proveedores.some((p) => p.proveedor === anterior.proveedor && p.configurado) && !/-lite\b/.test(anterior.modelo)
+            && !respaldo.some((r) => r.proveedor === anterior.proveedor && r.modelo === anterior.modelo)) respaldo.push(anterior);
         estadoApp.ajustes = await api("PUT", "/api/ajustes", { proveedor: proveedorAsistente.proveedor, modelo, respaldo });
       }
     } else if (!(a.respaldo || []).some((r) => r.modelo === modelo)) {
@@ -1165,6 +1363,17 @@ async function cargarEstado() {
   } catch (err) { avisar(err.message, "error", 0); }
 }
 
+$("#boton-diagnostico").addEventListener("click", async () => {
+  if (estadoApp.ventanaPropia) {
+    try {
+      const r = await api("POST", "/api/diagnostico/guardar-como");
+      if (r.ok) tostada(t("Guardado en {ruta}", { ruta: r.ruta }));
+    } catch (e) { avisar(e.message, "error"); }
+  } else {
+    const a = el("a", { href: "/api/diagnostico", download: "" });
+    document.body.append(a); a.click(); a.remove();
+  }
+});
 $("#boton-registro").addEventListener("click", () => api("POST", "/api/abrir-registro").catch((e) => avisar(e.message, "error")));
 $("#boton-github").addEventListener("click", () => abrirExterno("https://github.com/jorgegutisego95/PyLore"));
 $("#boton-apagar").addEventListener("click", async () => {

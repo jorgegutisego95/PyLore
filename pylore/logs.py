@@ -1,10 +1,19 @@
-"""Registro detallado en `traductor_rol.log`, con ocultación de claves de API."""
+"""Registro técnico con ocultación de claves de API, y paquete de diagnóstico para pedir ayuda.
+
+El detalle del registro depende de la versión: en las beta («0.3.0-beta.3», «1.0.0rc1»…) se guarda todo
+(DEBUG, también lo de BabelDOC); en las versiones estables, lo necesario para entender un fallo (INFO).
+No hay ninguna variable que activar: se lee del número de versión."""
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+import platform
 import re
 import sys
+import zipfile
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -46,8 +55,19 @@ class FiltroSecretos(logging.Filter):
         return True
 
 
-def configurar_registro(ruta_log: Path, consola: bool = False, detallado: bool = False) -> None:
-    """Configura el registro raíz: todo (DEBUG) al fichero; a consola solo si se pide."""
+_RE_PREVIA = re.compile(r"(?i)(alpha|beta|rc|dev|pre|\d(a|b)\d)")
+
+
+def es_beta(version: str) -> bool:
+    """¿Es una versión de pruebas? «0.3.0-beta.3», «1.0.0b2», «1.0.0rc1» sí; «1.0.0» no."""
+    return bool(_RE_PREVIA.search(version or ""))
+
+
+def configurar_registro(ruta_log: Path, consola: bool = False, detallado: bool = False, version: str | None = None) -> None:
+    """Configura el registro raíz. Al fichero: todo (DEBUG) en las beta, INFO en las estables."""
+    if version is None:
+        from . import __version__ as version
+    exhaustivo = es_beta(version)
     raiz = logging.getLogger()
     raiz.setLevel(logging.DEBUG)
     for h in list(raiz.handlers):
@@ -55,7 +75,7 @@ def configurar_registro(ruta_log: Path, consola: bool = False, detallado: bool =
 
     filtro = FiltroSecretos()
     fichero = RotatingFileHandler(ruta_log, maxBytes=10 * 1024 * 1024, backupCount=3, encoding="utf-8")
-    fichero.setLevel(logging.DEBUG)
+    fichero.setLevel(logging.DEBUG if exhaustivo else logging.INFO)
     fichero.setFormatter(
         logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
     )
@@ -74,4 +94,64 @@ def configurar_registro(ruta_log: Path, consola: bool = False, detallado: bool =
     # Librerías muy habladoras: al log solo a partir de INFO/WARNING.
     for nombre in ("httpx", "httpx2", "httpcore", "httpcore2", "hpack", "asyncio", "google_genai", "urllib3", "peewee", "uvicorn.access"):
         logging.getLogger(nombre).setLevel(logging.WARNING)
-    logging.getLogger("babeldoc").setLevel(logging.INFO)
+    logging.getLogger("babeldoc").setLevel(logging.INFO if exhaustivo else logging.WARNING)
+    logging.getLogger("pylore").info(
+        "PyLore %s en %s (Python %s). Registro %s.", version, platform.platform(terse=True), platform.python_version(),
+        "exhaustivo (versión beta)" if exhaustivo else "normal")
+
+
+# ─── Paquete de diagnóstico ─────────────────────────────────────────────────────────────────────
+_RE_CORREO = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_CAMPOS_SECRETOS = re.compile(r"(?i)(clave|key|token|secret|password|contrase)")
+
+
+def anonimizar(texto: str) -> str:
+    """Quita claves, correos y el nombre de usuario de las rutas («/home/ana/…» → «~/…»)."""
+    texto = ocultar_secretos(texto)
+    texto = _RE_CORREO.sub("«correo oculto»", texto)
+    casa = str(Path.home())
+    if len(casa) > 3:
+        texto = texto.replace(casa, "~").replace(casa.replace("\\", "/"), "~")
+    usuario = os.environ.get("USERNAME") or os.environ.get("USER") or Path.home().name
+    if usuario and len(usuario) >= 3:
+        texto = re.sub(rf"(?<![\w]){re.escape(usuario)}(?![\w])", "«usuario»", texto)
+    return texto
+
+
+def _sin_secretos(datos):
+    if isinstance(datos, dict):
+        return {k: ("«oculto»" if _CAMPOS_SECRETOS.search(str(k)) and v else _sin_secretos(v)) for k, v in datos.items()}
+    if isinstance(datos, list):
+        return [_sin_secretos(v) for v in datos]
+    return datos
+
+
+def crear_diagnostico(destino: Path, ruta_log: Path, ajustes: dict, uso: dict, trabajos: list[dict], version: str) -> Path:
+    """ZIP para pedir ayuda: registros, ajustes sin claves, versión, plataforma, resumen de uso y estado
+    de los trabajos. Nada de claves ni datos personales: todo pasa por `anonimizar` y los trabajos se
+    resumen sin nombres de archivo."""
+    info = {
+        "pylore": version, "beta": es_beta(version), "fecha": datetime.now().isoformat(timespec="seconds"),
+        "sistema": platform.platform(terse=True), "python": platform.python_version(), "arquitectura": platform.machine(),
+    }
+    for paquete in ("babeldoc", "pymupdf", "google-genai", "openai", "anthropic", "fastapi"):
+        try:
+            from importlib.metadata import version as version_de
+
+            info[paquete] = version_de(paquete)
+        except Exception:  # noqa: BLE001 - paquete opcional
+            pass
+    resumen = [{"estado": t.get("estado"), "paginas": t.get("paginas_total") or t.get("paginas"),
+                "modelo": t.get("modelo") or (t.get("metricas") or {}).get("modelo_final"),
+                "metricas": t.get("metricas") or {}, "mensaje": t.get("mensaje") or ""} for t in trabajos]
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("version.json", json.dumps(info, ensure_ascii=False, indent=1))
+        z.writestr("ajustes.json", anonimizar(json.dumps(_sin_secretos(ajustes), ensure_ascii=False, indent=1)))
+        z.writestr("uso.json", anonimizar(json.dumps(uso, ensure_ascii=False, indent=1)))
+        z.writestr("trabajos.json", anonimizar(json.dumps(resumen, ensure_ascii=False, indent=1)))
+        for i in range(4):
+            ruta = ruta_log if i == 0 else ruta_log.with_name(f"{ruta_log.name}.{i}")
+            if ruta.is_file():
+                z.writestr(ruta.name, anonimizar(ruta.read_text(encoding="utf-8", errors="replace")))
+    return destino

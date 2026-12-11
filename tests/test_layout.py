@@ -30,8 +30,19 @@ def pdf_partido(tmp_path):
     for i, linea in enumerate(lineas):
         escritor.append((20, 30 + i * 11), linea, font=fuente, fontsize=8)
     escritor.write_text(p)
+    _como_babeldoc(doc)
     doc.save(ruta)
     return ruta
+
+
+def _como_babeldoc(doc: pymupdf.Document) -> None:
+    """BabelDOC incrusta la letra como «Noto Serif Regular»; PyMuPDF la llama «NotoSerif-Regular»
+    (así distingue PyLore su propio texto compuesto del de BabelDOC)."""
+    for xref in range(1, doc.xref_length()):
+        for clave in ("BaseFont", "FontName"):
+            tipo, valor = doc.xref_get_key(xref, clave)
+            if tipo == "name" and "NotoSerif-Regular" in valor:
+                doc.xref_set_key(xref, clave, valor.replace("NotoSerif-Regular", "Noto#20Serif#20Regular"))
 
 
 def test_detecta_solo_las_palabras_partidas(pdf_partido):
@@ -80,3 +91,35 @@ def test_concatenar_y_dividir(fabrica_pdf, tmp_path):
     assert _textos(tmp_path / "todo.pdf") == ["1", "2", "3"]
     assert layout.dividir_en_tramos([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]
     assert layout.dividir_en_tramos([1, 2, 3], 0) == [[1, 2, 3]]
+
+
+def test_recompone_el_parrafo_partido_una_sola_vez(pdf_partido):
+    """El párrafo con palabras partidas a mitad se vuelve a componer entero, sin cortes, y en una
+    segunda pasada (al reanudar) no se toca."""
+    assert gm.recomponer(pdf_partido) == 1
+    assert gm.recomponer(pdf_partido) == 0
+    with pymupdf.open(pdf_partido) as d:
+        texto = " ".join(d[0].get_text().split())
+        tamanos = {round(s["size"], 1) for b in d[0].get_text("dict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"]}
+        assert gm.cortes(d[0]) == []
+    assert "no su verdad" in texto and "personajes despierten" in texto
+    assert len(tamanos) == 1  # un solo tamaño para todo el párrafo
+
+
+def test_marcadores_traducidos_en_su_pagina(fabrica_pdf, tmp_path):
+    """Los marcadores salían en inglés. Se traducen y, en el bilingüe (solo las páginas traducidas),
+    apuntan a su posición en ese PDF; los de páginas que no están se quitan sin romper los niveles."""
+    toc = [[1, "Chapter One", 1], [2, "The Lands", 2], [2, "Languages", 3], [1, "Chapter Two", 4]]
+    respuesta = '```json\n[{"id": "0", "output": "Capítulo uno"}, {"id": "1", "output": "Las tierras"}, {"id": "3", "output": "Capítulo dos"}, {"id": "9", "output": "x"}]\n```'
+    traducidos = layout.leer_marcadores(respuesta, len(toc))
+    assert traducidos == {0: "Capítulo uno", 1: "Las tierras", 3: "Capítulo dos"}
+    assert "Chapter One" in layout.prompt_marcadores([e[1] for e in toc], "Spanish")
+    nuevo = [[e[0], traducidos.get(i, e[1]), e[2]] for i, e in enumerate(toc)]
+    mono = fabrica_pdf("mono.pdf", ["a", "b", "c", "d"])
+    layout.poner_marcadores(mono, nuevo)
+    with pymupdf.open(mono) as d:
+        assert d.get_toc() == [[1, "Capítulo uno", 1], [2, "Las tierras", 2], [2, "Languages", 3], [1, "Capítulo dos", 4]]
+    bilingue = fabrica_pdf("bil.pdf", ["b", "c"])  # solo se tradujeron las páginas 2 y 3
+    layout.poner_marcadores(bilingue, nuevo, [2, 3])
+    with pymupdf.open(bilingue) as d:
+        assert d.get_toc() == [[1, "Las tierras", 1], [2, "Languages", 2]]

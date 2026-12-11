@@ -170,11 +170,14 @@ def _sin_tilde(letra: str) -> str:
 
 
 def _primera_letra(traduccion: str) -> tuple[str, str]:
-    """Separa la primera letra visible del resto, sin romper las etiquetas <i>/<b> iniciales."""
-    m = re.match(r"^((?:\s|<[^>]+>)*)([^\s<])", traduccion)
+    """Separa la primera letra visible del resto, sin romper las etiquetas <i>/<b> iniciales. Los signos
+    de apertura («¡Bienvenido», «¿Quién», «“Era») no pueden ser la capital: se quitan, como se hace al
+    componer capitales en español."""
+    m = re.match(r"^((?:\s|<[^>]+>|[¡¿«“\"'‘(\[—–-])*)([^\s<])", traduccion)
     if not m:
         return "", traduccion
-    return m.group(2), traduccion[: m.start(2)] + traduccion[m.end(2):]
+    inicio = re.sub(r"[¡¿«“\"'‘(\[—–-]", "", traduccion[: m.start(2)])
+    return m.group(2), inicio + traduccion[m.end(2):]
 
 
 def _dibujar_capital(pagina: pymupdf.Page, c: Capital, letra: str) -> None:

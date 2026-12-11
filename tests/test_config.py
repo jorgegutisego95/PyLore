@@ -14,7 +14,9 @@ def test_env_con_finales_windows(carpeta_app):
 
 def test_valores_por_defecto(carpeta_app):
     a = config.cargar_ajustes()
-    assert (a.modelo, a.nivel_razonamiento, a.lotes_por_peticion) == ("gemini-3.5-flash-lite", "low", 12)
+    assert (a.modelo, a.nivel_razonamiento, a.lotes_por_peticion) == ("gemini-3.8-flash", "low", 12)
+    # Cadena por defecto: el mejor Flash gratuito, otro Flash gratuito de respaldo y Flash-Lite al final.
+    assert [e["modelo"] for e in a.cadena("gemini-3.5-flash-lite")] == ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
 
 
 @pytest.mark.parametrize("nivel", ["minimal", "max", ""])
@@ -61,8 +63,27 @@ def test_ajustes_antiguos_pasan_a_12_lotes(tmp_path):
     archivo = tmp_path / "data" / "settings.json"
     archivo.write_text(json.dumps({"lotes_por_peticion": 8, "modelo": "gemini-3.5-flash"}), encoding="utf-8")
     a = config.cargar_ajustes(tmp_path)
-    assert a.lotes_por_peticion == 12 and a.version == 2 and a.modelo == "gemini-3.5-flash"
+    assert a.lotes_por_peticion == 12 and a.version == 3 and a.modelo == "gemini-3.8-flash"
     archivo.write_text(json.dumps({"lotes_por_peticion": 5}), encoding="utf-8")  # elegido a mano: se respeta
     assert config.cargar_ajustes(tmp_path).lotes_por_peticion == 5
     archivo.write_text(json.dumps({"lotes_por_peticion": 8, "version": 2}), encoding="utf-8")  # ya en versión 2
     assert config.cargar_ajustes(tmp_path).lotes_por_peticion == 8
+
+
+def test_migracion_al_mejor_flash_gratuito(tmp_path):
+    """Ajustes de la versión 2 (Flash-Lite o 3.5 Flash por defecto, que al agotarse pasaba a «flash» y
+    no a «lite»): pasan a 3.8 Flash con 3.6 Flash de respaldo. Lo elegido a mano se respeta."""
+    import json
+
+    from pylore import config
+
+    (tmp_path / "data").mkdir()
+    archivo = tmp_path / "data" / "settings.json"
+    archivo.write_text(json.dumps({"version": 2, "modelo": "gemini-3.5-flash",
+                                   "respaldo": [{"proveedor": "gemini", "modelo": "gemini-3.5-flash", "nivel": "low"}]}), encoding="utf-8")
+    a = config.cargar_ajustes(tmp_path)
+    assert a.modelo == "gemini-3.8-flash" and [e["modelo"] for e in a.respaldo] == ["gemini-3.6-flash"]
+    archivo.write_text(json.dumps({"version": 2, "modelo": "gemini-4-hydrogen",
+                                   "respaldo": [{"proveedor": "openai", "modelo": "gpt-x", "nivel": "low"}]}), encoding="utf-8")
+    a = config.cargar_ajustes(tmp_path)
+    assert a.modelo == "gemini-4-hydrogen" and [e["modelo"] for e in a.respaldo] == ["gpt-x"]

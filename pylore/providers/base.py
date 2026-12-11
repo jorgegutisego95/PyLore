@@ -233,6 +233,13 @@ class Proveedor(abc.ABC):
                 return max(candidatos, key=lambda m: (version(m), -len(m)))
         return self.info.modelo_ligero
 
+    def recomendar(self, modelos: list[str]) -> str:
+        """Modelo que se propone al configurar. Con plan gratuito, el mejor modelo gratuito si está en la
+        lista (en Gemini, «gemini-3.8-flash»); si no, o en los proveedores de pago, el ligero."""
+        if self.info.plan_gratuito and self.info.modelo_recomendado in modelos:
+            return self.info.modelo_recomendado
+        return self.elegir_ligero(modelos) or self.info.modelo_recomendado
+
     def nivel_admitido(self, nivel: str | None) -> str | None:
         """Ajusta el nivel de razonamiento a los que admite el proveedor."""
         niveles = self.info.niveles_razonamiento

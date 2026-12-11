@@ -215,25 +215,44 @@ TEXTO_NEHWON = [
 
 def test_buscar_en_el_visor(cliente, fabrica_pdf):
     c, gestor = cliente
-    pdf = fabrica_pdf("buscar.pdf", TEXTO_NEHWON)
+    pdf = fabrica_pdf("buscar.pdf", TEXTO_NEHWON + ["The Fatesworn are not Fate itself."])
     i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {}}).json()["anadidos"][0]
     r = c.get(f"/api/trabajos/{i}/buscar", params={"q": "fafhrd"}).json()
-    assert [x["pagina"] for x in r["resultados"]] == [2, 3]
-    assert r["resultados"][1]["original"] == 2 and r["resultados"][1]["traduccion"] == 0
-    assert "Fafhrd" in r["resultados"][0]["extracto"]
+    # Cada aparición, en orden de lectura, con su recuadro para resaltarla y un extracto.
+    assert [x["pagina"] for x in r["resultados"]] == [2, 3, 3]
+    primero = r["resultados"][0]
+    assert primero["texto"] == "Fafhrd" and "Gray Mouser and" in primero["antes"] and primero["despues"].startswith("fight")
+    assert len(primero["cajas"]) == 1 and primero["cajas"][0][2] > primero["cajas"][0][0]
+    # Palabras completas: «fate» no encuentra «Fatesworn»; varias palabras seguidas, sí.
+    assert [x["texto"] for x in c.get(f"/api/trabajos/{i}/buscar", params={"q": "fate"}).json()["resultados"]] == ["Fate"]
+    assert len(c.get(f"/api/trabajos/{i}/buscar", params={"q": "inner sea"}).json()["resultados"]) == 3
     assert c.get(f"/api/trabajos/{i}/buscar", params={"q": "x"}).json()["resultados"] == []  # demasiado corta
     assert c.get("/api/trabajos/noexiste/buscar", params={"q": "abc"}).status_code == 404
 
 
-def test_buscar_tambien_en_la_traduccion(cliente, fabrica_pdf):
+def test_buscar_en_la_traduccion_no_mezcla_idiomas(cliente, fabrica_pdf):
+    """Se busca en el documento elegido: un término inglés no devuelve páginas de la traducción donde ya
+    está traducido, ni al revés. El PDF parcial tiene el documento entero (numeración original)."""
     c, gestor = cliente
-    pdf = fabrica_pdf("orig.pdf", ["uno", "dos", "tres"])
+    pdf = fabrica_pdf("orig.pdf", ["uno", "dos", "the sword of Lankhmar"])
     i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {}}).json()["anadidos"][0]
-    parcial = fabrica_pdf("parcial.pdf", ["la espada de Lankhmar"])  # traducida solo la página 3
+    parcial = fabrica_pdf("parcial.pdf", ["uno", "dos", "la espada de Lankhmar"])  # traducida solo la página 3
     t = gestor.obtener(i)
     t.parcial, t.paginas_hechas = str(parcial), [3]
-    r = c.get(f"/api/trabajos/{i}/buscar", params={"q": "espada"}).json()["resultados"]
-    assert r == [{"pagina": 3, "original": 0, "traduccion": 1, "extracto": "la espada de Lankhmar…"}]
+    traduccion = c.get(f"/api/trabajos/{i}/buscar", params={"q": "espada", "lado": "traduccion"}).json()["resultados"]
+    assert [(x["pagina"], x["texto"]) for x in traduccion] == [(3, "espada")]
+    assert c.get(f"/api/trabajos/{i}/buscar", params={"q": "espada"}).json()["resultados"] == []  # no está en el original
+    assert c.get(f"/api/trabajos/{i}/buscar", params={"q": "sword", "lado": "traduccion"}).json()["resultados"] == []
+
+
+def test_capa_de_texto_de_una_pagina(cliente, fabrica_pdf):
+    c, gestor = cliente
+    pdf = fabrica_pdf("texto.pdf", ["Hola mundo", "Segunda página"])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {}}).json()["anadidos"][0]
+    r = c.get(f"/api/trabajos/{i}/texto/2").json()
+    assert [w[4] for w in r["palabras"]] == ["Segunda", "página"] and r["ancho"] > 0
+    assert c.get(f"/api/trabajos/{i}/texto/9").status_code == 404
+    assert c.get(f"/api/trabajos/{i}/texto/1", params={"lado": "traducido"}).status_code == 404  # aún sin traducir
 
 
 def test_terminos_del_manual(cliente, fabrica_pdf):
@@ -305,6 +324,44 @@ def test_retraducir_una_pagina_la_sustituye(cliente, fabrica_pdf, monkeypatch):
     assert not pieza.exists() and nuevo.mono == original.mono and "sustituida" in nuevo.mensaje
 
 
+@pytest.mark.parametrize("paginas_trabajo, pieza_completa", [(None, True), (None, False), ("2-3", True)])
+def test_retraducir_sustituye_con_el_documento_entero(cliente, fabrica_pdf, monkeypatch, paginas_trabajo, pieza_completa):
+    """El motor devuelve el PDF traducido con el documento ENTERO (numeración original), no una sola
+    página: antes la sustitución exigía una página y el PDF del trabajo nunca se actualizaba (quedaba
+    aparte «manual.p2-es.pdf»). También con un trabajo que solo tradujo parte del manual."""
+    import pymupdf
+
+    from pylore.engine.pipeline import ResultadoTraduccion
+
+    c, gestor = cliente
+    pdf = fabrica_pdf("manual.pdf", ["uno", "dos", "tres"])
+    opciones = {"salida": "ambas"} | ({"paginas": paginas_trabajo} if paginas_trabajo else {})
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": opciones}).json()["anadidos"][0]
+    original = gestor.obtener(i)
+    original.mono = str(fabrica_pdf("manual-es.pdf", ["UNO viejo", "DOS mal", "TRES viejo"]))
+    bilingue = ["DOS mal | dos", "TRES | tres"] if paginas_trabajo else ["UNO | uno", "DOS mal | dos", "TRES | tres"]
+    original.bilingue = str(fabrica_pdf("manual-es-bilingue.pdf", bilingue))
+    original.estado = original.estado.__class__.TERMINADO
+    nuevo = gestor.obtener(c.post(f"/api/trabajos/{i}/retraducir-pagina", headers=CABECERA, json={"pagina": 2}).json()["id"])
+    textos = ["uno", "DOS bien", "tres"] if pieza_completa else ["DOS bien"]
+    pieza = fabrica_pdf("manual.p2-es.pdf", textos)
+    pieza_bil = fabrica_pdf("manual.p2-es-bilingue.pdf", ["DOS bien | dos"])
+
+    class MotorFalso:
+        def traducir(self, *a, **k):
+            return ResultadoTraduccion(pdf_original=pdf, mono=pieza, bilingue=pieza_bil, paginas_traducidas=1)
+
+    import pylore.jobs as tr_mod
+
+    monkeypatch.setattr(tr_mod, "motor", lambda: MotorFalso())
+    gestor._procesar(nuevo)
+    with pymupdf.open(original.mono) as doc:
+        assert [p.get_text().strip() for p in doc] == ["UNO viejo", "DOS bien", "TRES viejo"]
+    with pymupdf.open(original.bilingue) as doc:
+        assert "DOS bien | dos" in [p.get_text().strip() for p in doc]
+    assert not pieza.exists() and not pieza_bil.exists()
+
+
 def test_la_pagina_carga_todos_sus_recursos(cliente):
     """Cada CSS, JS e icono que enlaza index.html se sirve (si no, la interfaz sale sin estilos)."""
     import re
@@ -315,3 +372,70 @@ def test_la_pagina_carga_todos_sus_recursos(cliente):
     assert {"/static/styles.css", "/static/app.js", "/static/icon.svg"} <= enlaces
     for enlace in enlaces:
         assert c.get(enlace).status_code == 200, enlace
+
+
+def test_exportar_todo_devuelve_un_zip(cliente):
+    import io
+    import zipfile
+
+    c, _ = cliente
+    r = c.get("/api/diagnostico")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    assert "pylore-diagnostico-" in r.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        assert {"version.json", "ajustes.json", "uso.json", "trabajos.json"} <= set(z.namelist())
+    assert c.post("/api/diagnostico/guardar-como", headers=CABECERA).status_code == 409  # solo en la ventana propia
+
+
+def test_retraducir_conserva_los_marcadores(cliente, fabrica_pdf, monkeypatch):
+    import pymupdf
+
+    from pylore.engine.pipeline import ResultadoTraduccion
+
+    c, gestor = cliente
+    pdf = fabrica_pdf("libro.pdf", ["uno", "dos", "tres"])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {"salida": "mono"}}).json()["anadidos"][0]
+    original = gestor.obtener(i)
+    original.mono = str(fabrica_pdf("libro-es.pdf", ["UNO", "DOS mal", "TRES"]))
+    with pymupdf.open(original.mono) as d:
+        d.set_toc([[1, "Uno", 1], [1, "Dos", 2], [1, "Tres", 3]])
+        d.saveIncr()
+    original.estado = original.estado.__class__.TERMINADO
+    nuevo = gestor.obtener(c.post(f"/api/trabajos/{i}/retraducir-pagina", headers=CABECERA, json={"pagina": 2}).json()["id"])
+    pieza = fabrica_pdf("libro.p2-es.pdf", ["uno", "DOS bien", "tres"])
+
+    class MotorFalso:
+        def traducir(self, *a, **k):
+            return ResultadoTraduccion(pdf_original=pdf, mono=pieza, bilingue=None, paginas_traducidas=1)
+
+    import pylore.jobs as tr_mod
+
+    monkeypatch.setattr(tr_mod, "motor", lambda: MotorFalso())
+    gestor._procesar(nuevo)
+    with pymupdf.open(original.mono) as d:
+        assert d.get_toc() == [[1, "Uno", 1], [1, "Dos", 2], [1, "Tres", 3]]
+        assert d[1].get_text().strip() == "DOS bien"
+
+
+def test_terminos_con_traduccion_propuesta(cliente, fabrica_pdf, monkeypatch):
+    """«Fate» se proponía con traducción «Fate». Ahora: los nombres que la traducción deja igual se
+    proponen igual (sin gastar cuota) y el resto se pide al modelo en una sola petición."""
+    c, gestor = cliente
+    textos = ["In Lankhmar the Fate of thieves is grim. Ask Lankhmar about Fate, and Lankhmar answers. Fate waits."] * 3
+    pdf = fabrica_pdf("fate.pdf", textos)
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {"lang_out": "es"}}).json()["anadidos"][0]
+    t = gestor.obtener(i)
+    trad = ["En Lankhmar el Destino de los ladrones es sombrío. Pregunta a Lankhmar por el Destino, y Lankhmar responde. El Destino espera."] * 3
+    t.parcial, t.paginas_hechas = str(fabrica_pdf("fate-es.pdf", trad)), [1, 2, 3]
+    peticiones = []
+
+    def proponer(terminos, lang_in, lang_out):
+        peticiones.append([x["original"] for x in terminos])
+        return {0: "Destino"}
+
+    monkeypatch.setattr("pylore.glossary.proponer_traducciones", proponer)
+    r = c.get(f"/api/trabajos/{i}/terminos").json()["terminos"]
+    propuestas = {x["original"]: (x["tipo"], x["propuesta"]) for x in r}
+    assert propuestas["Lankhmar"] == ("igual", "Lankhmar")
+    assert propuestas["Fate"] == ("traducir", "Destino")
+    assert len(peticiones) == 1 and "Fate" in peticiones[0] and "Lankhmar" not in peticiones[0]  # una sola petición

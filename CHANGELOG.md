@@ -3,6 +3,54 @@
 PyLore aún no tiene una versión definitiva: a partir de aquí se numera 0.x. Las versiones publicadas
 antes como 2.x se retiran de GitHub.
 
+## [0.3.0] — 2026-12-11
+### Maquetación
+- **Tablas sin filetes** (tablas de tirada como la 4-3 o la 5-2 de Lankhmar): se detectan por su
+  columna de tiradas («1», «2-11», «38+»…) y se traducen por celdas. Antes BabelDOC juntaba todas las
+  filas en un párrafo que se salía de la página.
+- **Un solo tamaño de letra por párrafo y por tabla**: una celda con forma de párrafo ya no se parte
+  en frases ajustadas por separado (trozos con letra diminuta y saltos de línea arbitrarios). Los
+  títulos y las celdas que ocupan varias columnas ya no se pisan.
+- **Palabras partidas a mitad** («se p-ueden», «P / ublishing»): el párrafo se recompone entero, con
+  cortes por palabras y un único tamaño (puede crecer hacia el hueco libre de debajo). Si ni así cabe,
+  se queda como estaba, con el guion.
+- **Índices y listas**: cada entrada del índice va en su línea, con los puntos guía y el número de
+  página; las listas de líneas cortas (bibliografías, créditos) ya no se funden en un párrafo.
+- **Marcadores del PDF traducidos** (una petición por documento). En el bilingüe apuntan a su página.
+- Títulos en mayúsculas («LANGUAGES OF NEHWON») y cabeceras («Page 8») que el modelo devolvía sin
+  traducir ya no se dan por buenos. Se quitan los caracteres de control del original (el rombo tras
+  «Corrupción:»). La capital decorativa ya no toma un «¡» o un «¿» como letra.
+
+### Vista previa
+- **Texto seleccionable y copiable** (capa de texto sobre cada página).
+- **Buscador nuevo**: busca en el original o en la traducción (sin mezclar idiomas), palabras
+  completas y sin distinguir tildes; resalta cada aparición como una selección, muestra la lista de
+  resultados a la derecha con su sección del manual y pasa de uno a otro con ▲▼, Intro y Mayús+Intro
+  sin perder la posición.
+- **Zoom** como en los navegadores: Ctrl + / Ctrl − / Ctrl 0, Ctrl+rueda, porcentaje visible y botón
+  para volver al 100 %. Al volver a entrar, zoom, modo de vista y búsqueda empiezan de cero.
+- **Retraducir página** con su barra de progreso encima de la página. Corregido: la página nunca se
+  sustituía en el PDF traducido (quedaba aparte un PDF suelto) y se perdía su marcador.
+- La verificación dice «+15 % más largo que el original» en vez de «115 % de longitud traducida».
+
+### Glosario
+- **Términos del manual con traducción propuesta**: los nombres que la traducción dejó igual se
+  proponen igual (sin gastar cuota) y el resto («Fate», «Strength») se piden al modelo en una sola
+  petición. Antes todos se proponían sin traducir.
+- Al vaciar el filtro, la lista se coloca en la última fila editada en vez de volver al principio.
+
+### Modelo y cuota
+- **Por defecto, Gemini 3.8 Flash** (el mejor modelo con plan gratuito según la página oficial de
+  precios), con **3.6 Flash** de respaldo y **3.5 Flash-Lite** al final. Cada modelo tiene su propia
+  cuota diaria. Los ajustes que tenían Flash-Lite o 3.5 Flash por defecto se actualizan solos.
+- Corregido: al agotarse la cuota se pasaba a un «flash» en vez de al Flash-Lite. El modelo ligero
+  solo puede ser un Flash-Lite, y el asistente pone el modelo anterior al final del respaldo.
+
+### Registro y ayuda
+- **Registro exhaustivo solo en las beta**, según el número de versión (en las estables, lo necesario).
+- **«Exportar todo»** (Ayuda): un ZIP con el registro, los ajustes, la versión, el sistema, el consumo
+  y el estado de los trabajos, sin claves, correos, nombre de usuario ni nombres de archivo.
+
 ## [0.3.0-beta.3] — 2026-12-10 (beta)
 ### Añadido
 - **Términos del manual** (botón «🔎 Términos» en cada trabajo): busca en local, sin gastar cuota, los

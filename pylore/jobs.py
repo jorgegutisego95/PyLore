@@ -340,27 +340,40 @@ class GestorTrabajos:
         return t
 
     def _sustituir_pagina(self, t: Trabajo) -> str | None:
-        """Pone la página retraducida en los PDF del trabajo original. Devuelve el mensaje final."""
+        """Pone la página retraducida en los PDF del trabajo original. Devuelve el mensaje final.
+
+        El PDF traducido tiene el documento entero con la numeración original (la página n es la n); el
+        bilingüe, solo las páginas traducidas (la n va en su posición dentro de esa lista). La retraducción
+        también trae el documento entero en su PDF traducido, o solo esa página (según de dónde venga)."""
         import pymupdf
 
         datos = self.buscar_en_historial(t.sustituye["trabajo"]) if t.sustituye else None
         pagina = (t.sustituye or {}).get("pagina")
         if not datos or not pagina:
             return None
-        hechas = pdftools.analizar_paginas((datos.get("opciones") or {}).get("paginas"), pdftools.numero_paginas(Path(datos["pdf"])))
-        indice = hechas.index(pagina)
+        total = pdftools.numero_paginas(Path(datos["pdf"]))
+        hechas = pdftools.analizar_paginas((datos.get("opciones") or {}).get("paginas"), total)
         hechos = []
         for tipo, nuevo in (("mono", t.mono), ("bilingue", t.bilingue)):
             destino = Path(datos.get(tipo) or "")
-            if not nuevo or not destino.is_file() or not Path(nuevo).is_file():
+            if not nuevo or not destino.is_file() or not Path(nuevo).is_file() or Path(nuevo) == destino:
                 continue
             try:
                 with pymupdf.open(destino) as doc, pymupdf.open(nuevo) as pieza:
-                    if doc.page_count != len(hechas) or pieza.page_count != 1:
-                        log.warning("No se sustituye la página %d en %s (páginas distintas).", pagina, destino.name)
+                    if doc.page_count == total:
+                        indice = pagina - 1
+                    elif doc.page_count == len(hechas):
+                        indice = hechas.index(pagina)
+                    else:
+                        log.warning("No se sustituye la página %d en %s (%d páginas; se esperaban %d o %d).",
+                                    pagina, destino.name, doc.page_count, total, len(hechas))
                         continue
+                    origen = pagina - 1 if pieza.page_count == total and total > 1 else 0
+                    toc = doc.get_toc(simple=True)  # al borrar la página se perdería su marcador
                     doc.delete_page(indice)
-                    doc.insert_pdf(pieza, start_at=indice)
+                    doc.insert_pdf(pieza, from_page=origen, to_page=origen, start_at=indice)
+                    if toc:
+                        doc.set_toc(toc)
                     temporal = destino.with_suffix(".tmp.pdf")
                     doc.save(temporal, garbage=3, deflate=True)
                 temporal.replace(destino)

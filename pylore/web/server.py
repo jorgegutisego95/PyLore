@@ -26,7 +26,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import ID_APP, NOMBRE_APP, __version__, config, credentials, i18n, pdftools, system, usage
+from .. import ID_APP, NOMBRE_APP, __version__, config, credentials, i18n, logs, pdftools, system, usage
 from .. import glossary as glosario_mod
 from ..engine.pipeline import OpcionesTraduccion
 from ..i18n import N_, tr
@@ -140,7 +140,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     app.state.servidor = None  # lo rellena iniciar.py (para «Cerrar programa»)
     app.state.dialogo_guardar = None  # en la ventana propia: función (nombre) -> ruta elegida o None
     app.state.al_apagar = None  # en la ventana propia: cierra la ventana
-    cache_paginas: dict[tuple, bytes] = {}
+    cache_paginas: dict[tuple, bytes | dict] = {}  # imágenes de página y su capa de texto
     i18n.fijar_idioma(config.cargar_ajustes().idioma_interfaz)
     hosts_validos = {f"127.0.0.1:{puerto}", f"localhost:{puerto}", "127.0.0.1", "localhost", "testserver"}
 
@@ -427,7 +427,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
                 mensaje = N_("La clave no es válida. Comprueba que la has copiado entera y que está activa.")
             return JSONResponse({"ok": False, "mensaje": mensaje}, status_code=400)
         donde = credentials.guardar(prov.info.id, clave)
-        return {"ok": True, "donde": donde, "modelos": modelos, "recomendado": prov.elegir_ligero(modelos) or prov.info.modelo_recomendado}
+        return {"ok": True, "donde": donde, "modelos": modelos, "recomendado": prov.recomendar(modelos)}
 
     @app.delete("/api/proveedores/{id_proveedor}/clave")
     def borrar_clave(id_proveedor: str):
@@ -440,7 +440,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         prov = _proveedor_o_404(id_proveedor)
         try:
             modelos = listar_modelos(prov.info.id)
-            return {"modelos": modelos, "recomendado": prov.elegir_ligero(modelos) or prov.info.modelo_recomendado}
+            return {"modelos": modelos, "recomendado": prov.recomendar(modelos)}
         except ErrorProveedor as exc:
             return JSONResponse({"modelos": list(prov.info.modelos_sugeridos), "mensaje": exc.mensaje_usuario}, status_code=200)
 
@@ -529,8 +529,13 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         original, traducido, hechas, t = _fuentes_vista(id_trabajo)
         if not original.is_file():
             raise HTTPException(404, N_("El PDF original ya no existe."))
+        import pymupdf
+
+        with pymupdf.open(original) as doc:
+            ancho_pagina = round(doc[0].rect.width, 1) if doc.page_count else 612.0
         return {
             "nombre": t.get("nombre"),
+            "ancho_pagina": ancho_pagina,  # en puntos: el zoom del visor lo toma como 100 % (a 96 ppp)
             "paginas_documento": pdftools.numero_paginas(original),
             "paginas_traducidas": hechas,
             "hay_traduccion": traducido is not None,
@@ -548,37 +553,47 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         return {"ok": True, "id": t.id}
 
     @app.get("/api/trabajos/{id_trabajo}/buscar")
-    def buscar(id_trabajo: str, q: str = ""):
-        """Páginas donde aparece `q` en el original y en la traducción (para el buscador del visor)."""
+    def buscar(id_trabajo: str, q: str = "", lado: str = "original"):
+        """Apariciones de `q` (palabras completas) en el original o en la traducción, en orden de lectura,
+        con sus recuadros para resaltarlas y la sección del manual en la que caen."""
         import pymupdf
 
         consulta = q.strip()
         if len(consulta) < 2:
-            return {"consulta": consulta, "resultados": []}
+            return {"consulta": consulta, "lado": lado, "resultados": []}
         original, traducido, hechas, _t = _fuentes_vista(id_trabajo)
         if not original.is_file():
             raise HTTPException(404, N_("El PDF original ya no existe."))
-        encontrados: dict[int, dict] = {}
+        with pymupdf.open(original) as doc:
+            toc, total = doc.get_toc(simple=True), doc.page_count
+        if lado == "traduccion":
+            if traducido is None:
+                return {"consulta": consulta, "lado": lado, "resultados": []}
+            # El PDF traducido tiene el documento entero, con la numeración original.
+            resultados = pdftools.buscar_en_pdf(traducido, consulta, hechas, toc)
+        else:
+            resultados = pdftools.buscar_en_pdf(original, consulta, list(range(1, min(total, 2000) + 1)), toc)
+        return {"consulta": consulta, "lado": lado, "resultados": resultados}
 
-        def recorrer(ruta: Path, paginas: list[tuple[int, int]], lado: str) -> None:
-            with pymupdf.open(ruta) as doc:
-                for indice, numero in paginas:
-                    if indice >= doc.page_count:
-                        continue
-                    texto = " ".join(doc[indice].get_text().split())
-                    posiciones = [m.start() for m in re.finditer(re.escape(consulta), texto, re.IGNORECASE)]
-                    if posiciones:
-                        r = encontrados.setdefault(numero, {"pagina": numero, "original": 0, "traduccion": 0, "extracto": ""})
-                        r[lado] = len(posiciones)
-                        if not r["extracto"] or lado == "traduccion":
-                            i = posiciones[0]
-                            r["extracto"] = ("…" if i > 50 else "") + texto[max(0, i - 50):i + len(consulta) + 70] + "…"
-
-        total = pdftools.numero_paginas(original)
-        recorrer(original, [(n - 1, n) for n in range(1, min(total, 2000) + 1)], "original")
-        if traducido is not None:
-            recorrer(traducido, list(enumerate(hechas)), "traduccion")
-        return {"consulta": consulta, "resultados": sorted(encontrados.values(), key=lambda r: r["pagina"])[:300]}
+    @app.get("/api/trabajos/{id_trabajo}/texto/{numero}")
+    def texto_pagina(id_trabajo: str, numero: int, lado: str = "original"):
+        """Palabras de la página con su posición: el visor las pone, invisibles, encima de la imagen para
+        poder seleccionar y copiar texto."""
+        original, traducido, hechas, _t = _fuentes_vista(id_trabajo)
+        fuente = original
+        if lado == "traducido":
+            if traducido is None or numero not in hechas:
+                raise HTTPException(404, N_("Esta página aún no está traducida."))
+            fuente = traducido
+        clave = ("texto", str(fuente), fuente.stat().st_mtime, numero)
+        if clave not in cache_paginas:
+            try:
+                cache_paginas[clave] = pdftools.palabras_pagina(fuente, numero)
+            except ValueError as exc:
+                raise HTTPException(404, tr(str(exc))) from exc
+            while len(cache_paginas) > 160:
+                cache_paginas.pop(next(iter(cache_paginas)))
+        return cache_paginas[clave]
 
     @app.get("/api/trabajos/{id_trabajo}/terminos")
     def terminos(id_trabajo: str):
@@ -593,8 +608,32 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         except ValueError:
             paginas = None
         conocidos = [e.original for e in glosario_mod.cargar_glosario(glosario_mod.rutas_glosario_para(pdf))]
-        return {"lang_out": opciones.get("lang_out") or i18n.DESTINO_POR_DEFECTO, "nombre": t.get("nombre"),
-                "terminos": glosario_mod.sugerir_terminos(pdf, paginas, conocidos)}
+        lang_out = opciones.get("lang_out") or i18n.DESTINO_POR_DEFECTO
+        sugeridos = glosario_mod.sugerir_terminos(pdf, paginas, conocidos)
+        # Cómo quedó cada término en la traducción ya hecha (en local) y, para los que se tradujeron,
+        # una propuesta del modelo en una sola petición. Sin traducción o sin cuota, se quedan vacíos
+        # para que el usuario los rellene (antes se proponía el original: «Fate» → «Fate»).
+        _o, traducido, hechas, _t = _fuentes_vista(id_trabajo)
+        texto_o = texto_t = ""
+        if traducido is not None and hechas:
+            import pymupdf
+
+            with pymupdf.open(pdf) as d_o, pymupdf.open(traducido) as d_t:
+                comunes = [p for p in hechas[:400] if p <= min(d_o.page_count, d_t.page_count)]
+                texto_o = " ".join(d_o[p - 1].get_text() for p in comunes)
+                texto_t = " ".join(d_t[p - 1].get_text() for p in comunes)
+        glosario_mod.clasificar_terminos(sugeridos, texto_o, texto_t)
+        for x in sugeridos:
+            x["propuesta"] = x["original"] if x["tipo"] == "igual" else ""
+        pedir = [x for x in sugeridos if x["tipo"] != "igual"]
+        if pedir:
+            try:
+                propuestas = glosario_mod.proponer_traducciones(pedir, opciones.get("lang_in") or "en", lang_out)
+                for i, x in enumerate(pedir):
+                    x["propuesta"] = propuestas.get(i, "")
+            except Exception:  # noqa: BLE001 - sin propuesta, el usuario la escribe
+                log.warning("No se pudo pedir la traducción de los términos sugeridos.", exc_info=True)
+        return {"lang_out": lang_out, "nombre": t.get("nombre"), "terminos": sugeridos}
 
     @app.get("/api/trabajos/{id_trabajo}/pagina/{numero}")
     def pagina(id_trabajo: str, numero: int, lado: str = "original", ancho: int = 900):
@@ -642,6 +681,31 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
                 limpias.append(glosario_mod.EntradaGlosario(o.replace(";", ","), t.replace(";", ","), idioma))
         ruta = glosario_mod.guardar_glosario(system.ruta_glosario_usuario(), limpias)
         return {"ok": True, "ruta": str(ruta), "total": len(limpias)}
+
+    def _diagnostico() -> Path:
+        import tempfile
+
+        nombre = f"pylore-diagnostico-{__version__}-{time.strftime('%Y%m%d-%H%M')}.zip"
+        trabajos = list(gestor.instantanea().get("trabajos") or []) + list(gestor.historial())
+        return logs.crear_diagnostico(Path(tempfile.mkdtemp(prefix="pylore-diag-")) / nombre, system.ruta_log(),
+                                      asdict(config.cargar_ajustes()), usage.resumen(), trabajos, __version__)
+
+    @app.get("/api/diagnostico")
+    def descargar_diagnostico():
+        """Todo lo que hace falta para pedir ayuda, sin claves ni datos personales (ver `logs.crear_diagnostico`)."""
+        ruta = _diagnostico()
+        return FileResponse(ruta, media_type="application/zip", filename=ruta.name)
+
+    @app.post("/api/diagnostico/guardar-como")
+    def guardar_diagnostico():
+        if app.state.dialogo_guardar is None:
+            raise HTTPException(409, N_("Solo disponible en la ventana de PyLore."))
+        ruta = _diagnostico()
+        destino = app.state.dialogo_guardar(ruta.name)
+        if not destino:
+            return {"ok": False}
+        shutil.copyfile(ruta, destino)
+        return {"ok": True, "ruta": str(destino)}
 
     @app.post("/api/abrir-registro")
     def abrir_registro():

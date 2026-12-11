@@ -67,6 +67,26 @@ _RE_REGLAS_GLOSARIO = re.compile(r"\n## Glossary\n.*?(?=\n## |\Z)", re.DOTALL)
 _RE_NUMERO = re.compile(r"^\d+\.\s+")
 _RE_VALLA = re.compile(r"^```(?:json)?\s*|\s*```$")
 _RE_PALABRA_PROSA = re.compile(r"\b[a-záéíóúñàèçäöüß]{3,}\b")  # palabras en minúscula: señal de prosa
+# Caracteres de control que traen algunos PDF dentro del texto (un «\x07» antes de «Roll 1d6» en la pág. 18
+# de Lankhmar): la letra los pinta como un rombo. Se quitan antes de pedir la traducción, también
+# escritos como «\u0007» dentro del JSON de los lotes; los saltos de línea y tabuladores se quedan.
+_RE_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\\u00(?:0[0-8bcefBCEF]|1[0-9a-fA-F]|7[fF])")
+
+
+def sin_control(texto: str) -> str:
+    return _RE_CONTROL.sub("", texto) if texto else texto
+
+
+_RE_MAYUSCULAS = re.compile(r"\b[A-ZÁÉÍÓÚÑÀÈÇÄÖÜ]{4,}\b")  # «LANGUAGES OF NEHWON»: un título, no un nombre
+_RE_CABECERA = re.compile(r"^[A-ZÁÉÍÓÚ][a-záéíóúñ]{2,}\.?\s+[\dIVXLC]")  # «Page 8», «Table 4-3», «Chapter IV»
+
+
+def _no_hace_falta_traducir(texto: str) -> bool:
+    """¿Es un texto que puede quedarse igual (nombres, números, códigos: «Fafhrd», «1d6», «DC 15»)? Un
+    título en mayúsculas o una cabecera «Page 8» que vuelven igual son un descuido del modelo: merecen
+    la segunda oportunidad que les da BabelDOC."""
+    return (not _RE_PALABRA_PROSA.search(texto) and not _RE_MAYUSCULAS.search(texto)
+            and not _RE_CABECERA.match(texto))
 
 
 class RespuestaNoRepartible(ValueError):
@@ -667,6 +687,7 @@ class TraductorRolLLM(BaseTranslator):
         if text is None:  # sonda de BabelDOC: «sí, soy un traductor LLM»
             return None
         # BabelDOC ya incluye nuestro prompt de sistema (custom_system_prompt) en `text`.
+        text = sin_control(text)
         json_pedido = bool(rate_limit_params and rate_limit_params.get("request_json_mode"))
         if json_pedido:
             respuesta = self.agrupador.traducir(text) if self.agrupador is not None else self._llamar(text, sistema=None, formato_json=True)
@@ -698,9 +719,8 @@ class TraductorRolLLM(BaseTranslator):
             return
         for e in lote.entradas:
             entrada = str(e.get("input", "")).strip()
-            # Solo textos cortos: un párrafo de prosa que vuelve igual puede ser un descuido del
-            # modelo y merece la segunda oportunidad que le da BabelDOC.
-            if entrada and len(_RE_PALABRA_PROSA.findall(entrada)) < 6 and salidas.get(e.get("id"), "").strip() == entrada:
+            # Solo nombres, números y códigos (ver `_no_hace_falta_traducir`).
+            if entrada and _no_hace_falta_traducir(entrada) and salidas.get(e.get("id"), "").strip() == entrada:
                 self._sin_cambios.add(entrada)
 
     def metricas_completas(self) -> dict[str, int]:
@@ -714,6 +734,7 @@ class TraductorRolLLM(BaseTranslator):
         """Ruta sencilla (un párrafo suelto). BabelDOC la usa como reserva."""
         from ..prompt import prompt_parrafo
 
+        text = sin_control(text)
         if text and text.strip() in self._sin_cambios:
             self.metricas.sin_cambios_evitadas += 1
             return text

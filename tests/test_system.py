@@ -121,7 +121,7 @@ def test_migra_una_instalacion_antigua(carpeta_app, fabrica_pdf):
     assert gestor.historial()[0]["mono"] == str(carpeta_app / "traducidos" / "L-es.pdf")
     # Ajustes y consumo se leen de sus archivos nuevos (y los ajustes de la beta.2 pasan a 12 lotes).
     a = config.cargar_ajustes()
-    assert a.modelo == "gemini-3.5-flash" and a.lotes_por_peticion == 12
+    assert a.modelo == "gemini-3.8-flash" and a.lotes_por_peticion == 12  # ajustes v1 → v3 (mejor Flash gratuito)
     assert (datos / "usage.json").read_text(encoding="utf-8") == "{\"2026-12-09\": {}}"
 
 

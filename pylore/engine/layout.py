@@ -28,9 +28,11 @@ from __future__ import annotations
 import functools
 import html
 import io
+import json
 import logging
 import re
 import statistics
+import unicodedata
 from pathlib import Path
 
 import pymupdf
@@ -43,7 +45,10 @@ GUION = "-"
 
 
 def _es_babeldoc(fuente: str) -> bool:
-    return "Noto" in fuente
+    """Texto compuesto por BabelDOC («Noto Serif Regular», con espacios). Lo que compone PyLore (tablas,
+    capitales, párrafos recompuestos) lleva el nombre del archivo («NotoSerif-Regular») y no se toca:
+    así, al reanudar un trabajo, un párrafo ya recompuesto no se vuelve a recomponer."""
+    return fuente.startswith(("Noto Serif", "Noto Sans"))
 
 
 @functools.lru_cache(maxsize=16)
@@ -74,12 +79,22 @@ def _texto(linea: dict) -> str:
 
 
 def vocabulario(paginas: list[pymupdf.Page]) -> set[str]:
-    """Palabras que aparecen en mitad de alguna línea (las de los bordes pueden ser trozos)."""
+    """Palabras completas del documento: las de mitad de línea y las de los bordes que seguro no son
+    trozos (la última si va seguida de espacio o puntuación; la primera si la línea anterior acababa
+    en espacio o puntuación)."""
     voc: set[str] = set()
     for p in paginas:
         for bloque in _lineas(p):
+            previa = ""
             for ln in bloque:
-                voc.update(w.lower() for w in _PALABRA.findall(_texto(ln))[1:-1])
+                texto = _texto(ln)
+                palabras = _PALABRA.findall(texto)
+                voc.update(w.lower() for w in palabras[1:-1])
+                if palabras and (not previa or not previa[-1:].isalnum()):
+                    voc.add(palabras[0].lower())
+                if len(palabras) > 1 and not texto[-1:].isalnum():
+                    voc.add(palabras[-1].lower())
+                previa = texto
     return voc
 
 
@@ -154,12 +169,190 @@ def reparar(pdf: Path, indices: list[int] | None = None) -> int:
 
 
 
+# ─── párrafos recompuestos ────────────────────────────────────────────────────────────────────
+# Un párrafo con palabras partidas por cualquier letra se vuelve a componer entero: mismo sitio, corte
+# por palabras y UN tamaño de letra para todo el párrafo (si no cabe, se reduce todo, no la última
+# frase). Puede crecer hacia el hueco libre de debajo. Si ni así cabe, se queda como está (con guion).
+REDUCCION_PARRAFO = 0.8
+
+
+def _fuentes_noto(familia: str) -> tuple[Path | None, str]:
+    """Carpeta y CSS @font-face de Noto Serif o Noto Sans (las letras de BabelDOC), si están en su caché."""
+    try:
+        from babeldoc.assets.assets import get_font_and_metadata
+
+        archivos = {e: Path(get_font_and_metadata(f"Noto{familia}-{e}.ttf")[0])
+                    for e in ("Regular", "Italic", "Bold", "BoldItalic")}
+    except Exception:  # noqa: BLE001
+        return None, ""
+    css = "".join(
+        f"@font-face {{font-family: pylore; src: url({a.name}); font-style: {'italic' if 'Italic' in e else 'normal'}; "
+        f"font-weight: {'bold' if 'Bold' in e else 'normal'};}}"
+        for e, a in archivos.items()
+    )
+    return archivos["Regular"].parent, css
+
+
+def _recomponible(spans: list[dict]) -> bool:
+    """¿Se puede volver a componer en Noto? Sí si casi todo es texto de BabelDOC y lo que conserva la
+    letra original (nombres en negrita, «CL», tiradas…) son caracteres corrientes, no símbolos ni
+    glifos privados (que Noto no tiene)."""
+    noto = sum(len(s["chars"]) for s in spans if _es_babeldoc(s["font"]))
+    total = sum(len(s["chars"]) for s in spans)
+    if not total or noto < total * 0.7:
+        return False
+    for s in spans:
+        if not _es_babeldoc(s["font"]):
+            if "symbol" in s["font"].lower() or "dingbat" in s["font"].lower():
+                return False
+            if any(unicodedata.category(c["c"])[0] not in "LNPZS" or unicodedata.category(c["c"]) == "Co" for c in s["chars"]):
+                return False
+    return True
+
+
+def _parrafos_del_bloque(bloque: list[dict]) -> list[list[dict]]:
+    """Las líneas de un bloque, separadas en párrafos por los huecos verticales."""
+    parrafos: list[list[dict]] = []
+    for ln in bloque:
+        alto = ln["bbox"][3] - ln["bbox"][1]
+        if parrafos and ln["bbox"][1] - parrafos[-1][-1]["bbox"][3] <= alto * 0.5 and ln["bbox"][1] > parrafos[-1][-1]["bbox"][1]:
+            parrafos[-1].append(ln)
+        else:
+            parrafos.append([ln])
+    return parrafos
+
+
+def _html_linea(ln: dict) -> str:
+    partes = []
+    for sp in ln["spans"]:
+        texto = html.escape("".join(c["c"] for c in sp["chars"]))
+        cursiva, negrita = estilo(sp)
+        if cursiva and texto.strip():
+            texto = f"<i>{texto}</i>"
+        if negrita and texto.strip():
+            texto = f"<b>{texto}</b>"
+        partes.append(texto)
+    return "".join(partes).replace("</i><i>", "").replace("</b><b>", "")
+
+
+def _html_parrafo(lineas: list[dict], partidas: set[int]) -> str:
+    """Texto del párrafo con sus cursivas y negritas; las palabras partidas (por BabelDOC o con guion
+    a final de línea) se vuelven a unir."""
+    unido = ""
+    for i, ln in enumerate(lineas):
+        parte = _html_linea(ln).strip()
+        if not unido:
+            unido = parte
+        elif i - 1 in partidas:
+            unido = re.sub(r"[-\u00ad](</[ib]>)?$", r"\1", unido) + parte
+        elif re.search(r"\w[-\u00ad](</[ib]>)?$", unido) and re.match(r"(<[ib]>)?[a-záéíóúñü]", parte):
+            unido = re.sub(r"[-\u00ad](</[ib]>)?$", r"\1", unido) + parte
+        else:
+            unido = f"{unido} {parte}"
+    return re.sub(r"\s+", " ", unido).strip()
+
+
+def _hueco_debajo(pagina: pymupdf.Page, caja: pymupdf.Rect, otras: list[pymupdf.Rect]) -> float:
+    """Hasta dónde puede crecer `caja` hacia abajo sin pisar otro texto, una imagen o un dibujo."""
+    limite = pagina.rect.height - 30
+    for r in otras:
+        if r.y0 >= caja.y1 - 1 and r.x0 < caja.x1 - 1 and r.x1 > caja.x0 + 1:
+            limite = min(limite, r.y0 - 2)
+    return max(caja.y1, limite)
+
+
+def recomponer(pdf: Path, indices: list[int] | None = None) -> int:
+    """Recompone los párrafos con palabras partidas a mitad. Devuelve cuántos párrafos ha recompuesto."""
+    total = 0
+    with pymupdf.open(pdf) as doc:
+        voc = vocabulario(list(doc))
+        for i in indices if indices is not None else range(doc.page_count):
+            if i < doc.page_count:
+                total += _recomponer_pagina(doc[i], voc)
+        if total:
+            temporal = pdf.with_suffix(".parrafos.pdf")
+            doc.save(temporal, garbage=3, deflate=True)
+    if total:
+        temporal.replace(pdf)
+        log.info("Párrafos recompuestos (palabras partidas): %d.", total)
+    return total
+
+
+def _recomponer_pagina(pagina: pymupdf.Page, voc: set[str]) -> int:
+    marcas = {(round(c["x"], 1), round(c["y"], 1)) for c in cortes(pagina, voc)}
+    if not marcas:
+        return 0
+    bloques = _lineas(pagina)
+    graficos = [pymupdf.Rect(im["bbox"]) for im in pagina.get_image_info()]
+    graficos += [d["rect"] for d in pagina.get_drawings() if d["rect"].width > 2 and d["rect"].height > 2]
+    planes = []
+    for bloque in bloques:
+        for lineas in _parrafos_del_bloque(bloque):
+            partidas = set()
+            for k, ln in enumerate(lineas[:-1]):
+                span = next(s for s in reversed(ln["spans"]) if s["chars"])
+                ultimo = span["chars"][-1]
+                if (round(ultimo["bbox"][2], 1), round(ultimo["origin"][1], 1)) in marcas:
+                    partidas.add(k)
+            if not partidas:
+                continue
+            spans = [s for ln in lineas for s in ln["spans"] if s["chars"]]
+            if not _recomponible(spans) or any(abs(ln["dir"][1]) > 0.01 for ln in lineas):
+                continue
+            caja = pymupdf.Rect(lineas[0]["bbox"])
+            for ln in lineas[1:]:
+                caja |= pymupdf.Rect(ln["bbox"])
+            propias = {id(ln) for ln in lineas}
+            otras = [pymupdf.Rect(ln["bbox"]) for b in bloques for ln in b if id(ln) not in propias] + graficos
+            abajo = _hueco_debajo(pagina, caja, otras)
+            tamano = statistics.median(s["size"] for s in spans)
+            color = statistics.mode(s["color"] for s in spans)
+            derecha = caja.x1
+            llenas = sum(1 for ln in lineas[:-1] if derecha - ln["bbox"][2] < tamano * 1.5)
+            alineacion = "justify" if len(lineas) > 1 and llenas >= (len(lineas) - 1) * 0.7 else "left"
+            planes.append((lineas, partidas, caja, abajo, tamano, color, alineacion,
+                           "Sans" if "Sans" in spans[0]["font"] else "Serif"))
+    hechos = []
+    for lineas, partidas, caja, abajo, tamano, color, alineacion, familia in planes:
+        carpeta, css = _fuentes_noto(familia)
+        texto = _html_parrafo(lineas, partidas)
+        destino = pymupdf.Rect(caja.x0, caja.y0, caja.x1 + 0.5, abajo)
+        t = tamano
+        while t >= tamano * REDUCCION_PARRAFO:
+            if cabe(html_parrafo(texto, t, color, css, alineacion=alineacion), [destino], carpeta):
+                break
+            t -= 0.2
+        else:
+            continue  # ni reduciendo cabe: se deja como estaba (llevará el guion)
+        hechos.append((lineas, html_parrafo(texto, t, color, css, alineacion=alineacion), destino, carpeta))
+    if not hechos:
+        return 0
+    for lineas, *_ in hechos:
+        for ln in lineas:
+            r = pymupdf.Rect(ln["bbox"])
+            margen = r.height * 0.25  # las líneas vecinas se solapan un poco: que no se borre ninguna
+            pagina.add_redact_annot(pymupdf.Rect(r.x0, r.y0 + margen, r.x1, r.y1 - margen))
+    pagina.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    for _parrafo, html_texto, destino, carpeta in hechos:
+        dibujar_texto(pagina, html_texto, [destino], carpeta)
+    return len(hechos)
+
+
 # ─── texto_pdf ─────────────────────────────────────────────────────────────────────────────────
 
 def lineas(pagina: pymupdf.Page) -> list[dict]:
     """Líneas de la página con el número de bloque al que pertenecen (el PDF agrupa en un bloque
     las líneas de un mismo párrafo)."""
     return [dict(linea, bloque=i) for i, b in enumerate(pagina.get_text("dict")["blocks"]) for linea in b.get("lines", [])]
+
+
+def tamano_dominante(spans: list[dict]) -> float:
+    """Tamaño de la mayor parte del texto (cuenta por caracteres: una llamada de nota volada no lo baja)."""
+    pesos: dict[float, int] = {}
+    for sp in spans:
+        tam = round(sp.get("size", 10.0), 1)
+        pesos[tam] = pesos.get(tam, 0) + len(sp["text"].strip())
+    return max(pesos, key=pesos.get) if pesos else 10.0
 
 
 def tamano_habitual(lineas: list[dict]) -> float:
@@ -174,13 +367,20 @@ def estilo(span: dict) -> tuple[bool, bool]:
     return cursiva, negrita
 
 
+_RE_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # p. ej. un «\x07» suelto en el PDF
+
+
 def a_html(lineas: list[dict]) -> str:
     """Líneas del párrafo → HTML con <i>/<b>; une las palabras partidas con guion a final de línea."""
     partes = []
+    base = tamano_dominante([sp for ln in lineas for sp in ln["spans"]])
     for ln in lineas:
         texto_linea = []
         for sp in ln["spans"]:
-            texto = html.escape(sp["text"])
+            texto = html.escape(_RE_CONTROL.sub("", sp["text"]))
+            if sp.get("size", base) < base * 0.8 and re.fullmatch(r"\s*[\d*†‡]{1,3}\s*", sp["text"]):
+                texto_linea.append(f"<sup>{texto.strip()}</sup>")  # llamada de nota volada
+                continue
             cursiva, negrita = estilo(sp)
             if cursiva:
                 texto = f"<i>{texto}</i>"
@@ -306,6 +506,60 @@ def componer_mono(original: Path, traducidas: dict[int, tuple[Path, int]], desti
     finally:
         for d in abiertos.values():
             d.close()
+
+
+# ─── marcadores (índice del lector de PDF) ─────────────────────────────────────────────────────
+def prompt_marcadores(titulos: list[str], nombre_destino: str) -> str:
+    entradas = [{"id": str(i), "input": t} for i, t in enumerate(titulos)]
+    return (
+        f"Translate each item's 'input' into {nombre_destino}, following all the rules above. The items are the "
+        "bookmarks (outline) of a book: chapter and section titles. Keep each one as short as the original and use "
+        "the same capitalization style as a title in that language. "
+        'Return only a JSON array: [{"id": "...", "output": "..."}, ...], one item per input, same ids.\n\n'
+        + json.dumps(entradas, ensure_ascii=False)
+    )
+
+
+def leer_marcadores(respuesta: str, total: int) -> dict[int, str]:
+    texto = re.sub(r"^```(?:json)?\s*|\s*```$", "", respuesta.strip())
+    try:
+        datos = json.loads(texto)
+    except json.JSONDecodeError:
+        return {}
+    salida = {}
+    for d in datos if isinstance(datos, list) else []:
+        if isinstance(d, dict) and isinstance(d.get("output"), str) and d["output"].strip() and str(d.get("id", "")).isdigit():
+            i = int(d["id"])
+            if 0 <= i < total:
+                salida[i] = d["output"].strip()
+    return salida
+
+
+def _niveles_validos(toc: list[list]) -> list[list]:
+    """Un índice en el que cada nivel sube como mucho de uno en uno (lo exige el formato PDF)."""
+    salida, previo = [], 0
+    for entrada in toc:
+        nivel = max(1, min(entrada[0], previo + 1))
+        salida.append([nivel, *entrada[1:]])
+        previo = nivel
+    return salida
+
+
+def poner_marcadores(pdf: Path, toc: list[list], paginas: list[int] | None = None) -> None:
+    """Escribe el índice `toc` ([nivel, título, página, …]) en `pdf`. Con `paginas` (las páginas del
+    original que contiene, en orden, como el bilingüe), cada entrada apunta a su posición en ese PDF y
+    las de páginas que no están se quitan."""
+    if paginas is not None:
+        posicion = {p: i + 1 for i, p in enumerate(paginas)}
+        toc = [[e[0], e[1], posicion[e[2]]] for e in toc if e[2] in posicion]
+    else:
+        toc = [list(e[:3]) for e in toc]
+    with pymupdf.open(pdf) as doc:
+        toc = [e for e in toc if 1 <= e[2] <= doc.page_count]
+        doc.set_toc(_niveles_validos(toc))
+        temporal = pdf.with_name(pdf.name + ".tmp")
+        doc.save(temporal, garbage=3, deflate=True)
+    temporal.replace(pdf)
 
 
 def concatenar(pdfs: list[Path], destino: Path) -> None:

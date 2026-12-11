@@ -1,18 +1,20 @@
-"""Tablas sin bordes verticales (filas separadas por filetes horizontales): se traducen por celdas.
+"""Tablas sin bordes verticales: se traducen por celdas.
 
-BabelDOC no reconoce como tabla la que solo tiene líneas horizontales entre filas (muy habitual en
-los manuales de rol: «Tirada | Resultado») y funde todas sus celdas en un párrafo. PyLore las trata
-como las capitales decorativas:
+BabelDOC no reconoce como tabla la que solo tiene líneas horizontales entre filas, ni la que no tiene
+ninguna (muy habitual en los manuales de rol: «Tirada | Resultado»), y funde todas sus celdas en un
+párrafo que se sale de la página. PyLore las trata como las capitales decorativas:
 
 1. **Antes de traducir** (`preparar`): las detecta por sus filetes horizontales (al menos tres,
-   iguales y apilados), reconstruye filas y columnas con la posición del texto y quita ese texto de
-   la copia que traduce BabelDOC (los filetes se quedan).
+   iguales y apilados) o, si no tienen, por su columna de tiradas («1», «2-11», «38+»…, en orden y
+   alineadas, con el resultado en una segunda columna); reconstruye filas y columnas con la posición
+   del texto y quita ese texto de la copia que traduce BabelDOC (los filetes se quedan).
 2. **Después de cada tramo**: el motor traduce todas las celdas en una sola petición y `restaurar`
    escribe cada una en su celda, con la letra de la página y reduciéndola si no cabe.
 """
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import re
@@ -40,6 +42,7 @@ class Celda:
     tamano: float
     color: int
     elemento: int = 0  # varios elementos en una celda (lista de nombres, «Law» + sus dioses…)
+    numero: str = ""  # entrada de un índice: número de página, al que se llega con puntos guía
 
 
 @dataclass
@@ -131,18 +134,23 @@ def _continua(previa: dict, ln: dict, derecha: float, ancho: float, parrafo: boo
     if not antes or not ahora:
         return True
     alto = previa["bbox"][3] - previa["bbox"][1]
-    if ln["bbox"][1] - previa["bbox"][3] > alto * 0.6:
-        return False  # hueco vertical: otro elemento
+    if abs(ln["bbox"][1] - previa["bbox"][1]) < alto * 0.3:
+        return True  # misma altura: trozos de una misma línea visual («Range: …  Duration: …  Save: …»)
+    # Las líneas seguidas de un párrafo se tocan o se solapan; un hueco de unos puntos ya separa
+    # elementos (la cita y el párrafo de «General», «Manifestation» y «Corruption» en la misma fila).
+    if ln["bbox"][1] - previa["bbox"][3] > max(2.5, alto * 0.2):
+        return False
     if antes.endswith(("-", "\u00ad", ",", ";", "(", "/", "\u2014", "\u2013", "&")) or ahora[0].islower():
         return True
     if ahora[0] in "([\"\u201c\u00ab" or not ahora[0].isalpha() and not antes.endswith((".", ":", "!", "?")):
         return True
+    if parrafo:
+        return True  # una celda con forma de párrafo solo se parte por un hueco vertical
     ultima_palabra = antes.split()[-1]
     if ultima_palabra.isalpha() and ultima_palabra.islower() and len(ultima_palabra) <= 3:
         return True  # «Ball of» / «Yarn»: una línea no acaba en «of», «the», «and»…
-    # En una celda con forma de párrafo, una línea llena que no acaba en punto sigue en la siguiente
-    # (un nombre propio a principio de línea). En una lista, cada línea en mayúscula es otro elemento.
-    return parrafo and _llena(previa, derecha, ancho) and not antes.endswith((".", ":", "!", "?"))
+    # En una lista, cada línea en mayúscula es otro elemento.
+    return False
 
 
 def _llena(ln: dict, derecha: float, ancho: float) -> bool:
@@ -165,6 +173,20 @@ def _elementos(lns: list[dict], derecha: float, ancho: float) -> list[list[dict]
     return salida
 
 
+def _elementos_de_lista(lns: list[dict]) -> list[list[dict]]:
+    """Elementos de una lista: cada línea, salvo las que siguen la anterior (minúscula, coma, guion…)."""
+    salida: list[list[dict]] = []
+    for ln in sorted(lns, key=lambda ln: ln["bbox"][1]):
+        antes = _texto(salida[-1][-1]) if salida else ""
+        ahora = _texto(ln)
+        sigue = salida and (ahora[:1].islower() or antes.endswith((",", ";", "-", "(", "&", "\u2014", "\u2013")))
+        if sigue:
+            salida[-1].append(ln)
+        else:
+            salida.append([ln])
+    return salida
+
+
 def _marco(pagina: pymupdf.Page, x0: float, x1: float, y_ultimo: float) -> float | None:
     """Fondo del recuadro que encierra la tabla (si lo hay): el último grupo de filas llega hasta él."""
     fondos = []
@@ -173,6 +195,229 @@ def _marco(pagina: pymupdf.Page, x0: float, x1: float, y_ultimo: float) -> float
         if r.x0 <= x0 + TOLERANCIA and r.x1 >= x1 - TOLERANCIA and r.y0 < y_ultimo and r.y1 > y_ultimo + 6 and r.height > 20:
             fondos.append(r.y1)
     return min(fondos) if fondos else None
+
+
+# Clave de una tabla de tirada: «1», «2-11», «12–13», «38+».
+_RE_CLAVE = re.compile(r"^\d{1,3}(?:\s*[-\u2013\u2014]\s*\d{1,3})?\+?$")
+
+
+def _fragmentos(lineas: list[dict]) -> list[dict]:
+    """Cada línea partida por sus huecos horizontales (un tabulador o más de 6 puntos): «Roll d14» y
+    «Dragon is…» en la misma línea del PDF son dos fragmentos, uno por columna."""
+    salida = []
+    for ln in lineas:
+        grupos: list[list[dict]] = []
+        fin: float | None = None  # borde derecho del texto anterior (infinito tras un tabulador)
+        for sp in ln["spans"]:
+            if not sp["text"].strip():
+                if "\t" in sp["text"]:
+                    fin = float("inf")
+                continue
+            if not grupos or fin is None or sp["bbox"][0] - fin > 6:
+                grupos.append([])
+            grupos[-1].append(sp)
+            fin = float("inf") if sp["text"].rstrip(" ").endswith("\t") else sp["bbox"][2]
+        for spans in grupos:
+            caja = pymupdf.Rect(spans[0]["bbox"])
+            for sp in spans[1:]:
+                caja |= pymupdf.Rect(sp["bbox"])
+            salida.append({**ln, "bbox": tuple(caja), "spans": spans})
+    return salida
+
+
+def _numero_clave(texto: str) -> int:
+    return int(re.match(r"\d+", texto).group())
+
+
+def detectar_sin_filetes(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[dict]:
+    """Tablas de tirada sin filetes: una columna de claves («1-3», «4-6», «38+»…) en orden creciente y
+    alineadas, cada una con su resultado a la derecha (que puede seguir en varias líneas alineadas con
+    él). Opcionalmente, una cabecera justo encima con un texto en cada columna («Roll d14 | Dragon is…»)."""
+    frs = [f for f in _fragmentos(layout.lineas(pagina))
+           if not any(pymupdf.Rect(f["bbox"]).intersects(o) for o in ocupadas)]
+    if not frs:
+        return []
+    alto = statistics.median(f["bbox"][3] - f["bbox"][1] for f in frs)
+
+    def a_la_derecha(k: dict) -> dict | None:
+        candidatos = [f for f in frs if f is not k and abs(f["bbox"][1] - k["bbox"][1]) <= alto * 0.3
+                      and f["bbox"][0] >= k["bbox"][2] - 1]
+        return min(candidatos, key=lambda f: f["bbox"][0]) if candidatos else None
+
+    claves = [f for f in frs if _RE_CLAVE.match(_texto(f)) and f["bbox"][2] - f["bbox"][0] < 45]
+    grupos: list[list[dict]] = []
+    for k in sorted(claves, key=lambda f: f["bbox"][0]):
+        if grupos and abs(grupos[-1][0]["bbox"][0] - k["bbox"][0]) <= TOLERANCIA:
+            grupos[-1].append(k)
+        else:
+            grupos.append([k])
+
+    encontradas = []
+    for grupo in grupos:
+        x_clave = statistics.median(k["bbox"][0] for k in grupo)
+        filas = [(k, a_la_derecha(k)) for k in sorted(grupo, key=lambda f: f["bbox"][1])]
+        filas = [(k, d) for k, d in filas if d is not None]
+        if len(filas) < 3:
+            continue
+        x_texto = statistics.median(d["bbox"][0] for _, d in filas)
+        filas = [(k, d) for k, d in filas if abs(d["bbox"][0] - x_texto) <= TOLERANCIA]
+
+        def en_franja(f: dict, x_texto: float = x_texto, x_clave: float = x_clave) -> bool:
+            return x_clave - TOLERANCIA <= f["bbox"][0] <= x_texto + TOLERANCIA
+
+        # Rachas de filas seguidas: entre dos claves solo puede haber continuaciones del resultado.
+        rachas: list[list[tuple[dict, dict]]] = []
+        for k, d in filas:
+            previa = rachas[-1][-1] if rachas else None
+            if previa is not None:
+                entre = [f for f in frs if en_franja(f) and previa[0]["bbox"][1] + 1 < f["bbox"][1] < k["bbox"][1] - 1]
+                seguidas = all(abs(f["bbox"][0] - x_texto) <= TOLERANCIA for f in entre)
+                cerca = k["bbox"][1] - max([previa[1]["bbox"][3], *(f["bbox"][3] for f in entre)]) <= alto * 3
+                creciente = _numero_clave(_texto(k)) > _numero_clave(_texto(previa[0]))
+                if seguidas and cerca and creciente:
+                    rachas[-1].append((k, d))
+                    continue
+            rachas.append([(k, d)])
+
+        for racha in rachas:
+            if len(racha) < 3:
+                continue
+            # Continuaciones del último resultado: líneas seguidas alineadas con la columna de texto.
+            fondo = racha[-1][1]["bbox"][3]
+            ultima_y = racha[-1][0]["bbox"][1]
+            for f in sorted((f for f in frs if f["bbox"][1] > ultima_y + 1), key=lambda f: f["bbox"][1]):
+                if not en_franja(f):
+                    continue
+                if abs(f["bbox"][0] - x_texto) > TOLERANCIA or f["bbox"][1] - fondo > alto * 0.9:
+                    break
+                fondo = max(fondo, f["bbox"][3])
+            # Cabecera: un texto en cada columna, justo encima de la primera fila.
+            primera = racha[0][0]["bbox"][1]
+            cabecera = [f for f in frs if en_franja(f) or abs(f["bbox"][0] - x_texto) <= TOLERANCIA]
+            cabecera = [f for f in cabecera if primera - alto * 3.5 <= f["bbox"][1] < primera - 1]
+            izquierda = [f for f in cabecera if abs(f["bbox"][0] - x_clave) <= TOLERANCIA]
+            derecha = [f for f in cabecera if abs(f["bbox"][0] - x_texto) <= TOLERANCIA]
+            filas_y = [k["bbox"][1] - 1 for k, _ in racha]
+            if izquierda and derecha and abs(izquierda[-1]["bbox"][1] - derecha[-1]["bbox"][1]) <= alto * 0.3:
+                arriba = min(izquierda[-1]["bbox"][1], derecha[-1]["bbox"][1]) - 1
+                filas_y = [arriba, *filas_y]
+            # La última fila puede crecer hasta lo siguiente que haya debajo (la traducción suele ser
+            # más larga y, sin ese hueco, habría que reducir la letra de toda la tabla).
+            borde = max(f["bbox"][2] for f in frs if (en_franja(f) or abs(f["bbox"][0] - x_texto) <= TOLERANCIA)
+                        and filas_y[0] <= f["bbox"][1] < fondo)
+            debajo = [f["bbox"][1] for f in frs if f["bbox"][1] > fondo + 1 and f["bbox"][0] < borde and f["bbox"][2] > x_clave]
+            libre = min([*debajo, pagina.rect.height - alto * 3]) - 2
+            limites = [*filas_y, max(fondo + 1, min(libre, fondo + alto * 4))]
+            arriba = limites[0]
+            todas = [f for f in frs if (en_franja(f) or abs(f["bbox"][0] - x_texto) <= TOLERANCIA)
+                     and arriba <= f["bbox"][1] < fondo]
+            fondo = limites[-1]
+            borde_derecho = max(f["bbox"][2] for f in todas)
+            columnas = [x_clave, x_texto]
+            celdas: dict[tuple[int, int], list[dict]] = {}
+            for f in todas:
+                centro = (f["bbox"][1] + f["bbox"][3]) / 2
+                fila = next((i for i in range(len(limites) - 1) if limites[i] <= centro <= limites[i + 1]), None)
+                col = 1 if f["bbox"][0] >= x_texto - TOLERANCIA else 0
+                if fila is not None:
+                    celdas.setdefault((fila, col), []).append(f)
+            encontradas.append({"caja": (x_clave - 2, arriba, borde_derecho, fondo), "limites": limites,
+                                "columnas": columnas, "borde_derecho": borde_derecho, "celdas": celdas, "lineas": todas})
+    return encontradas
+
+
+# Entrada de índice: «Chapter One: An Overview of Nehwon.......... 3».
+_RE_INDICE = re.compile(r"^(.*?[^.\s])\s*(?:\.\s*){4,}(\d{1,4})\s*$")
+
+
+def _recortar(f: dict, largo: int) -> dict:
+    """El fragmento con solo sus primeros `largo` caracteres (sin puntos guía ni número)."""
+    spans, resto = [], largo
+    for sp in f["spans"]:
+        if resto <= 0:
+            break
+        trozo = sp["text"][:resto]
+        resto -= len(sp["text"])
+        spans.append({**sp, "text": trozo})
+    return {**f, "spans": spans}
+
+
+def detectar_indice(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[dict]:
+    """Índices con puntos guía: al menos tres entradas seguidas con el borde derecho alineado. Cada
+    entrada es una fila (el título se traduce; los puntos y el número se vuelven a poner)."""
+    frs = [f for f in _fragmentos(layout.lineas(pagina)) if not any(pymupdf.Rect(f["bbox"]).intersects(o) for o in ocupadas)]
+    entradas = sorted((f for f in frs if _RE_INDICE.match(_texto(f))), key=lambda f: (round(f["bbox"][2]), f["bbox"][1]))
+    grupos: list[list[dict]] = []
+    for f in entradas:
+        if grupos and abs(grupos[-1][-1]["bbox"][2] - f["bbox"][2]) <= TOLERANCIA and f["bbox"][1] - grupos[-1][-1]["bbox"][3] < 40:
+            grupos[-1].append(f)
+        else:
+            grupos.append([f])
+    salida = []
+    for g in grupos:
+        if len(g) < 3:
+            continue
+        g.sort(key=lambda f: f["bbox"][1])
+        alto = statistics.median(f["bbox"][3] - f["bbox"][1] for f in g)
+        derecha = max(f["bbox"][2] for f in g)
+        limites = [f["bbox"][1] - 1 for f in g] + [g[-1]["bbox"][3] + alto * 0.5]
+        celdas, numeros = {}, {}
+        for i, f in enumerate(g):
+            m = _RE_INDICE.match(_texto(f))
+            titulo = m.group(1)
+            celdas[(i, 0)] = [_recortar(f, len(_texto(f)) - len(_texto(f).lstrip()) + len(titulo))]
+            numeros[i] = m.group(2)
+        x0 = min(f["bbox"][0] for f in g)
+        salida.append({"caja": (x0, limites[0], derecha, limites[-1]), "limites": limites, "columnas": [x0],
+                       "borde_derecho": derecha, "celdas": celdas, "lineas": g, "numeros": numeros,
+                       "sangrias": {i: f["bbox"][0] for i, f in enumerate(g)}})
+    return salida
+
+
+def detectar_listas(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[dict]:
+    """Listas de líneas cortas (bibliografías, créditos, enumeraciones sin viñeta): BabelDOC las junta
+    en un párrafo corrido. Hacen falta al menos cuatro líneas seguidas, alineadas a la izquierda y que
+    en su mayoría no llegan al borde derecho de su columna; cada elemento se traduce por separado."""
+    lineas = [ln for ln in layout.lineas(pagina) if _texto(ln)
+              and not any(pymupdf.Rect(ln["bbox"]).intersects(o) for o in ocupadas)]
+    if len(lineas) < 4:
+        return []
+    salida = []
+    usadas: set[int] = set()
+    por_x = sorted(lineas, key=lambda ln: (round(ln["bbox"][0] / TOLERANCIA), ln["bbox"][1]))
+    for inicio in por_x:
+        if id(inicio) in usadas:
+            continue
+        x = inicio["bbox"][0]
+        # Columna: líneas que empiezan en la misma x, y su borde derecho habitual (el de los párrafos).
+        columna = sorted((ln for ln in lineas if abs(ln["bbox"][0] - x) <= TOLERANCIA), key=lambda ln: ln["bbox"][1])
+        if len(columna) < 4:
+            continue
+        borde = max(ln["bbox"][2] for ln in columna)
+        ancho = borde - x
+        if ancho < 60:
+            continue
+        alto = statistics.median(ln["bbox"][3] - ln["bbox"][1] for ln in columna)
+        racha: list[dict] = []
+        for ln in columna + [None]:
+            seguida = ln is not None and racha and ln["bbox"][1] - racha[-1]["bbox"][3] <= alto * 1.2
+            if seguida and len(racha) >= 2:
+                # Mismo interlineado: un párrafo (12 pt) seguido de una lista (18 pt) son dos cosas.
+                paso, nuevo = racha[-1]["bbox"][1] - racha[-2]["bbox"][1], ln["bbox"][1] - racha[-1]["bbox"][1]
+                seguida = abs(nuevo - paso) <= paso * 0.25
+            if ln is not None and (not racha or seguida):
+                racha.append(ln)
+                continue
+            cortas = [r for r in racha if r["bbox"][2] < borde - ancho * 0.25]
+            if (len(racha) >= 4 and len(cortas) >= len(racha) * 0.75 and not any(_texto(r).endswith("-") for r in racha)
+                    and not any(id(r) in usadas for r in racha)):
+                usadas.update(id(r) for r in racha)
+                limites = [r["bbox"][1] - 1 for r in racha] + [racha[-1]["bbox"][3] + 1]
+                celdas = {(0, 0): racha}
+                salida.append({"caja": (x, limites[0], borde, limites[-1]), "limites": [limites[0], limites[-1]],
+                               "columnas": [x], "borde_derecho": borde, "celdas": celdas, "lineas": racha, "lista": True})
+            racha = [ln] if ln is not None else []
+    return salida
 
 
 def detectar(pagina: pymupdf.Page) -> list[dict]:
@@ -238,19 +483,37 @@ def preparar(pdf: Path, destino: Path, paginas: list[int]) -> list[Tabla]:
         for n in paginas:
             pagina = doc[n - 1]
             halladas = detectar(pagina)
+            for detector in (detectar_sin_filetes, detectar_indice, detectar_listas):
+                halladas += detector(pagina, [pymupdf.Rect(h["caja"]) for h in halladas])
             for h in halladas:
                 t = Tabla(pagina=n, caja=tuple(h["caja"]))
                 lim, cols = h["limites"], h["columnas"]
                 for (fila, col), lns in sorted(h["celdas"].items()):
                     derecha = cols[col + 1] - 3 if col + 1 < len(cols) else h["borde_derecho"]
-                    elementos = _elementos(lns, derecha, derecha - cols[col])
+                    # En una lista cada línea es un elemento salvo las que continúan el anterior.
+                    elementos = (_elementos_de_lista(lns) if h.get("lista") else _elementos(lns, derecha, derecha - cols[col]))
+                    vecinas = h["celdas"].get((fila, col + 1), [])
+                    imagenes = [pymupdf.Rect(i["bbox"]) for i in pagina.get_image_info()] if h.get("lista") else []
                     for e, grupo in enumerate(elementos):
-                        arriba = lim[fila] + 0.5 if e == 0 else grupo[0]["bbox"][1] - 0.5
-                        abajo = elementos[e + 1][0]["bbox"][1] - 0.5 if e + 1 < len(elementos) else lim[fila + 1] - 0.5
+                        der = derecha
+                        y0g, y1g = grupo[0]["bbox"][1], grupo[-1]["bbox"][3]
+                        if col + 1 < len(cols) and any(ln["bbox"][2] > cols[col + 1] + TOLERANCIA for ln in grupo) and not any(
+                                ln["bbox"][1] < y1g - 1 and ln["bbox"][3] > y0g + 1 for ln in vecinas):
+                            der = h["borde_derecho"]  # texto que ocupa varias columnas («Level: 2  Range: …»)
+                        # Un elemento de lista no invade la ilustración que tenga a la derecha.
+                        for im in imagenes:
+                            if im.x0 > grupo[0]["bbox"][0] + 20 and im.y0 < y1g and im.y1 > y0g:
+                                der = min(der, im.x0 - 3)
+                        # Cada elemento empieza a la altura de su primera línea (no en el filete de la fila):
+                        # así no pisa un título de la misma fila que vaya encima.
+                        arriba = max(lim[fila] + 0.5, grupo[0]["bbox"][1] - 2) if e == 0 else grupo[0]["bbox"][1] - 0.5
+                        abajo = elementos[e + 1][0]["bbox"][1] - 0.5 if e + 1 < len(elementos) else lim[fila + 1] - 1.5
                         spans = [sp for ln in grupo for sp in ln["spans"]]
+                        x0 = h.get("sangrias", {}).get(fila, cols[col])
                         t.celdas.append(Celda(
-                            fila=fila, columna=col, caja=(cols[col], arriba, derecha, max(abajo, arriba + 4)),
-                            original=layout.a_html(grupo), tamano=round(statistics.median(sp["size"] for sp in spans), 1),
+                            fila=fila, columna=col, caja=(x0, arriba, der, max(abajo, arriba + 4)),
+                            numero=h.get("numeros", {}).get(fila, ""),
+                            original=layout.a_html(grupo), tamano=round(layout.tamano_dominante(spans), 1),
                             color=statistics.mode(sp["color"] for sp in spans), elemento=e,
                         ))
                 for ln in h["lineas"]:
@@ -260,7 +523,7 @@ def preparar(pdf: Path, destino: Path, paginas: list[int]) -> list[Tabla]:
                 pagina.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
         if tablas:
             doc.save(destino, garbage=3, deflate=True)
-            log.info("Tablas con filetes: %d (PyLore las traduce por celdas).", len(tablas))
+            log.info("Tablas: %d (PyLore las traduce por celdas).", len(tablas))
         return tablas
     finally:
         doc.close()
@@ -307,6 +570,33 @@ def leer_traducciones(respuesta: str, tablas: list[Tabla]) -> dict[str, str]:
 
 
 # --- Después de traducir --------------------------------------------------------------------
+def _ancho_texto(html_texto: str, tamano: float, carpeta: Path | None) -> float:
+    """Ancho aproximado del texto en una línea (con la negrita si la lleva)."""
+    plano = html.unescape(re.sub(r"<[^>]+>", "", html_texto))
+    negrita = "<b>" in html_texto
+    archivo = carpeta / f"NotoSerif-{'Bold' if negrita else 'Regular'}.ttf" if carpeta else None
+    fuente = pymupdf.Font(fontfile=str(archivo)) if archivo and archivo.is_file() else pymupdf.Font("tibo" if negrita else "tiro")
+    return fuente.text_length(plano, fontsize=tamano)
+
+
+def _contenido(c: Celda, texto: str, tamano: float, carpeta: Path | None) -> str:
+    """Lo que se escribe en la celda: el texto y, en un índice, los puntos guía y el número de página."""
+    if not c.numero:
+        return texto
+    ancho = c.caja[2] - c.caja[0]
+    punto = _ancho_texto(".", tamano, carpeta)
+    libre = ancho - _ancho_texto(texto, tamano, carpeta) - _ancho_texto(f" {c.numero}", tamano, carpeta) - punto * 2
+    return f"{texto} {'.' * max(3, int(libre / punto))} {c.numero}"
+
+
+def _cabe_celda(c: Celda, texto: str, tamano: float, css: str, carpeta: Path | None) -> bool:
+    if c.numero:  # una entrada de índice va en una sola línea, con sitio para tres puntos y el número
+        ancho = c.caja[2] - c.caja[0]
+        return _ancho_texto(f"{texto} ... {c.numero}", tamano, carpeta) <= ancho
+    return layout.cabe(layout.html_parrafo(texto, tamano, c.color, css, alineacion="left"), [pymupdf.Rect(c.caja)], carpeta)
+
+
+
 def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], traducciones: dict[str, str]) -> int:
     """Escribe las celdas traducidas de cada tabla en el PDF traducido. Si falta la traducción de una
     celda se escribe la original (nunca queda vacía). Devuelve cuántas tablas se componen."""
@@ -319,26 +609,22 @@ def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], tr
             if indice >= doc.page_count:
                 continue
             pagina = doc[indice]
-            tamanos = [s["size"] for b in pagina.get_text("dict")["blocks"] for ln in b.get("lines", [])
-                       for s in ln["spans"] if len(s["text"].strip()) > 3]
-            tamano_pagina = statistics.median(tamanos) if tamanos else None
             for t in tablas:
                 try:
-                    # Tamaño que cabe en cada celda; luego cada columna usa el menor de los suyos, para
-                    # que una lista no salga con letras de tamaños distintos.
-                    escala: dict[int, float] = {}
+                    # Tamaño que cabe en cada celda; luego toda la tabla usa la menor reducción, para que
+                    # ningún párrafo ni ninguna fila salga con letra de otro tamaño.
+                    escala = 1.0
                     for c in t.celdas:
                         texto = traducciones.get(_id(t, c)) or c.original
-                        tamano = min(c.tamano, tamano_pagina or c.tamano)
-                        while tamano > c.tamano * REDUCCION_MAXIMA and not layout.cabe(
-                                layout.html_parrafo(texto, tamano, c.color, css, alineacion="left"), [pymupdf.Rect(c.caja)], carpeta):
+                        tamano = c.tamano
+                        while tamano > c.tamano * REDUCCION_MAXIMA and not _cabe_celda(c, texto, tamano, css, carpeta):
                             tamano -= 0.25
-                        escala[c.columna] = min(escala.get(c.columna, 1.0), tamano / c.tamano)
+                        escala = min(escala, tamano / c.tamano)
                     for c in t.celdas:
                         texto = traducciones.get(_id(t, c)) or c.original
-                        tamano = round(c.tamano * escala[c.columna], 2)
-                        layout.dibujar_texto(pagina, layout.html_parrafo(texto, tamano, c.color, css, alineacion="left"),
-                                                [pymupdf.Rect(c.caja)], carpeta)
+                        tamano = round(c.tamano * escala, 2)
+                        layout.dibujar_texto(pagina, layout.html_parrafo(_contenido(c, texto, tamano, carpeta), tamano, c.color, css,
+                                                                         alineacion="left"), [pymupdf.Rect(c.caja)], carpeta)
                     hechas += 1
                 except Exception:  # noqa: BLE001 - una tabla que falla no estropea la página
                     log.exception("No se pudo componer la tabla de la página %d", t.pagina)

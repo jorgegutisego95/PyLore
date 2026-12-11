@@ -373,9 +373,12 @@ class MotorBabelDOC:
                         usar_ocr, analisis.escaneado, aviso_tramo, parar,
                     )
                 try:
+                    # Párrafos con palabras partidas a mitad: se recomponen enteros; los que no caben
+                    # ni así se quedan como estaban, con el guion que falta.
+                    layout.recomponer(mono_k)
                     layout.reparar(mono_k)
-                except Exception:  # noqa: BLE001 - un guion que falta no debe parar la traducción
-                    log.exception("No se pudieron añadir los guiones de las palabras partidas.")
+                except Exception:  # noqa: BLE001 - un párrafo mal partido no debe parar la traducción
+                    log.exception("No se pudieron reparar las palabras partidas.")
                 if lista_capitales:
                     self._componer_capitales(mono_k, tramo, lista_capitales, cw, traductor, opciones)
                 if lista_tablas:
@@ -404,6 +407,7 @@ class MotorBabelDOC:
             if quiere_dual:
                 layout.concatenar(duales, destino_dual)
                 resultado.bilingue = destino_dual
+            self._traducir_marcadores(pdf, cw, traductor, opciones, resultado.mono, resultado.bilingue, sorted(traducidas))
 
             aviso(Progreso(N_("Verificando"), 99, paginas_hechas=sorted(traducidas), paginas_total=len(paginas)))
             resultado.verificacion = pdftools.verificar(pdf, resultado.mono or parcial, paginas, lang_in, opciones.lang_out)
@@ -424,6 +428,38 @@ class MotorBabelDOC:
                 shutil.rmtree(cw, ignore_errors=True)
 
     # ---------------------------------------------------------------------------------
+    def _traducir_marcadores(self, pdf: Path, cw: Path, traductor, opciones, mono: Path | None, bilingue: Path | None,
+                             paginas: list[int]) -> None:
+        """Marcadores del PDF (el índice que muestra el lector) en el idioma de destino: una petición para
+        todo el documento, guardada para reanudar. En el traducido apuntan a las mismas páginas que en el
+        original; en el bilingüe, a su posición entre las páginas traducidas. Si falla, se quedan como en
+        el original."""
+        try:
+            with pymupdf.open(pdf) as d:
+                toc = d.get_toc(simple=True)
+            if not toc or not (mono or bilingue):
+                return
+            ruta = cw / "bookmarks_translated.json"
+            titulos = [e[1] for e in toc]
+            guardadas = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
+            traducidos = {int(k): v for k, v in guardadas.items()}
+            if not traducidos:
+                for inicio in range(0, len(titulos), 300):  # índices enormes: en trozos
+                    parte = titulos[inicio:inicio + 300]
+                    respuesta = traductor.traducir_aparte(layout.prompt_marcadores(parte, i18n.destino(opciones.lang_out).nombre_en))
+                    traducidos |= {inicio + i: t for i, t in layout.leer_marcadores(respuesta, len(parte)).items()}
+                ruta.write_text(json.dumps(traducidos, ensure_ascii=False), encoding="utf-8")
+            nuevo = [[e[0], traducidos.get(i, e[1]), e[2]] for i, e in enumerate(toc)]
+            if mono:
+                layout.poner_marcadores(mono, nuevo)
+            if bilingue:
+                layout.poner_marcadores(bilingue, nuevo, paginas)
+            log.info("Marcadores traducidos: %d de %d.", len(traducidos), len(toc))
+        except (Cancelado, TraduccionCancelada, ErrorCuotaAgotada, ErrorCredenciales):
+            raise  # cuota agotada o cancelado: el trabajo se reanuda y lo intenta otra vez
+        except Exception:  # noqa: BLE001 - sin marcadores traducidos el PDF sigue siendo válido
+            log.exception("No se pudieron traducir los marcadores; se quedan como en el original.")
+
     def _componer_capitales(self, mono_k: Path, tramo: list[int], lista: list, cw: Path, traductor, opciones) -> None:
         """Traduce (una petición) y compone los párrafos con capital de un tramo que aún no lo estén.
         Lo compuesto se anota en `capitales_hechas.json`; si la petición falla, se reintenta al reanudar."""
