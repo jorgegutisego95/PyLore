@@ -14,7 +14,7 @@ from enum import Enum
 from ..i18n import N_
 
 
-class TipoCredencial(str, Enum):
+class TipoCredencial(str, Enum):  # noqa: UP042 - igual que jobs.Estado
     API_KEY = "api_key"
     OAUTH = "oauth"  # reservado para inicios de sesión futuros
 

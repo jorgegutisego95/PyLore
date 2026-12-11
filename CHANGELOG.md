@@ -5,6 +5,11 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+## [0.4.1] — 2026-12-11
+Versión de mantenimiento, sin cambios visibles: sirve para probar el aviso de actualización y la
+actualización sin reinstalar desde la 0.4.0.
+- Código revisado con ruff sin avisos (variables con nombre claro, `zip()` explícito).
+
 ## [0.4.0] — 2026-12-11
 ### Novedades
 - **Actualizaciones sin reinstalar:** PyLore avisa cuando hay una versión nueva (ajuste para desactivarlo

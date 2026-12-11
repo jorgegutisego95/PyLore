@@ -112,7 +112,7 @@ def _abrir_en_sistema(ruta: Path) -> None:
 def _unidades_windows() -> list[dict]:
     import string
 
-    return [{"nombre": f"{l}:\\", "ruta": f"{l}:\\", "tipo": "carpeta"} for l in string.ascii_uppercase if Path(f"{l}:\\").exists()]
+    return [{"nombre": f"{letra}:\\", "ruta": f"{letra}:\\", "tipo": "carpeta"} for letra in string.ascii_uppercase if Path(f"{letra}:\\").exists()]
 
 
 def recoger_pdfs(rutas_entrada: list[str], recursivo: bool) -> list[Path]:
@@ -229,7 +229,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         return StreamingResponse(flujo(), media_type="text/event-stream")
 
     @app.post("/api/subir")
-    def subir(archivos: list[UploadFile] = File(...), opciones: str = Form("{}"), confirmar: str = Form("1")):
+    def subir(archivos: list[UploadFile] = File(...), opciones: str = Form("{}"), confirmar: str = Form("1")):  # noqa: B008 - forma habitual de FastAPI
         """Por defecto los PDF quedan «pendientes de confirmar» (confirmar=0: a la cola directamente)."""
         opts = _opciones(json.loads(opciones or "{}"))
         anadidos = []

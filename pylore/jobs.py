@@ -40,7 +40,7 @@ MAX_HISTORIAL = 300
 ESPERA_CUOTA_POR_DEFECTO = 3600.0
 
 
-class Estado(str, Enum):
+class Estado(str, Enum):  # noqa: UP042 - StrEnum cambiaría str(Estado.X) en registros y JSON
     PREPARADO = "preparado"  # añadido, esperando a que el usuario confirme la traducción
     EN_COLA = "en_cola"
     TRADUCIENDO = "traduciendo"

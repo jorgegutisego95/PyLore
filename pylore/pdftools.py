@@ -273,7 +273,7 @@ def aplicar_ocr(origen: Path, destino: Path, paginas: list[int], parar: threadin
             if cajas is None or textos is None or len(textos) == 0:
                 log.warning("Página %d: el OCR no ha encontrado texto.", n)
                 continue
-            for caja, texto in zip(cajas, textos):
+            for caja, texto in zip(cajas, textos, strict=False):
                 texto = (texto or "").strip()
                 if not texto:
                     continue
@@ -342,7 +342,7 @@ class InformeVerificacion:
         datos = asdict(self)
         datos["estado"] = self.estado
         datos["sospechosas"] = [p.pagina for p in self.sospechosas]
-        for p, m in zip(datos["paginas"], self.paginas):
+        for p, m in zip(datos["paginas"], self.paginas, strict=False):
             p["sospechosa"] = m.sospechosa
         return datos
 
