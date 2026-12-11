@@ -78,6 +78,9 @@ jobs:
         with:
           path: artefactos
           merge-multiple: true
+      - name: Sumas SHA-256 (el actualizador de PyLore solo instala lo que coincide)
+        working-directory: artefactos
+        run: sha256sum PyLore-* > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v3
         with:
           files: artefactos/*

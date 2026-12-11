@@ -123,3 +123,26 @@ def test_marcadores_traducidos_en_su_pagina(fabrica_pdf, tmp_path):
     layout.poner_marcadores(bilingue, nuevo, [2, 3])
     with pymupdf.open(bilingue) as d:
         assert d.get_toc() == [[1, "Las tierras", 1], [2, "Languages", 2]]
+
+
+@pytest.mark.parametrize("alterno, primero", [(False, False), (False, True), (True, False), (True, True)])
+def test_componer_bilingue(fabrica_pdf, tmp_path, alterno, primero):
+    """El bilingüe se monta con el original y el traducido FINAL (con sus arreglos), solo con las
+    páginas traducidas: lado a lado o en páginas alternas, con el original o la traducción delante."""
+    import pymupdf
+
+    original = fabrica_pdf("o.pdf", ["one", "two", "three"])
+    mono = fabrica_pdf("m.pdf", ["uno", "dos", "tres"])
+    destino = tmp_path / "dual.pdf"
+    layout.componer_bilingue(original, mono, [1, 3, 7], destino, alterno=alterno, traduccion_primero=primero)
+    with pymupdf.open(destino) as d, pymupdf.open(original) as o:
+        ancho = o[0].rect.width
+        if alterno:
+            textos = [p.get_text().strip() for p in d]
+            esperado = [["one", "uno"], ["three", "tres"]]
+            assert textos == [x for par in esperado for x in (reversed(par) if primero else par)]
+        else:
+            assert d.page_count == 2 and abs(d[0].rect.width - 2 * ancho) < 0.5
+            izquierda = d[1].get_text(clip=pymupdf.Rect(0, 0, ancho, d[1].rect.height)).strip()
+            derecha = d[1].get_text(clip=pymupdf.Rect(ancho, 0, 2 * ancho, d[1].rect.height)).strip()
+            assert (izquierda, derecha) == (("tres", "three") if primero else ("three", "tres"))

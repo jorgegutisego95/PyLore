@@ -1,0 +1,190 @@
+"""Corregir a mano un párrafo del PDF traducido (sin gastar cuota)."""
+
+from __future__ import annotations
+
+import pymupdf
+import pytest
+
+from pylore import corrections as C
+
+
+# ─── Saneado del HTML del editor ──────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("entrada, salida", [
+    ("Texto <i>cursiva</i> y <b>negrita</b>", "Texto <i>cursiva</i> y <b>negrita</b>"),
+    ("<em>a</em> <strong>b</strong>", "<i>a</i> <b>b</b>"),
+    ('<span style="font-style: italic">a</span><span style="font-weight:700">b</span>', "<i>a</i><b>b</b>"),
+    ("<div>uno</div><div>dos<br>tres</div>", "uno dos tres"),
+    ("<script>alert(1)</script>hola", "alert(1)hola"),  # la etiqueta fuera; el texto queda escapado e inofensivo
+    ('<a href="javascript:x" onclick="y">enlace</a>', "enlace"),
+    ("a &lt;b&gt; &amp; c", "a &lt;b&gt; &amp; c"),
+    ("<i>sin cerrar", "<i>sin cerrar</i>"),
+    ("<i></i>vacía<b> </b>", "vacía"),
+    ("<i>a</i><i>b</i>", "<i>ab</i>"),
+    ("nota<sup>1</sup>", "nota<sup>1</sup>"),
+    ("a b\x07c\n\n d", "a bc d"),
+    ("", ""),
+])
+def test_sanear(entrada, salida):
+    assert C.sanear(entrada) == salida
+
+
+def test_sanear_nunca_deja_etiquetas_extranas():
+    raro = '<img src=x onerror=alert(1)><iframe></iframe><style>p{}</style><svg><g/></svg>texto'
+    limpio = C.sanear(raro)
+    assert "<" not in limpio.replace("&lt;", "")
+    assert limpio.endswith("texto")
+
+
+# ─── PDF de prueba con dos párrafos y una ilustración ─────────────────────────────────────────
+def _pdf(tmp_path, nombre="m.pdf"):
+    doc = pymupdf.open()
+    p = doc.new_page(width=595, height=842)
+    p.insert_textbox(pymupdf.Rect(50, 60, 300, 140), "Primer párrafo de la traducción con varias palabras para ocupar dos o tres líneas.",
+                     fontsize=10, fontname="tiro")
+    p.insert_textbox(pymupdf.Rect(50, 300, 300, 360), "Segundo párrafo, más abajo, que no debe tocarse.", fontsize=10, fontname="tiro")
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 50, 50), False)
+    pix.set_rect(pix.irect, (10, 120, 200))
+    p.insert_image(pymupdf.Rect(350, 60, 500, 210), pixmap=pix)
+    ruta = tmp_path / nombre
+    doc.save(ruta)
+    return ruta
+
+
+def test_parrafos_de_la_pagina(tmp_path):
+    datos = C.parrafos(_pdf(tmp_path), 1)
+    assert (datos["ancho"], datos["alto"]) == (595, 842)
+    textos = [C.texto_plano(p["html"]) for p in datos["parrafos"]]
+    assert textos[0].startswith("Primer párrafo") and textos[1].startswith("Segundo párrafo")
+    x0, y0, x1, y1 = datos["parrafos"][0]["caja"]
+    assert 45 < x0 < 60 and 55 < y0 < 75 and x1 <= 300 and y1 < 300
+    with pytest.raises(ValueError):
+        C.parrafos(_pdf(tmp_path, "otra.pdf"), 2)
+
+
+def test_corregir_sustituye_solo_ese_parrafo(tmp_path):
+    pdf = _pdf(tmp_path)
+    primero = C.parrafos(pdf, 1)["parrafos"][0]
+    r = C.corregir(pdf, 1, primero["caja"], "Texto <i>corregido</i> a mano.")
+    assert r["html"] == "Texto <i>corregido</i> a mano." and r["tamano"] > 0
+    with pymupdf.open(pdf) as d:
+        texto = d[0].get_text()
+        assert "corregido a mano" in texto and "Primer párrafo" not in texto
+        assert "Segundo párrafo, más abajo, que no debe tocarse." in " ".join(texto.split())
+        assert len(d[0].get_images()) == 1  # la ilustración sigue ahí
+
+
+def test_texto_largo_aprovecha_el_hueco_o_reduce_la_letra(tmp_path):
+    pdf = _pdf(tmp_path)
+    primero = C.parrafos(pdf, 1)["parrafos"][0]
+    largo = "Una frase bastante más larga que la original. " * 8
+    r = C.corregir(pdf, 1, primero["caja"], largo)
+    with pymupdf.open(pdf) as d:
+        texto = " ".join(d[0].get_text().split())
+        assert texto.count("Una frase bastante más larga") == 8
+        bloques = [b for b in d[0].get_text("dict")["blocks"] if b.get("type") == 0]
+        segundo = next(b for b in bloques if "Segundo" in "".join(s["text"] for ln in b["lines"] for s in ln["spans"]))
+        corregido = [b for b in bloques if b is not segundo]
+        # no pisa el párrafo de debajo
+        assert all(b["bbox"][3] <= segundo["bbox"][1] + 1 for b in corregido)
+    assert r["tamano"] <= primero["tamano"] + 0.01
+
+
+def test_texto_que_no_cabe_no_toca_el_pdf(tmp_path):
+    pdf = _pdf(tmp_path)
+    antes = pdf.read_bytes()
+    primero = C.parrafos(pdf, 1)["parrafos"][0]
+    with pytest.raises(C.TextoNoCabe):
+        C.corregir(pdf, 1, primero["caja"], "palabra " * 600)
+    assert pdf.read_bytes() == antes
+
+
+def test_parrafo_que_ya_no_esta(tmp_path):
+    pdf = _pdf(tmp_path)
+    with pytest.raises(ValueError):
+        C.corregir(pdf, 1, [400, 600, 500, 700], "nada")
+    with pytest.raises(ValueError):
+        C.corregir(pdf, 3, [50, 60, 300, 140], "nada")
+
+
+def test_texto_demasiado_largo(tmp_path):
+    with pytest.raises(ValueError):
+        C.corregir(_pdf(tmp_path), 1, [50, 60, 300, 140], "x" * (C.LARGO_MAXIMO + 1))
+
+
+def test_parrafo_vacio_lo_borra(tmp_path):
+    pdf = _pdf(tmp_path)
+    primero = C.parrafos(pdf, 1)["parrafos"][0]
+    C.corregir(pdf, 1, primero["caja"], "<i> </i>")
+    with pymupdf.open(pdf) as d:
+        assert "Primer" not in d[0].get_text() and "Segundo" in d[0].get_text()
+
+
+# ─── Bilingüe ─────────────────────────────────────────────────────────────────────────────────
+def _original(tmp_path, n=3):
+    doc = pymupdf.open()
+    for i in range(1, n + 1):
+        doc.new_page(width=595, height=842).insert_text((50, 80), f"Original page {i}", fontsize=12)
+    ruta = tmp_path / "o.pdf"
+    doc.save(ruta)
+    return ruta
+
+
+def _mono(tmp_path, n=3):
+    doc = pymupdf.open()
+    for i in range(1, n + 1):
+        doc.new_page(width=595, height=842).insert_text((50, 80), f"Pagina traducida {i} corregida", fontsize=12)
+    ruta = tmp_path / "t.pdf"
+    doc.save(ruta)
+    return ruta
+
+
+@pytest.mark.parametrize("primero", [False, True])
+def test_rehacer_bilingue_lado_a_lado(tmp_path, primero):
+    original, mono = _original(tmp_path), _mono(tmp_path)
+    doc = pymupdf.open()
+    for i in (2, 3):  # bilingüe de las páginas 2 y 3, con un marcador
+        doc.new_page(width=1190, height=842).insert_text((50, 80), f"vieja {i}")
+    doc.set_toc([[1, "Capítulo", 1], [1, "Otro", 2]])
+    bil = tmp_path / "b.pdf"
+    doc.save(bil)
+    assert C.rehacer_bilingue(bil, original, mono, 3, [2, 3], traduccion_primero=primero)
+    with pymupdf.open(bil) as d:
+        assert d.page_count == 2 and d[1].rect.width == 1190
+        assert "vieja 2" in d[0].get_text() and "vieja 3" not in d[1].get_text()
+        izquierda = d[1].get_text(clip=pymupdf.Rect(0, 0, 595, 842))
+        derecha = d[1].get_text(clip=pymupdf.Rect(595, 0, 1190, 842))
+        if primero:
+            assert "traducida 3" in izquierda and "Original page 3" in derecha
+        else:
+            assert "Original page 3" in izquierda and "traducida 3" in derecha
+        assert [x[1] for x in d.get_toc()] == ["Capítulo", "Otro"]
+
+
+@pytest.mark.parametrize("primero", [False, True])
+def test_rehacer_bilingue_paginas_alternas(tmp_path, primero):
+    original, mono = _original(tmp_path), _mono(tmp_path)
+    doc = pymupdf.open()
+    for i in (1, 2):
+        for lado in (("trad", "orig") if primero else ("orig", "trad")):
+            doc.new_page(width=595, height=842).insert_text((50, 80), f"{lado} {i}")
+    bil = tmp_path / "b.pdf"
+    doc.save(bil)
+    assert C.rehacer_bilingue(bil, original, mono, 2, [1, 2], traduccion_primero=primero)
+    with pymupdf.open(bil) as d:
+        textos = [p.get_text() for p in d]
+        assert d.page_count == 4
+        i = 2 if primero else 3
+        assert "traducida 2" in textos[i] and all("trad 2" not in x for x in textos)
+        assert sum("traducida" in x for x in textos) == 1
+
+
+def test_rehacer_bilingue_diseno_desconocido(tmp_path):
+    original, mono = _original(tmp_path), _mono(tmp_path)
+    doc = pymupdf.open()
+    doc.new_page()
+    bil = tmp_path / "b.pdf"
+    doc.save(bil)
+    antes = bil.read_bytes()
+    assert not C.rehacer_bilingue(bil, original, mono, 2, [1, 2, 3])
+    assert not C.rehacer_bilingue(bil, original, mono, 9, [1, 2, 3])
+    assert bil.read_bytes() == antes

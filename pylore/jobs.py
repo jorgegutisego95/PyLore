@@ -98,6 +98,7 @@ class Trabajo:
     # Retraducción de una sola página de otro trabajo: {"trabajo": id, "pagina": n}. Al terminar,
     # esa página se sustituye en los PDF de aquel trabajo y los archivos de esta se borran.
     sustituye: dict | None = None
+    terminos: list[dict] = field(default_factory=list)  # terminología que extrajo BabelDOC (para el glosario)
 
     def publico(self) -> dict:
         d = asdict(self)
@@ -116,6 +117,19 @@ def opciones_a_dict(o: OpcionesTraduccion) -> dict:
     d = asdict(o)
     d["glosario_personalizado"] = str(o.glosario_personalizado) if o.glosario_personalizado else None
     return d
+
+
+def _modelo_valido(modelo: dict) -> dict:
+    """{"proveedor", "modelo", "nivel"} comprobado; ValueError si no vale."""
+    if not isinstance(modelo, dict):
+        raise ValueError(N_("Modelo no válido."))
+    proveedor, nombre = str(modelo.get("proveedor", "")), str(modelo.get("modelo", "")).strip()
+    nivel = str(modelo.get("nivel") or config.NIVEL_POR_DEFECTO)
+    if proveedor not in config.PROVEEDORES_VALIDOS or not nombre or len(nombre) > 120 or any(c.isspace() for c in nombre):
+        raise ValueError(N_("Modelo no válido."))
+    if nivel not in config.NIVELES_RAZONAMIENTO:
+        raise ValueError(N_("Nivel de razonamiento no válido."))
+    return {"proveedor": proveedor, "modelo": nombre, "nivel": nivel}
 
 
 def opciones_desde_dict(d: dict) -> OpcionesTraduccion:
@@ -320,9 +334,12 @@ class GestorTrabajos:
                 self._tocar()
             return True
 
-    def retraducir_pagina(self, id_trabajo: str, pagina: int) -> Trabajo:
+    def retraducir_pagina(self, id_trabajo: str, pagina: int, modelo: dict | None = None) -> Trabajo:
         """Encola la retraducción de UNA página de un trabajo terminado (sin caché, con las mismas
-        opciones). Al terminar, la página nueva sustituye a la vieja en sus PDF."""
+        opciones). Al terminar, la página nueva sustituye a la vieja en sus PDF. `modelo`
+        ({"proveedor", "modelo", "nivel"}) permite usar otro modelo, por ejemplo uno más potente."""
+        if modelo is not None:
+            modelo = _modelo_valido(modelo)
         original = self.buscar_en_historial(id_trabajo)
         if not original or not original.get("mono") or not Path(original["mono"]).is_file():
             raise ValueError(N_("Ese trabajo no tiene una traducción terminada."))
@@ -330,7 +347,7 @@ class GestorTrabajos:
         total = pdftools.numero_paginas(Path(original["pdf"]))
         if pagina not in pdftools.analizar_paginas(opciones.get("paginas"), total):
             raise ValueError(N_("Esa página no forma parte de la traducción."))
-        opciones.update(paginas=str(pagina), forzar=True, ignorar_cache=True)
+        opciones.update(paginas=str(pagina), forzar=True, ignorar_cache=True, modelo_preferido=modelo)
         t = self.anadir(Path(original["pdf"]), opciones_desde_dict(opciones))
         with self._lock:
             t.sustituye = {"trabajo": id_trabajo, "pagina": pagina}
@@ -360,18 +377,21 @@ class GestorTrabajos:
                 continue
             try:
                 with pymupdf.open(destino) as doc, pymupdf.open(nuevo) as pieza:
+                    cuantas = 1
                     if doc.page_count == total:
                         indice = pagina - 1
                     elif doc.page_count == len(hechas):
                         indice = hechas.index(pagina)
+                    elif tipo == "bilingue" and doc.page_count == 2 * len(hechas) and pieza.page_count == 2:
+                        indice, cuantas = 2 * hechas.index(pagina), 2  # bilingüe en páginas alternas
                     else:
                         log.warning("No se sustituye la página %d en %s (%d páginas; se esperaban %d o %d).",
                                     pagina, destino.name, doc.page_count, total, len(hechas))
                         continue
                     origen = pagina - 1 if pieza.page_count == total and total > 1 else 0
                     toc = doc.get_toc(simple=True)  # al borrar la página se perdería su marcador
-                    doc.delete_page(indice)
-                    doc.insert_pdf(pieza, from_page=origen, to_page=origen, start_at=indice)
+                    doc.delete_pages(from_page=indice, to_page=indice + cuantas - 1)
+                    doc.insert_pdf(pieza, from_page=origen, to_page=origen + cuantas - 1, start_at=indice)
                     if toc:
                         doc.set_toc(toc)
                     temporal = destino.with_suffix(".tmp.pdf")
@@ -569,6 +589,10 @@ class GestorTrabajos:
                 if parar.is_set():
                     return
                 t.porcentaje = round(max(t.porcentaje, p.porcentaje), 1)
+                if p.mensaje:
+                    t.mensaje = p.mensaje
+                elif p.etapa != t.etapa:
+                    t.mensaje = ""  # el aviso de una etapa («descarga ~300 MB…») no sigue en la siguiente
                 t.etapa, t.etapa_actual, t.etapa_total = p.etapa, p.etapa_actual, p.etapa_total
                 if p.tramos:
                     t.tramo, t.tramos = p.tramo, p.tramos
@@ -580,8 +604,6 @@ class GestorTrabajos:
                     t.modelo = p.modelo
                 if p.parcial:
                     t.parcial = p.parcial
-                if p.mensaje:
-                    t.mensaje = p.mensaje
                 if p.cambio_modelo and p.cambio_modelo not in t.avisos:
                     t.avisos.append(p.cambio_modelo)
                 if p.metricas is not None:
@@ -648,6 +670,7 @@ class GestorTrabajos:
             t.omitido, t.idioma_origen, t.ocr_aplicado = res.omitido, res.idioma_origen, res.ocr_aplicado
             t.paginas, t.metricas = res.paginas_traducidas, sumar_metricas(previas, res.metricas)
             t.verificacion = res.verificacion.como_dict() if res.verificacion else None
+            t.terminos = list(getattr(res, "terminos", []) or [])
             for aviso in res.cambios_de_modelo:
                 if aviso not in t.avisos:
                     t.avisos.append(aviso)
@@ -658,6 +681,9 @@ class GestorTrabajos:
                 mensaje = tr("Traducido. Revisa {n} página(s) marcadas en la verificación.", n=n) if n else tr("Traducido con avisos.")
             else:
                 mensaje = N_("Traducción completa y verificada.")
+            if t.terminos and not t.sustituye:
+                mensaje = tr("{m} El motor ha encontrado {n} término(s): pulsa «Términos» para revisarlos y añadirlos al glosario.",
+                             m=tr(mensaje), n=len(t.terminos))
             if t.sustituye:
                 mensaje = self._sustituir_pagina(t) or mensaje
             self._finalizar(t, Estado.TERMINADO, mensaje)

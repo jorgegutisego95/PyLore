@@ -537,3 +537,35 @@ def test_quita_caracteres_de_control():
     assert sin_control('[{"id": 1, "input": "\\u0007Roll 1d6"}]') == '[{"id": 1, "input": "Roll 1d6"}]'
     assert sin_control("línea\nsiguiente\tcon tab") == "línea\nsiguiente\tcon tab"
     assert sin_control('"\\u00e9"') == '"\\u00e9"'  # una «é» escrita en JSON no se toca
+
+
+# ─── Arreglos de la salida del modelo ────────────────────────────────────────────────────────
+@pytest.mark.parametrize(("entrada", "salida", "esperado"), [
+    ("The OpenIng GambIt", "El gamBIto InIcIal", "EL GAMBITO INICIAL"),
+    ("IntroductIon", "IntroduccIón", "INTRODUCCIÓN"),
+    ("A LeveL 4 Adventure", "Una aventura de niveL 4", "UNA AVENTURA DE NIVEL 4"),
+    ("<style id='1'>InsIdE thE ShIftIng TowEr</style> {v2}", "<style id='1'>DEnTro dE LA torre</style> {v2}",
+     "<style id='1'>DENTRO DE LA TORRE</style> {v2}"),  # las marcas de BabelDOC no se tocan
+    ("Captain McLeod met DeVries", "El capitán McLeod conoció a DeVries", "El capitán McLeod conoció a DeVries"),
+    ("PyLore translates manuals for the GM and the NPCs", "PyLore traduce manuales", "PyLore traduce manuales"),
+    ("an- ticipating the end", "an- ticipando el fin", "anticipando el fin"),
+    ("pre- and post-war", "pre- y posguerra", "pre- y posguerra"),  # guion delante de una conjunción: se queda
+    ("normal text", "texto- roto", "texto- roto"),  # el original no traía guiones rotos: no se toca
+    ("x", "", ""),
+])
+def test_arreglar_salida(entrada, salida, esperado):
+    from pylore.engine.llm import arreglar_salida
+
+    assert arreglar_salida(entrada, salida) == esperado
+
+
+def test_arreglar_respuesta_de_lote():
+    from pylore.engine.llm import MARCA_ENTRADA, arreglar_respuesta_lote
+
+    prompt = "Instrucciones\n" + MARCA_ENTRADA + json.dumps([{"id": 0, "input": "The JoB"}, {"id": 1, "input": "Hello there"}])
+    respuesta = json.dumps([{"id": 0, "output": "El traBaJo"}, {"id": 1, "output": "Hola"}])
+    assert json.loads(arreglar_respuesta_lote(prompt, respuesta)) == [{"id": 0, "output": "EL TRABAJO"}, {"id": 1, "output": "Hola"}]
+    sin_cambios = json.dumps([{"id": 1, "output": "Hola"}])
+    assert arreglar_respuesta_lote(prompt, sin_cambios) is sin_cambios
+    assert arreglar_respuesta_lote(prompt, "no es JSON") == "no es JSON"
+    assert arreglar_respuesta_lote("sin formato de lote", respuesta) == respuesta

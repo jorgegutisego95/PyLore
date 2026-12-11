@@ -25,20 +25,30 @@
   </div>
 </header>
 
-<nav class="pestanas" role="tablist">
-  <button role="tab" class="pestana activa" data-panel="panel-traducir" aria-selected="true">Traducir</button>
-  <button role="tab" class="pestana" data-panel="panel-historial" aria-selected="false">Historial</button>
-  <button role="tab" class="pestana" data-panel="panel-glosario" aria-selected="false">Glosario</button>
-  <button role="tab" class="pestana" data-panel="panel-ajustes" aria-selected="false">Ajustes</button>
-  <button role="tab" class="pestana" data-panel="panel-ayuda" aria-selected="false">Ayuda</button>
+<nav class="pestanas" role="tablist" aria-label="Secciones de PyLore">
+  <button role="tab" id="pestana-traducir" class="pestana activa" data-panel="panel-traducir" aria-controls="panel-traducir" aria-selected="true">Traducir</button>
+  <button role="tab" id="pestana-historial" class="pestana" data-panel="panel-historial" aria-controls="panel-historial" aria-selected="false" tabindex="-1">Historial</button>
+  <button role="tab" id="pestana-glosario" class="pestana" data-panel="panel-glosario" aria-controls="panel-glosario" aria-selected="false" tabindex="-1">Glosario</button>
+  <button role="tab" id="pestana-ajustes" class="pestana" data-panel="panel-ajustes" aria-controls="panel-ajustes" aria-selected="false" tabindex="-1">Ajustes</button>
+  <button role="tab" id="pestana-ayuda" class="pestana" data-panel="panel-ayuda" aria-controls="panel-ayuda" aria-selected="false" tabindex="-1">Ayuda</button>
 </nav>
 
+<div id="banda-actualizacion" class="banda-actualizacion oculto" role="status" aria-live="polite">
+  <span id="actualizacion-texto"></span>
+  <div class="barra oculto" id="actualizacion-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Descarga de la versión nueva"><div class="barra-relleno"></div></div>
+  <div class="botonera compacta">
+    <button id="actualizacion-notas" class="boton enlace" type="button">Ver novedades</button>
+    <button id="actualizacion-instalar" class="boton" type="button">Actualizar ahora</button>
+    <button id="actualizacion-reiniciar" class="boton oculto" type="button">Reiniciar PyLore</button>
+    <button id="actualizacion-cerrar" class="boton-icono" type="button" title="Ocultar hasta la próxima vez" aria-label="Ocultar el aviso de actualización">✕</button>
+  </div>
+</div>
 <div id="aviso-global" class="aviso oculto" role="alert"></div>
 <div id="tostadas" class="tostadas" aria-live="polite"></div>
 
 <main>
   <!-- ============================ TRADUCIR ============================ -->
-  <section id="panel-traducir" class="panel" role="tabpanel">
+  <section id="panel-traducir" class="panel" role="tabpanel" aria-labelledby="pestana-traducir" tabindex="-1">
     <div class="rejilla">
       <div class="tarjeta">
         <h2>1. Elige los PDF</h2>
@@ -58,6 +68,12 @@
         <label class="campo">Traducir a
           <select id="op-destino"><option value="es">Español (España)</option></select>
         </label>
+        <div class="campo">
+          <label class="casilla"><input type="checkbox" id="op-probar"> <span>Probar solo algunas páginas (gasta menos cuota)</span></label>
+          <input id="op-paginas" type="text" placeholder="Por ejemplo: 1-2  ·  5  ·  10-12" disabled aria-label="Páginas a traducir">
+        </div>
+        <details id="mas-opciones" class="mas-opciones">
+          <summary>Más opciones <span id="resumen-opciones" class="tenue pequeno"></span></summary>
         <label class="campo">Idioma del PDF original
           <select id="op-idioma">
             <option value="auto">Detectar automáticamente (recomendado)</option>
@@ -68,15 +84,17 @@
             <option value="nl">Neerlandés</option><option value="ca">Catalán</option><option value="es">Español</option>
           </select>
         </label>
-        <div class="campo">
-          <label class="casilla"><input type="checkbox" id="op-probar"> <span>Probar solo algunas páginas (gasta menos cuota)</span></label>
-          <input id="op-paginas" type="text" placeholder="Por ejemplo: 1-2  ·  5  ·  10-12" disabled aria-label="Páginas a traducir">
-        </div>
         <fieldset class="campo">
           <legend>Qué quieres obtener</legend>
           <label class="casilla"><input type="radio" name="op-salida" value="ambas" checked> <span>PDF traducido y PDF bilingüe</span></label>
           <label class="casilla"><input type="radio" name="op-salida" value="mono"> <span>Solo el PDF traducido</span></label>
           <label class="casilla"><input type="radio" name="op-salida" value="bilingue"> <span>Solo el PDF bilingüe (original y traducción)</span></label>
+        </fieldset>
+        <fieldset class="campo" id="op-bilingue">
+          <legend>Cómo es el PDF bilingüe</legend>
+          <label class="casilla"><input type="radio" name="op-diseno" value="lado" checked> <span>Original y traducción lado a lado, en la misma página</span></label>
+          <label class="casilla"><input type="radio" name="op-diseno" value="alterno"> <span>Páginas alternas (mejor para leer en pantallas estrechas o imprimir)</span></label>
+          <label class="casilla"><input type="checkbox" id="op-traduccion-primero"> <span>Poner la traducción delante del original</span></label>
         </fieldset>
         <label class="casilla"><input type="checkbox" id="op-glosario" checked> <span>Usar mi glosario</span></label>
         <label class="campo">Si el PDF es escaneado (una foto del papel)
@@ -86,6 +104,7 @@
             <option value="no">No reconocer el texto</option>
           </select>
         </label>
+        </details>
       </div>
     </div>
 
@@ -106,7 +125,7 @@
   </section>
 
   <!-- ============================ HISTORIAL ============================ -->
-  <section id="panel-historial" class="panel oculto" role="tabpanel">
+  <section id="panel-historial" class="panel oculto" role="tabpanel" aria-labelledby="pestana-historial" tabindex="-1">
     <div class="tarjeta">
       <div class="titulo-fila">
         <h2>Traducciones anteriores</h2>
@@ -120,7 +139,7 @@
   </section>
 
   <!-- ============================ GLOSARIO ============================ -->
-  <section id="panel-glosario" class="panel oculto" role="tabpanel">
+  <section id="panel-glosario" class="panel oculto" role="tabpanel" aria-labelledby="pestana-glosario" tabindex="-1">
     <div class="tarjeta">
       <div class="titulo-fila">
         <h2>Glosario</h2>
@@ -140,7 +159,7 @@
   </section>
 
   <!-- ============================ AJUSTES ============================ -->
-  <section id="panel-ajustes" class="panel oculto" role="tabpanel">
+  <section id="panel-ajustes" class="panel oculto" role="tabpanel" aria-labelledby="pestana-ajustes" tabindex="-1">
     <div class="tarjeta">
       <h2>Proveedores de IA</h2>
       <p class="tenue pequeno">Usa tu propia clave de API. Se guarda cifrada en el llavero del sistema y nunca se muestra en pantalla.</p>
@@ -205,6 +224,7 @@
       <label class="campo">Páginas por tramo <input id="aj-tramo" type="number" min="0" max="500">
         <span class="tenue pequeno">Cada tramo terminado se guarda y se puede ver en la vista previa. 0 = todo de una vez. Recomendado: 10.</span></label>
       <label class="casilla"><input type="checkbox" id="aj-terminologia"> <span>Extraer terminología automáticamente (más coherente, pero gasta más cuota)</span></label>
+      <label class="casilla"><input type="checkbox" id="aj-actualizaciones"> <span>Avisarme cuando haya una versión nueva de PyLore (pregunta a GitHub al abrir; no envía datos personales)</span></label>
       <div class="botonera">
         <button id="boton-guardar-ajustes" class="boton">Guardar ajustes</button>
         <button id="boton-restablecer" class="boton enlace">Valores recomendados</button>
@@ -214,7 +234,7 @@
   </section>
 
   <!-- ============================ AYUDA ============================ -->
-  <section id="panel-ayuda" class="panel oculto" role="tabpanel">
+  <section id="panel-ayuda" class="panel oculto" role="tabpanel" aria-labelledby="pestana-ayuda" tabindex="-1">
     <div class="tarjeta estrecha ayuda">
       <h2>Cómo se usa</h2>
       <ol>
@@ -231,6 +251,7 @@
       <div class="botonera">
         <button id="boton-diagnostico" class="boton secundario">Exportar todo</button>
         <button id="boton-registro" class="boton secundario">Abrir el registro técnico</button>
+        <button id="boton-buscar-actualizacion" class="boton secundario">Buscar actualizaciones</button>
         <button id="boton-github" class="boton enlace">PyLore en GitHub</button>
       </div>
     </div>
@@ -243,9 +264,9 @@
 </footer>
 
 <!-- Explorador de archivos del equipo -->
-<dialog id="dialogo-explorar" class="dialogo">
+<dialog id="dialogo-explorar" class="dialogo" aria-labelledby="explorar-titulo">
   <form method="dialog" class="dialogo-contenido">
-    <h2>Elegir PDF o carpeta</h2>
+    <h2 id="explorar-titulo">Elegir PDF o carpeta</h2>
     <div class="fila-ruta">
       <button type="button" id="exp-subir" class="boton secundario" title="Carpeta superior">⬆️ Subir</button>
       <button type="button" id="exp-inicio" class="boton secundario" title="Mi carpeta personal">🏠 Inicio</button>
@@ -262,7 +283,7 @@
 </dialog>
 
 <!-- Asistente de clave de API -->
-<dialog id="dialogo-clave" class="dialogo">
+<dialog id="dialogo-clave" class="dialogo" aria-labelledby="clave-titulo">
   <div class="dialogo-contenido">
     <h2 id="clave-titulo">Configura tu proveedor de IA</h2>
     <div id="clave-paso-proveedor">
@@ -300,7 +321,7 @@
 </dialog>
 
 <!-- Vista previa comparativa -->
-<dialog id="dialogo-vista" class="dialogo vista">
+<dialog id="dialogo-vista" class="dialogo vista" aria-labelledby="vista-nombre">
   <div class="vista-barra">
     <strong id="vista-nombre" class="vista-nombre" translate="no"></strong>
     <span id="vista-progreso" class="tenue pequeno"></span>
@@ -341,6 +362,34 @@
       <ol id="vista-lista-resultados" class="vista-lista-resultados"></ol>
     </aside>
   </div>
+  <dialog id="dialogo-corregir" class="dialogo corregir" aria-labelledby="corregir-titulo">
+   <div class="dialogo-contenido">
+    <h2 id="corregir-titulo">Corregir el párrafo</h2>
+    <p class="tenue pequeno">Cambia el texto y pulsa «Guardar». Ctrl+I: cursiva · Ctrl+B: negrita. No gasta cuota.</p>
+    <div id="corregir-texto" class="corregir-texto" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="corregir-titulo" spellcheck="true"></div>
+    <p id="corregir-nota" class="nota" role="status" aria-live="polite"></p>
+    <div class="acciones">
+      <button id="corregir-guardar" class="boton" type="button">Guardar</button>
+      <button id="corregir-cancelar" class="boton secundario" type="button">Cancelar</button>
+    </div>
+   </div>
+  </dialog>
+  <dialog id="dialogo-retraducir" class="dialogo retraducir" aria-labelledby="retraducir-titulo">
+   <div class="dialogo-contenido">
+    <h2 id="retraducir-titulo">Retraducir la página</h2>
+    <p class="tenue pequeno">Gasta unas pocas peticiones y, al terminar, sustituye esa página en el PDF traducido y en el bilingüe. Para una página difícil puedes usar un modelo más potente solo en ella.</p>
+    <label class="campo">Modelo
+      <select id="retraducir-modelo"></select>
+    </label>
+    <label class="campo">Razonamiento
+      <select id="retraducir-nivel"></select>
+    </label>
+    <div class="acciones">
+      <button id="retraducir-aceptar" class="boton" type="button">↻ Retraducir</button>
+      <button id="retraducir-cancelar" class="boton secundario" type="button">Cancelar</button>
+    </div>
+   </div>
+  </dialog>
 </dialog>
 
 <template id="plantilla-trabajo">

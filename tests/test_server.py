@@ -269,11 +269,29 @@ def test_terminos_del_manual(cliente, fabrica_pdf):
     assert "Lankhmar" not in {x["original"] for x in c.get(f"/api/trabajos/{i}/terminos").json()["terminos"]}
 
 
+
+def test_terminos_extraidos_por_el_motor_van_primero(cliente, fabrica_pdf, monkeypatch):
+    """La terminología que BabelDOC extrajo y tradujo se ofrece primero, con su traducción, y no se
+    vuelve a pedir al modelo."""
+    import pylore.glossary as glos
+
+    c, gestor = cliente
+    pdf = fabrica_pdf("nehwon.pdf", TEXTO_NEHWON)
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {}}).json()["anadidos"][0]
+    gestor.obtener(i).terminos = [{"original": "Fafhrd", "traduccion": "Fafhrd"}, {"original": "Inner Sea", "traduccion": "Mar Interior"}]
+    pedidos = []
+    monkeypatch.setattr(glos, "proponer_traducciones", lambda ts, *a: pedidos.extend(x["original"] for x in ts) or {})
+    r = c.get(f"/api/trabajos/{i}/terminos").json()["terminos"]
+    assert [(x["original"], x["propuesta"], x["tipo"]) for x in r[:2]] == [("Fafhrd", "Fafhrd", "babeldoc"), ("Inner Sea", "Mar Interior", "babeldoc")]
+    assert [x["original"] for x in r].count("Fafhrd") == 1
+    assert "Fafhrd" not in pedidos and "Inner Sea" not in pedidos
+
+
 def test_epub_del_traducido(cliente, fabrica_pdf):
     import zipfile
 
     c, gestor = cliente
-    pdf = fabrica_pdf("libro.pdf", ["Capítulo de prueba"])
+    pdf = fabrica_pdf("libro.pdf", ["Capítulo de prueba", "Second page of the book."])
     i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {}}).json()["anadidos"][0]
     assert c.get(f"/api/trabajos/{i}/descargar/epub").status_code == 404  # aún no hay traducción
     mono = fabrica_pdf("libro-es.pdf", ["La espada y la bru-\njería de Lankhmar.", "Segunda página del libro."])
@@ -285,8 +303,15 @@ def test_epub_del_traducido(cliente, fabrica_pdf):
     with zipfile.ZipFile(destino) as z:
         assert z.namelist()[0] == "mimetype" and z.read("mimetype") == b"application/epub+zip"
         assert z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED
-        textos = " ".join(z.read(n).decode() for n in z.namelist() if n.startswith("OEBPS/p"))
-    assert "Segunda página del libro." in textos
+        textos = " ".join(z.read(n).decode() for n in z.namelist() if n.startswith("OEBPS/cap"))
+    assert "Segunda página del libro." in textos and "brujería" in textos
+    # El mismo libro en Markdown (zip con el .md y sus imágenes).
+    r = c.get(f"/api/trabajos/{i}/descargar/markdown")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(mono.with_name("libro-es-markdown.zip")) as z:
+        md = z.read("libro.md").decode("utf-8")
+    assert md.startswith("# libro\n") and "Segunda página del libro." in md
+    assert c.get(f"/api/trabajos/{i}/descargar/otra-cosa").status_code == 404
 
 
 def test_retraducir_una_pagina_la_sustituye(cliente, fabrica_pdf, monkeypatch):
@@ -439,3 +464,111 @@ def test_terminos_con_traduccion_propuesta(cliente, fabrica_pdf, monkeypatch):
     assert propuestas["Lankhmar"] == ("igual", "Lankhmar")
     assert propuestas["Fate"] == ("traducir", "Destino")
     assert len(peticiones) == 1 and "Fate" in peticiones[0] and "Lankhmar" not in peticiones[0]  # una sola petición
+
+
+def test_corregir_parrafo_desde_la_vista(cliente, fabrica_pdf):
+    import pymupdf
+
+    c, gestor = cliente
+    pdf = fabrica_pdf("libro.pdf", ["Page one", "Page two"])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {"paginas": "2"}}).json()["anadidos"][0]
+    assert c.get(f"/api/trabajos/{i}/parrafos/2").status_code == 409  # sin terminar
+    t = gestor.obtener(i)
+    t.mono = str(fabrica_pdf("libro.p2-es.pdf", ["Página uno", "Página dos con un error de traducción."]))
+    bil = pymupdf.open()
+    bil.new_page(width=1190, height=842).insert_text((50, 80), "vieja")
+    ruta_bil = pdf.with_name("libro.p2-es-bilingue.pdf")
+    bil.save(ruta_bil)
+    t.bilingue = str(ruta_bil)
+    t.estado = t.estado.__class__.TERMINADO
+    assert c.get(f"/api/trabajos/{i}/parrafos/1").status_code == 404  # no forma parte de la traducción
+    datos = c.get(f"/api/trabajos/{i}/parrafos/2").json()
+    caja = datos["parrafos"][0]["caja"]
+    assert "error de traducción" in datos["parrafos"][0]["html"]
+
+    r = c.post(f"/api/trabajos/{i}/corregir", json={"pagina": 2, "caja": caja, "html": "Página dos bien"})
+    assert r.status_code == 403  # sin la cabecera anti-CSRF
+    r = c.post(f"/api/trabajos/{i}/corregir", headers=CABECERA, json={"pagina": 2, "caja": caja, "html": "Página dos <i>bien</i><script>x</script>"})
+    assert r.status_code == 200 and r.json()["html"] == "Página dos <i>bien</i>x" and r.json()["bilingue"] is True
+    with pymupdf.open(t.mono) as d:
+        assert "bien" in d[1].get_text() and "error" not in d[1].get_text()
+    with pymupdf.open(ruta_bil) as d:
+        assert "bien" in d[0].get_text() and "vieja" not in d[0].get_text()
+    # La caja ya no coincide con nada; peticiones mal formadas; texto que no cabe.
+    assert c.post(f"/api/trabajos/{i}/corregir", headers=CABECERA, json={"pagina": 2, "caja": [400, 700, 500, 800], "html": "x"}).status_code == 409
+    assert c.post(f"/api/trabajos/{i}/corregir", headers=CABECERA, json={"pagina": "dos", "caja": caja, "html": "x"}).status_code == 400
+    assert c.post(f"/api/trabajos/{i}/corregir", headers=CABECERA, json={"pagina": 2, "caja": [1, 2], "html": "x"}).status_code == 400
+    caja = c.get(f"/api/trabajos/{i}/parrafos/2").json()["parrafos"][0]["caja"]
+    r = c.post(f"/api/trabajos/{i}/corregir", headers=CABECERA, json={"pagina": 2, "caja": caja, "html": "palabra " * 700})
+    assert r.status_code == 422
+
+
+def test_actualizacion_desde_la_interfaz(cliente, monkeypatch):
+    from pylore import updater as A
+
+    c, _ = cliente
+    act = c.app.state.actualizador
+    llamadas = []
+    monkeypatch.setattr(act, "comprobar", lambda forzar=False, esperar=False: llamadas.append(forzar) or {"fase": "comprobando"})
+    assert c.get("/api/actualizacion").json()["fase"] == "nada" and llamadas == []  # solo el estado
+    c.put("/api/ajustes", headers=CABECERA, json={"buscar_actualizaciones": False})
+    c.get("/api/actualizacion?comprobar=1")
+    assert llamadas == []  # el ajuste apagado: no pregunta a GitHub al arrancar
+    c.get("/api/actualizacion?forzar=1")
+    assert llamadas == [True]  # el botón «Buscar actualizaciones» sí
+    c.put("/api/ajustes", headers=CABECERA, json={"buscar_actualizaciones": True})
+    c.get("/api/actualizacion?comprobar=1")
+    assert llamadas == [True, False]
+    # Instalar o reiniciar sin nada preparado: 409 con mensaje, y la cabecera anti-CSRF es obligatoria.
+    assert c.post("/api/actualizacion/instalar").status_code == 403
+    r = c.post("/api/actualizacion/instalar", headers=CABECERA)
+    assert r.status_code == 409 and r.json()["detail"]
+    assert c.post("/api/actualizacion/reiniciar", headers=CABECERA).status_code == 409
+    # Enlaces de las notas: solo páginas de versiones de PyLore en GitHub.
+    abiertas = []
+    monkeypatch.setattr("pylore.system.abrir_url", abiertas.append)
+    for url in (A.PAGINA_VERSIONES + "tag/v0.4.0", A.PAGINA_VERSIONES + "latest"):
+        assert c.post("/api/abrir-url", headers=CABECERA, json={"url": url}).status_code == 200
+    for url in (A.PAGINA_VERSIONES + "tag/v0.4.0/../../x", "https://github.com/otro/PyLore/releases/tag/v1.0.0", A.PAGINA_VERSIONES + "tag/v1 x"):
+        assert c.post("/api/abrir-url", headers=CABECERA, json={"url": url}).status_code == 400
+    assert len(abiertas) == 2
+
+
+def test_retraducir_con_otro_modelo(cliente, fabrica_pdf):
+    """«Retraducir esta página» con un modelo más potente solo para ella: va primero y la cadena de
+    Ajustes queda de respaldo. Un modelo o nivel inventado se rechaza."""
+    c, gestor = cliente
+    pdf = fabrica_pdf("manual.pdf", ["uno", "dos"])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {"salida": "mono"}}).json()["anadidos"][0]
+    original = gestor.obtener(i)
+    original.mono = str(fabrica_pdf("manual-es.pdf", ["UNO", "DOS"]))
+    original.estado = original.estado.__class__.TERMINADO
+    url = f"/api/trabajos/{i}/retraducir-pagina"
+    for malo in ({"proveedor": "inventado", "modelo": "x"}, {"proveedor": "gemini", "modelo": ""},
+                 {"proveedor": "gemini", "modelo": "a b"}, {"proveedor": "gemini", "modelo": "m", "nivel": "extremo"}, "texto"):
+        assert c.post(url, headers=CABECERA, json={"pagina": 2, "modelo": malo}).status_code == 400, malo
+    r = c.post(url, headers=CABECERA, json={"pagina": 2, "modelo": {"proveedor": "anthropic", "modelo": "claude-opus-5-5", "nivel": "high"}})
+    assert r.status_code == 200
+    assert gestor.obtener(r.json()["id"]).opciones["modelo_preferido"] == {"proveedor": "anthropic", "modelo": "claude-opus-5-5", "nivel": "high"}
+    r = c.post(url, headers=CABECERA, json={"pagina": 1, "modelo": None})
+    assert gestor.obtener(r.json()["id"]).opciones["modelo_preferido"] is None
+
+
+def test_cadena_con_modelo_preferido(monkeypatch):
+    from pylore import config
+    from pylore.engine import pipeline
+
+    creados = []
+
+    def crear(proveedor, modelo, nivel, espera):
+        creados.append((proveedor, modelo, nivel))
+        return type("Cliente", (), {"modelo": modelo})()
+
+    monkeypatch.setattr(pipeline, "crear_cliente", crear)
+    ajustes = config.Ajustes(proveedor="gemini", modelo="gemini-3.8-flash", nivel_razonamiento="low", respaldo_ligero=False,
+                             respaldo=[{"proveedor": "openai", "modelo": "gpt-x", "nivel": "low"}])
+    pipeline.crear_cadena_clientes(ajustes)
+    assert creados == [("gemini", "gemini-3.8-flash", "low"), ("openai", "gpt-x", "low")]
+    creados.clear()
+    pipeline.crear_cadena_clientes(ajustes, {"proveedor": "openai", "modelo": "gpt-x", "nivel": "high"})
+    assert creados == [("openai", "gpt-x", "high"), ("gemini", "gemini-3.8-flash", "low")]  # sin repetirlo

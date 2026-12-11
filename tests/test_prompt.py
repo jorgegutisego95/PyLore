@@ -9,7 +9,21 @@ def test_reglas_de_fidelidad_y_conservacion():
     for clave in ("FAITHFULLY, LITERALLY AND COMPLETELY", "NEVER summarize", "Spanish from Spain", "vosotros",
                   "{v1}", "1d20", "2d6+3", "Source language: English"):
         assert clave in p
-    assert "italics" in p and "tables" in p and "Stat blocks" in p and "hyphen" in p
+    assert "italics" in p and "tables" in p and "stat blocks" in p and "hyphen" in p
+
+
+@pytest.mark.parametrize("destino", ["es", "es-419"])
+def test_siglas_en_espanol(destino):
+    """Siglas de las ediciones en español, iguales en todo el documento (antes alternaban DC y CD)."""
+    p = construir_prompt_sistema("en", destino)
+    for par in ("AC → CA", "DC → CD", "HD → DG", "hp → pg", "Will → Vol", "gp → po", "sp → pp", "pp → ppt"):
+        assert par in p
+    assert "'Ini +1; Atq mordisco +3 cuerpo a cuerpo (1d6); CA 12" in p and "same way everywhere" in p
+
+
+def test_siglas_en_otros_idiomas():
+    p = construir_prompt_sistema("en", "de")
+    assert "AC → CA" not in p and "well-established ones; otherwise keep the source abbreviations" in p
 
 
 @pytest.mark.parametrize(("destino", "nombre"), [("pt-BR", "Brazilian Portuguese"), ("zh-CN", "Simplified Chinese"),

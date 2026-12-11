@@ -119,12 +119,15 @@ def limites(carpeta: Path | None = None) -> dict[str, int]:
 
 def prevision(proveedor: str, modelo: str, necesarias: int, carpeta: Path | None = None) -> dict | None:
     """¿Cabe hoy? Con el límite aprendido del modelo: cuántas peticiones quedan hoy y cuántos días
-    hará falta (0 = termina hoy). None si aún no se conoce el límite de ese modelo."""
+    hará falta (0 = termina hoy). Si aún no se conoce el límite de ese modelo (no se ha agotado nunca
+    y el servicio no lo publica), solo las peticiones de hoy, sin suponer ningún límite."""
     clave = f"{proveedor}:{modelo}"
     limite = limites(carpeta).get(clave)
-    if not limite or necesarias <= 0:
+    if necesarias <= 0:
         return None
     usadas = de_hoy(carpeta).get(clave, {}).get("peticiones", 0)
+    if not limite:
+        return {"modelo": modelo, "limite": None, "usadas": usadas, "quedan": None, "dias": None}
     quedan = max(0, limite - usadas)
     dias = 0 if necesarias <= quedan else 1 + math.ceil((necesarias - quedan) / limite)
     return {"modelo": modelo, "limite": limite, "usadas": usadas, "quedan": quedan, "dias": dias}

@@ -3,6 +3,91 @@
 PyLore aún no tiene una versión definitiva: a partir de aquí se numera 0.x. Las versiones publicadas
 antes como 2.x se retiran de GitHub.
 
+## [Sin publicar]
+
+## [0.4.0] — 2026-12-11
+### Novedades
+- **Actualizaciones sin reinstalar:** PyLore avisa cuando hay una versión nueva (ajuste para desactivarlo
+  y botón «Buscar actualizaciones» en Ayuda), la descarga, comprueba su SHA-256 con el
+  `SHA256SUMS.txt` que ahora publica cada versión y la instala: en Linux sustituye la AppImage en su
+  sitio; en Windows un script copia la versión nueva al cerrar (sin tocar los datos del modo
+  portátil) y la vuelve a abrir. Los ajustes, claves, glosario e historial se conservan.
+- **Corregir párrafos en la vista previa** sin gastar cuota: «✎ Corregir texto» enmarca los párrafos
+  de la página; al pulsar uno se edita (con cursivas y negritas) y PyLore lo recompone en su sitio
+  con la misma letra, aprovechando el hueco de debajo o reduciendo un poco la letra si hace falta.
+  La página del bilingüe se rehace con el original y la página corregida.
+- **Exportar a Markdown** (zip con el `.md` y sus imágenes) para Obsidian, Foundry VTT o cualquier
+  editor: títulos, tablas, cursivas, negritas e ilustraciones.
+- **Términos que encuentra el motor:** con «Extraer terminología» activado, la terminología que
+  BabelDOC extrae y traduce se ofrece al glosario (primera en «🔎 Términos», ya traducida y sin gastar
+  más peticiones).
+- **Revisar las páginas marcadas:** botón «⚠ Revisar N páginas» que abre la vista previa en la primera;
+  el selector de páginas las señala y en la verificación cada número de página lleva a ella.
+- **PDF bilingüe en páginas alternas** y con la traducción delante, a elegir.
+- **Retraducir una página con otro modelo:** «↻ Retraducir esta página» deja elegir el modelo (de
+  cualquier proveedor con clave) y el nivel de razonamiento solo para esa página; la cadena de
+  Ajustes queda detrás como respaldo.
+- **Párrafos que el motor dejaba sin traducir** (texto dentro de ilustraciones, hojas para los
+  jugadores…) se detectan al terminar cada tramo, se traducen en una sola petición y se escriben en
+  su sitio. Las líneas sueltas seguidas se juntan en un párrafo; una entrada en negrita abre otro.
+
+### Maquetación (informe del tester con *Emirikol Was Framed!*)
+- **El PDF bilingüe lleva los mismos arreglos que el traducido.** Antes salía tal cual de BabelDOC:
+  sin el guion de las palabras partidas («este e / ncuentro»), con la capital decorativa y el texto a
+  su lado diminutos y sin las tablas por celdas. Ahora PyLore lo monta al final con el original y el
+  traducido ya reparado (también en páginas alternas), y BabelDOC ya no genera el suyo.
+- **Listas numeradas** («1: Cristal… 2: Mármol… 3: …») que BabelDOC fundía en un párrafo: si en el
+  original cada número empezaba línea, se vuelven a escribir una por línea con sangría francesa (con
+  el hueco de debajo o un poco menos de letra; si no caben, se quedan como estaban).
+- **Títulos con mayúsculas al azar** («El gamBIto InIcIal», «DEnTro dE LA shIftIng towEr»): ciertas
+  letras de versalitas guardan unas letras en mayúscula y otras en minúscula, y el modelo copiaba el
+  patrón. Esos textos salen ahora en mayúsculas, como se ven en el original.
+- **Guiones de partir palabras copiados** del original («an- ticipando», «es- condido») se quitan.
+- **Siglas de las ediciones en español**, iguales en todo el documento y también en el texto corrido
+  (antes alternaban DC y CD, gp y po): CA, CD, DG, pg, PX, Ini, Atq, Mov, TS, Fort, Ref, Vol, FUE, DES,
+  CON, INT, SAB, CAR, po, pp, pc, ppt. En otros idiomas, las de sus ediciones si están asentadas.
+- **Reglas de coherencia** para el modelo: los nombres hechos de palabras corrientes se traducen
+  siempre igual («Shifting Tower» → «Torre Cambiante», «Captain Rhak», conjuros como *magic
+  missile*), igual que el nombre de la criatura que abre un bloque de estadísticas y las palabras
+  completas como *Strength*.
+- **Texto girado** (hojas apaisadas para los jugadores, como las fichas de gólems de *Emirikol*):
+  BabelDOC lo dejaba en inglés. Ahora se detecta, se traduce y se escribe girado igual, en su sitio.
+
+### Interfaz
+- **Tarjeta terminada más sencilla:** «📖 Abrir traducción», «⚠ Revisar…» y «👁 Vista previa» a la vista;
+  guardar, EPUB, Markdown, abrir carpeta, términos y verificación en el menú «Más ▾».
+- **Opciones avanzadas plegadas** en «Más opciones» (idioma del original, qué obtener, diseño del
+  bilingüe, glosario y OCR), con un resumen de lo que se ha cambiado.
+- **Historial como biblioteca:** fichas con la portada de cada manual, buscables también por idioma.
+- **Cuota:** si aún no se conoce el límite diario del modelo, la estimación dice cuántas peticiones
+  llevas hoy con él (sin suponer ningún límite).
+- **Accesibilidad:** contraste suficiente en modo oscuro (los botones principales tenían 2,95:1),
+  pestañas navegables con flechas, Inicio y Fin, diálogos y barras de progreso con nombre, foco
+  visible en todo lo interactivo y sin animaciones si el sistema pide menos movimiento.
+
+### EPUB
+- **Ilustraciones** en su sitio (sin los adornos que se repiten en todas las páginas, los fondos ni
+  las viñetas diminutas), en RGB y con su transparencia; las muy grandes se reducen.
+- **Portada** (la cubierta del PDF), que los lectores muestran en su biblioteca.
+- **Orden de lectura por columnas** y párrafos que siguen en la otra columna o en la página
+  siguiente unidos en uno; la capital decorativa vuelve a su párrafo.
+- **Títulos en niveles** (capítulo, sección, apartado): el índice es jerárquico y cada capítulo es
+  un archivo, así que el lector pasa de capítulo en capítulo.
+- **Tablas de verdad** (`<table>`) con las mismas celdas que PyLore traduce en el PDF; antes salían
+  como párrafos sueltos.
+- Solo las páginas traducidas (si se tradujo un rango); fuera las cabeceras y pies repetidos y los
+  puntos guía de los índices. Los números de página del PDF quedan como marcas invisibles: el lector
+  puede saltar a «la página 30 del manual».
+- Validado con las reglas de epubcheck que no necesitan Java (manifiesto, spine, enlaces, anclas,
+  tipos de archivo, XML bien formado) en las pruebas automáticas.
+
+### Arreglos
+- El aviso «La primera vez descarga ~300 MB de modelos» ya no se queda en la tarjeta durante toda
+  la traducción.
+- «Guardar como» en la ventana propia ofrecía el filtro de PDF al guardar el zip de diagnóstico.
+- «Retraducir página» con un bilingüe en páginas alternas.
+- Índices del EPUB sin el número de página pegado al título («Nehwon.3») ni dos entradas en una.
+
 ## [0.3.0] — 2026-12-11
 ### Maquetación
 - **Tablas sin filetes** (tablas de tirada como la 4-3 o la 5-2 de Lankhmar): se detectan por su

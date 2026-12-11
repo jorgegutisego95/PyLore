@@ -42,7 +42,9 @@ def test_metricas_se_suman_entre_reanudaciones():
 
 
 def test_limite_aprendido_y_prevision(tmp_path):
-    assert usage.prevision("gemini", "lite", 100, tmp_path) is None  # aún no se conoce el límite
+    # Aún no se conoce el límite: solo lo gastado hoy, sin suponer ninguno.
+    assert usage.prevision("gemini", "lite", 100, tmp_path) == {"modelo": "lite", "limite": None, "usadas": 0, "quedan": None, "dias": None}
+    assert usage.prevision("gemini", "lite", 0, tmp_path) is None
     for _ in range(30):
         usage.registrar("gemini", "lite", True, carpeta=tmp_path)
     usage.guardar_limite("gemini", "lite", carpeta=tmp_path)  # sin dato del servicio: lo gastado hoy

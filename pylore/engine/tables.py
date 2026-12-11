@@ -50,6 +50,7 @@ class Tabla:
     pagina: int  # 1-based
     caja: tuple[float, float, float, float]
     celdas: list[Celda] = field(default_factory=list)
+    tipo: str = "tabla"  # «tabla», «indice» (entradas con puntos guía) o «lista» (líneas cortas)
 
     @property
     def clave(self) -> str:
@@ -474,51 +475,62 @@ def detectar(pagina: pymupdf.Page) -> list[dict]:
 
 
 # --- Antes de traducir ---------------------------------------------------------------------
+def tablas_de_pagina(pagina: pymupdf.Page, n: int) -> tuple[list[Tabla], list[dict]]:
+    """Tablas, índices y listas de una página con la caja de cada celda (donde PyLore escribe su
+    traducción). Devuelve también lo detectado en bruto, con las líneas de texto que ocupan."""
+    halladas = detectar(pagina)
+    for detector in (detectar_sin_filetes, detectar_indice, detectar_listas):
+        halladas += detector(pagina, [pymupdf.Rect(h["caja"]) for h in halladas])
+    tablas = []
+    for h in halladas:
+        tipo = "lista" if h.get("lista") else "indice" if h.get("numeros") else "tabla"
+        t = Tabla(pagina=n, caja=tuple(h["caja"]), tipo=tipo)
+        lim, cols = h["limites"], h["columnas"]
+        imagenes = [pymupdf.Rect(i["bbox"]) for i in pagina.get_image_info()] if h.get("lista") else []
+        for (fila, col), lns in sorted(h["celdas"].items()):
+            derecha = cols[col + 1] - 3 if col + 1 < len(cols) else h["borde_derecho"]
+            # En una lista cada línea es un elemento salvo las que continúan el anterior.
+            elementos = (_elementos_de_lista(lns) if h.get("lista") else _elementos(lns, derecha, derecha - cols[col]))
+            vecinas = h["celdas"].get((fila, col + 1), [])
+            for e, grupo in enumerate(elementos):
+                der = derecha
+                y0g, y1g = grupo[0]["bbox"][1], grupo[-1]["bbox"][3]
+                if col + 1 < len(cols) and any(ln["bbox"][2] > cols[col + 1] + TOLERANCIA for ln in grupo) and not any(
+                        ln["bbox"][1] < y1g - 1 and ln["bbox"][3] > y0g + 1 for ln in vecinas):
+                    der = h["borde_derecho"]  # texto que ocupa varias columnas («Level: 2  Range: …»)
+                # Un elemento de lista no invade la ilustración que tenga a la derecha.
+                for im in imagenes:
+                    if im.x0 > grupo[0]["bbox"][0] + 20 and im.y0 < y1g and im.y1 > y0g:
+                        der = min(der, im.x0 - 3)
+                # Cada elemento empieza a la altura de su primera línea (no en el filete de la fila):
+                # así no pisa un título de la misma fila que vaya encima.
+                arriba = max(lim[fila] + 0.5, grupo[0]["bbox"][1] - 2) if e == 0 else grupo[0]["bbox"][1] - 0.5
+                abajo = elementos[e + 1][0]["bbox"][1] - 0.5 if e + 1 < len(elementos) else lim[fila + 1] - 1.5
+                spans = [sp for ln in grupo for sp in ln["spans"]]
+                x0 = h.get("sangrias", {}).get(fila, cols[col])
+                t.celdas.append(Celda(
+                    fila=fila, columna=col, caja=(x0, arriba, der, max(abajo, arriba + 4)),
+                    numero=h.get("numeros", {}).get(fila, ""),
+                    original=layout.a_html(grupo), tamano=round(layout.tamano_dominante(spans), 1),
+                    color=statistics.mode(sp["color"] for sp in spans), elemento=e,
+                ))
+        tablas.append(t)
+    return tablas, halladas
+
+
 def preparar(pdf: Path, destino: Path, paginas: list[int]) -> list[Tabla]:
-    """Copia de `pdf` sin el texto de sus tablas con filetes (los traduce y compone PyLore). Devuelve
-    las tablas encontradas; si no hay ninguna, no se escribe `destino`."""
+    """Copia de `pdf` sin el texto de sus tablas, índices y listas (los traduce y compone PyLore).
+    Devuelve lo encontrado; si no hay nada, no se escribe `destino`."""
     tablas: list[Tabla] = []
     doc = pymupdf.open(pdf)
     try:
         for n in paginas:
             pagina = doc[n - 1]
-            halladas = detectar(pagina)
-            for detector in (detectar_sin_filetes, detectar_indice, detectar_listas):
-                halladas += detector(pagina, [pymupdf.Rect(h["caja"]) for h in halladas])
+            halladas_t, halladas = tablas_de_pagina(pagina, n)
             for h in halladas:
-                t = Tabla(pagina=n, caja=tuple(h["caja"]))
-                lim, cols = h["limites"], h["columnas"]
-                for (fila, col), lns in sorted(h["celdas"].items()):
-                    derecha = cols[col + 1] - 3 if col + 1 < len(cols) else h["borde_derecho"]
-                    # En una lista cada línea es un elemento salvo las que continúan el anterior.
-                    elementos = (_elementos_de_lista(lns) if h.get("lista") else _elementos(lns, derecha, derecha - cols[col]))
-                    vecinas = h["celdas"].get((fila, col + 1), [])
-                    imagenes = [pymupdf.Rect(i["bbox"]) for i in pagina.get_image_info()] if h.get("lista") else []
-                    for e, grupo in enumerate(elementos):
-                        der = derecha
-                        y0g, y1g = grupo[0]["bbox"][1], grupo[-1]["bbox"][3]
-                        if col + 1 < len(cols) and any(ln["bbox"][2] > cols[col + 1] + TOLERANCIA for ln in grupo) and not any(
-                                ln["bbox"][1] < y1g - 1 and ln["bbox"][3] > y0g + 1 for ln in vecinas):
-                            der = h["borde_derecho"]  # texto que ocupa varias columnas («Level: 2  Range: …»)
-                        # Un elemento de lista no invade la ilustración que tenga a la derecha.
-                        for im in imagenes:
-                            if im.x0 > grupo[0]["bbox"][0] + 20 and im.y0 < y1g and im.y1 > y0g:
-                                der = min(der, im.x0 - 3)
-                        # Cada elemento empieza a la altura de su primera línea (no en el filete de la fila):
-                        # así no pisa un título de la misma fila que vaya encima.
-                        arriba = max(lim[fila] + 0.5, grupo[0]["bbox"][1] - 2) if e == 0 else grupo[0]["bbox"][1] - 0.5
-                        abajo = elementos[e + 1][0]["bbox"][1] - 0.5 if e + 1 < len(elementos) else lim[fila + 1] - 1.5
-                        spans = [sp for ln in grupo for sp in ln["spans"]]
-                        x0 = h.get("sangrias", {}).get(fila, cols[col])
-                        t.celdas.append(Celda(
-                            fila=fila, columna=col, caja=(x0, arriba, der, max(abajo, arriba + 4)),
-                            numero=h.get("numeros", {}).get(fila, ""),
-                            original=layout.a_html(grupo), tamano=round(layout.tamano_dominante(spans), 1),
-                            color=statistics.mode(sp["color"] for sp in spans), elemento=e,
-                        ))
                 for ln in h["lineas"]:
                     pagina.add_redact_annot(pymupdf.Rect(ln["bbox"]))
-                tablas.append(t)
+            tablas += halladas_t
             if halladas:
                 pagina.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
         if tablas:
@@ -535,7 +547,7 @@ def guardar(tablas: list[Tabla], ruta: Path) -> None:
 
 def cargar(ruta: Path) -> list[Tabla]:
     try:
-        return [Tabla(pagina=d["pagina"], caja=tuple(d["caja"]),
+        return [Tabla(pagina=d["pagina"], caja=tuple(d["caja"]), tipo=d.get("tipo", "tabla"),
                       celdas=[Celda(**{**c, "caja": tuple(c["caja"])}) for c in d["celdas"]])
                 for d in json.loads(ruta.read_text(encoding="utf-8"))]
     except (OSError, ValueError, TypeError, KeyError):

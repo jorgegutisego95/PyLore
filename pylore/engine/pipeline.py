@@ -26,7 +26,7 @@ import pymupdf
 from .. import config, glossary, i18n, pdftools, prompt, system
 from ..i18n import N_, tr
 from ..providers import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, modelo_ligero, obtener_proveedor
-from . import dropcaps, layout, tables
+from . import dropcaps, layout, lists, rescue, tables
 from .llm import ErrorSaturacion, TraduccionCancelada, TraductorRolLLM
 
 log = logging.getLogger(__name__)
@@ -90,6 +90,13 @@ class OpcionesTraduccion:
     forzar: bool = False
     ignorar_cache: bool = False
     glosario_personalizado: Path | None = None
+    # Bilingüe: páginas alternas (original, traducción, original…) en vez de lado a lado, y con la
+    # traducción delante del original.
+    bilingue_alterno: bool = False
+    traduccion_primero: bool = False
+    # Modelo con el que empezar (p. ej. uno más potente al retraducir una página): {"proveedor",
+    # "modelo", "nivel"}. Los de la cadena de Ajustes quedan detrás como respaldo.
+    modelo_preferido: dict | None = None
 
 
 @dataclass
@@ -122,6 +129,33 @@ class ResultadoTraduccion:
     metricas: dict = field(default_factory=dict)
     verificacion: pdftools.InformeVerificacion | None = None
     cambios_de_modelo: list[str] = field(default_factory=list)
+    # Términos que BabelDOC extrajo y tradujo (con «Extraer terminología» activado), para ofrecerlos
+    # al glosario: [{"original": …, "traduccion": …}], sin los que ya están en él.
+    terminos: list[dict] = field(default_factory=list)
+
+
+MAXIMO_TERMINOS = 300
+
+
+def leer_terminos_extraidos(csvs: list[Path], conocidos: set[str]) -> list[dict]:
+    """Términos de los CSV que guarda BabelDOC (`source,target,tgt_lng`), sin repetir y sin los que
+    ya están en el glosario (`conocidos`, en minúsculas)."""
+    import csv
+
+    vistos, salida = set(conocidos), []
+    for ruta in csvs:
+        try:
+            with ruta.open(encoding="utf-8-sig", newline="") as fh:
+                for fila in csv.DictReader(fh):
+                    original = (fila.get("source") or "").strip()
+                    traduccion = (fila.get("target") or "").strip()
+                    if not original or not traduccion or original.lower() in vistos or len(original) > 80:
+                        continue
+                    vistos.add(original.lower())
+                    salida.append({"original": original, "traduccion": traduccion})
+        except (OSError, csv.Error, UnicodeDecodeError):
+            log.warning("No se pudo leer la terminología extraída de %s.", ruta.name)
+    return salida[:MAXIMO_TERMINOS]
 
 
 def rutas_salida(pdf: Path, paginas: str | None, lang_out: str = i18n.DESTINO_POR_DEFECTO) -> tuple[Path, Path]:
@@ -147,8 +181,9 @@ def ya_traducido(pdf: Path, opciones: OpcionesTraduccion) -> bool:
     return all(pdftools.es_pdf_valido(r) for r in quiere)
 
 
-def crear_cadena_clientes(ajustes: config.Ajustes) -> list:
-    """Clientes de la cadena principal + respaldo; se saltan los proveedores sin clave."""
+def crear_cadena_clientes(ajustes: config.Ajustes, preferido: dict | None = None) -> list:
+    """Clientes de la cadena principal + respaldo; se saltan los proveedores sin clave. Con `preferido`,
+    ese modelo va primero y la cadena de Ajustes detrás, como respaldo."""
     clientes = []
     ligero = ""
     if ajustes.respaldo_ligero:
@@ -156,7 +191,12 @@ def crear_cadena_clientes(ajustes: config.Ajustes) -> list:
             ligero = modelo_ligero(ajustes.proveedor)
         except Exception:  # noqa: BLE001 - sin respaldo ligero si no se puede saber cuál es
             log.warning("No se pudo determinar el modelo ligero de %s.", ajustes.proveedor)
-    for e in ajustes.cadena(ligero):
+    cadena = ajustes.cadena(ligero)
+    if preferido and preferido.get("proveedor") and preferido.get("modelo"):
+        primero = {"proveedor": preferido["proveedor"], "modelo": preferido["modelo"],
+                   "nivel": preferido.get("nivel") or config.NIVEL_POR_DEFECTO}
+        cadena = [primero, *[e for e in cadena if (e["proveedor"], e["modelo"]) != (primero["proveedor"], primero["modelo"])]]
+    for e in cadena:
         try:
             c = crear_cliente(e["proveedor"], e["modelo"], e["nivel"], ajustes.espera_maxima_peticion)
         except ErrorCredenciales:
@@ -310,7 +350,7 @@ class MotorBabelDOC:
                 pdf_a_traducir = pdf_tablas
 
             # --- Traductor con la cadena de modelos ---
-            clientes = crear_cadena_clientes(ajustes)
+            clientes = crear_cadena_clientes(ajustes, opciones.modelo_preferido)
             if not clientes:
                 raise ErrorTraduccion(
                     N_("No hay ningún proveedor de IA con clave. Añade una clave en Ajustes → Proveedores de IA.")
@@ -344,7 +384,6 @@ class MotorBabelDOC:
             # --- Tramos ---
             tramos = layout.dividir_en_tramos(paginas, ajustes.paginas_por_tramo)
             traducidas: dict[int, tuple[Path, int]] = {}
-            duales: list[Path] = []
             parcial = cw / "partial.pdf"
 
             def ruta_tramo(k: int, tipo: str) -> Path:
@@ -353,10 +392,9 @@ class MotorBabelDOC:
             for k, tramo in enumerate(tramos):
                 if parar.is_set():
                     raise Cancelado()
-                mono_k, dual_k = ruta_tramo(k, "mono"), ruta_tramo(k, "dual")
-                hecho = (not quiere_mono or pdftools.es_pdf_valido(mono_k)) and (not quiere_dual or pdftools.es_pdf_valido(dual_k))
-                # Para la vista previa siempre hace falta el mono, aunque solo se pida el bilingüe.
-                hecho = hecho and pdftools.es_pdf_valido(mono_k)
+                mono_k = ruta_tramo(k, "mono")
+                # El mono siempre hace falta: es el traducido, la vista previa y la mitad del bilingüe.
+                hecho = pdftools.es_pdf_valido(mono_k)
                 if hecho:
                     log.info("Tramo %d/%d ya traducido (reanudación).", k + 1, len(tramos))
                 else:
@@ -379,16 +417,20 @@ class MotorBabelDOC:
                     layout.reparar(mono_k)
                 except Exception:  # noqa: BLE001 - un párrafo mal partido no debe parar la traducción
                     log.exception("No se pudieron reparar las palabras partidas.")
+                try:
+                    lists.separar(mono_k, pdf, tramo)  # «1: … 2: … 3: …» en un párrafo → una por línea
+                except Exception:  # noqa: BLE001
+                    log.exception("No se pudieron separar las listas numeradas.")
                 if lista_capitales:
                     self._componer_capitales(mono_k, tramo, lista_capitales, cw, traductor, opciones)
                 if lista_tablas:
                     self._componer_tablas(mono_k, tramo, lista_tablas, cw, traductor, opciones)
+                if not i18n.mismo_idioma(lang_in, opciones.lang_out):
+                    self._rescatar(mono_k, pdf, tramo, traductor, opciones)
                 with pymupdf.open(mono_k) as d:
                     n_mono = d.page_count
                 for i, p in enumerate(tramo[:n_mono]):
                     traducidas[p] = (mono_k, i)
-                if quiere_dual:
-                    duales.append(dual_k)
                 layout.componer_mono(pdf, traducidas, parcial)
                 aviso(Progreso(
                     tr("Tramo {k} de {n} terminado", k=k + 1, n=len(tramos)), 3 + (k + 1) / len(tramos) * 94,
@@ -405,7 +447,8 @@ class MotorBabelDOC:
                 shutil.copyfile(parcial, destino_mono)
                 resultado.mono = destino_mono
             if quiere_dual:
-                layout.concatenar(duales, destino_dual)
+                layout.componer_bilingue(pdf, parcial, sorted(traducidas), destino_dual,
+                                         alterno=opciones.bilingue_alterno, traduccion_primero=opciones.traduccion_primero)
                 resultado.bilingue = destino_dual
             self._traducir_marcadores(pdf, cw, traductor, opciones, resultado.mono, resultado.bilingue, sorted(traducidas))
 
@@ -420,6 +463,9 @@ class MotorBabelDOC:
                 "modelo_final": traductor.modelo_actual,
             }
             resultado.cambios_de_modelo = list(traductor.cambios_de_modelo)
+            if ajustes.extraer_terminologia:
+                conocidos = {e.original.lower() for e in glossary.cargar_glosario(glossary.rutas_glosario_para(pdf, opciones.glosario_personalizado))}
+                resultado.terminos = leer_terminos_extraidos(sorted(cw.glob("chunk*-glossary.csv")), conocidos)
             log.info("Terminado «%s» en %.1f s. Métricas: %s", pdf.name, resultado.segundos, resultado.metricas)
             exito = True
             return resultado
@@ -504,6 +550,22 @@ class MotorBabelDOC:
         tables.restaurar(mono_k, por_indice, traducciones)
         hechas_ruta.write_text(json.dumps(sorted(hechas | {t.clave for t in pendientes})), encoding="utf-8")
 
+    def _rescatar(self, mono_k: Path, original: Path, tramo: list[int], traductor, opciones) -> None:
+        """Traduce aparte (una petición) los párrafos que el motor dejó en el idioma original."""
+        try:
+            pendientes = rescue.buscar(mono_k, original, tramo)
+        except Exception:  # noqa: BLE001 - sin este paso queda como antes
+            log.exception("No se pudieron buscar los párrafos sin traducir.")
+            return
+        if not pendientes:
+            return
+        log.info("Párrafos sin traducir en el tramo (págs. %s): %d; se traducen aparte.", tramo[0], len(pendientes))
+        respuesta = traductor.traducir_aparte(rescue.prompt_traduccion(pendientes, i18n.destino(opciones.lang_out).nombre_en))
+        try:
+            rescue.escribir(mono_k, pendientes, rescue.leer_traducciones(respuesta, pendientes))
+        except Exception:  # noqa: BLE001
+            log.exception("No se pudieron escribir los párrafos traducidos aparte.")
+
     def _ejecutar_babeldoc(
         self,
         pdf: Path,
@@ -534,7 +596,9 @@ class MotorBabelDOC:
                 output_dir=str(salida / "output"),
                 working_dir=str(salida / "work"),
                 no_mono=False,  # el mono siempre se genera: lo usa la vista previa
-                no_dual=opciones.salida == "mono",
+                # El bilingüe lo monta PyLore al final con el original y el traducido ya reparado
+                # (palabras partidas, capitales, tablas, listas): el de BabelDOC no tendría esos arreglos.
+                no_dual=True,
                 only_include_translated_page=True,
                 # Con el agrupador, BabelDOC necesita más hilos para tener lotes que juntar; las
                 # peticiones reales a la API las siguen limitando el agrupador y el límite por minuto.
@@ -550,7 +614,7 @@ class MotorBabelDOC:
                 primary_font_family=pdftools.familia_tipografica(pdf, paginas),
                 glossaries=[objeto_glosario] if objeto_glosario else None,
                 auto_extract_glossary=ajustes.extraer_terminologia,
-                save_auto_extracted_glossary=False,
+                save_auto_extracted_glossary=ajustes.extraer_terminologia,
                 term_extraction_translator=traductor,
                 ocr_workaround=usar_ocr,
                 skip_scanned_detection=usar_ocr or escaneado,
@@ -613,11 +677,14 @@ class MotorBabelDOC:
 
             mono = next(iter(sorted((salida / "output").glob("*.mono.pdf"))), None)
             dual = next(iter(sorted((salida / "output").glob("*.dual.pdf"))), None)
-            if mono is None or (opciones.salida != "mono" and dual is None):
+            if mono is None:
                 raise ErrorTraduccion(N_("El motor terminó sin generar los PDF esperados."), f"Salida: {list((salida / 'salida').glob('*'))}")
             # Se mueven al final y por orden: un tramo solo cuenta como hecho si su mono existe.
             if dual is not None:
                 shutil.move(str(dual), cw / f"chunk{k:04d}-dual.pdf")
+            for csv_terminos in (salida / "output").glob("*.glossary.csv"):
+                shutil.move(str(csv_terminos), cw / f"chunk{k:04d}-glossary.csv")
+                break
             shutil.move(str(mono), cw / f"chunk{k:04d}-mono.pdf")
         finally:
             shutil.rmtree(salida, ignore_errors=True)

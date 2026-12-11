@@ -112,6 +112,14 @@ def _preparar_motor_en_segundo_plano() -> None:
     threading.Thread(target=tarea, name="precarga-motor", daemon=True).start()
 
 
+_TIPOS_DE_ARCHIVO = {".epub": "Libros electrónicos (*.epub)", ".zip": "Archivos ZIP (*.zip)", ".pdf": "Documentos PDF (*.pdf)"}
+
+
+def tipos_de_archivo(nombre: str) -> str:
+    """Filtro del diálogo «Guardar como» según la extensión del archivo que se guarda."""
+    return _TIPOS_DE_ARCHIVO.get(Path(nombre).suffix.lower(), "Todos los archivos (*.*)")
+
+
 def main(abrir_navegador: bool = True, ventana: bool = True) -> int:
     # En ejecutables sin consola (PyInstaller --windowed) stdout/stderr pueden ser None.
     if sys.stdout is None:
@@ -230,7 +238,7 @@ def _abrir_ventana(url: str, app, gestor) -> None:
     )
 
     def dialogo_guardar(nombre: str) -> str | None:
-        tipos = ("Libros electrónicos (*.epub)",) if nombre.lower().endswith(".epub") else ("Documentos PDF (*.pdf)",)
+        tipos = (tipos_de_archivo(nombre),)
         r = ventana.create_file_dialog(webview.FileDialog.SAVE, save_filename=nombre, file_types=tipos)
         if not r:
             return None

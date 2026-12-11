@@ -64,6 +64,8 @@ def _opciones(datos: dict) -> OpcionesTraduccion:
         usar_glosario=bool(datos.get("usar_glosario", True)),
         ocr=ocr,
         forzar=bool(datos.get("forzar", False)),
+        bilingue_alterno=bool(datos.get("bilingue_alterno", False)),
+        traduccion_primero=bool(datos.get("traduccion_primero", False)),
     )
 
 
@@ -142,6 +144,11 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     app.state.al_apagar = None  # en la ventana propia: cierra la ventana
     cache_paginas: dict[tuple, bytes | dict] = {}  # imágenes de página y su capa de texto
     i18n.fijar_idioma(config.cargar_ajustes().idioma_interfaz)
+    from .. import updater
+
+    actualizador = updater.Actualizador()
+    app.state.actualizador = actualizador
+    actualizador.limpiar_restos()
     hosts_validos = {f"127.0.0.1:{puerto}", f"localhost:{puerto}", "127.0.0.1", "localhost", "testserver"}
 
     @app.middleware("http")
@@ -303,30 +310,43 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         t = gestor.buscar_en_historial(id_trabajo)
         if not t:
             raise HTTPException(404, N_("No se encuentra ese trabajo."))
-        if tipo == "epub":
-            return _epub(t)
+        if tipo in ("epub", "markdown"):
+            return _libro(t, tipo)
         valor = {"mono": t.get("mono"), "bilingue": t.get("bilingue"), "original": t.get("pdf")}.get(tipo)
         if not valor or not Path(valor).is_file():
             raise HTTPException(404, N_("El archivo ya no existe (¿se ha movido o borrado?)."))
         return Path(valor)
 
-    def _epub(t: dict) -> Path:
-        """EPUB del PDF traducido, junto a él; se rehace si el PDF es más reciente."""
+    def _libro(t: dict, tipo: str) -> Path:
+        """EPUB o Markdown (zip) del PDF traducido, junto a él; se rehace si el PDF es más reciente."""
         from .. import epub
 
         mono = Path(t.get("mono") or "")
         if not mono.is_file():
             raise HTTPException(404, N_("El archivo ya no existe (¿se ha movido o borrado?)."))
-        destino = mono.with_suffix(".epub")
+        destino = mono.with_suffix(".epub") if tipo == "epub" else mono.with_name(mono.stem + "-markdown.zip")
         if not destino.is_file() or destino.stat().st_mtime < mono.stat().st_mtime:
-            idioma = (t.get("opciones") or {}).get("lang_out") or i18n.DESTINO_POR_DEFECTO
-            epub.crear_epub(mono, destino, Path(t.get("nombre") or mono.name).stem, idioma)
+            opciones = t.get("opciones") or {}
+            idioma = opciones.get("lang_out") or i18n.DESTINO_POR_DEFECTO
+            original = Path(t.get("pdf") or "")
+            paginas = None
+            if original.is_file():
+                try:  # solo las páginas traducidas: el resto del PDF sigue en el idioma original
+                    paginas = pdftools.analizar_paginas(opciones.get("paginas"), pdftools.numero_paginas(original))
+                except ValueError:
+                    paginas = None
+            titulo = Path(t.get("nombre") or mono.name).stem
+            fuente = original if original.is_file() else None
+            if tipo == "epub":
+                epub.crear_epub(mono, destino, titulo, idioma, original=fuente, paginas=paginas)
+            else:
+                epub.crear_markdown(mono, destino, titulo, original=fuente, paginas=paginas)
         return destino
 
     @app.get("/api/trabajos/{id_trabajo}/descargar/{tipo}")
     def descargar(id_trabajo: str, tipo: str):
         ruta = _ruta_resultado(id_trabajo, tipo)
-        tipo_mime = "application/epub+zip" if ruta.suffix == ".epub" else "application/pdf"
+        tipo_mime = {".epub": "application/epub+zip", ".zip": "application/zip"}.get(ruta.suffix, "application/pdf")
         return FileResponse(ruta, media_type=tipo_mime, filename=ruta.name)
 
     @app.get("/api/trabajos/{id_trabajo}/ver/{tipo}")
@@ -452,7 +472,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             "https://github.com/jorgegutisego95/PyLore", "https://ai.dev/rate-limit",
             "https://aistudio.google.com/usage", "https://platform.openai.com/usage", "https://platform.claude.com/usage",
         }
-        if url not in permitidas:
+        if url not in permitidas and not re.fullmatch(re.escape(updater.PAGINA_VERSIONES) + r"(latest|tag/v[0-9A-Za-z.\-]+)", url):
             raise HTTPException(400, N_("Enlace no permitido."))
         system.abrir_url(url)
         return {"ok": True}
@@ -539,6 +559,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             "paginas_documento": pdftools.numero_paginas(original),
             "paginas_traducidas": hechas,
             "hay_traduccion": traducido is not None,
+            "paginas_marcadas": list((t.get("verificacion") or {}).get("sospechosas") or []),
             "estado": t.get("estado"),
             "version": gestor.version,
         }
@@ -546,11 +567,63 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     @app.post("/api/trabajos/{id_trabajo}/retraducir-pagina")
     async def retraducir_pagina(id_trabajo: str, request: Request):
         try:
-            pagina = int((await request.json()).get("pagina"))
-            t = gestor.retraducir_pagina(id_trabajo, pagina)
+            datos = await request.json()
+            pagina = int(datos.get("pagina"))
+            t = gestor.retraducir_pagina(id_trabajo, pagina, datos.get("modelo") or None)
         except (TypeError, ValueError) as exc:
             raise HTTPException(400, tr(str(exc)) if str(exc) else N_("Página no válida.")) from exc
         return {"ok": True, "id": t.id}
+
+    def _documento_corregible(id_trabajo: str, numero: int) -> tuple[Path, dict, list[int]]:
+        original, traducido, hechas, t = _fuentes_vista(id_trabajo)
+        mono = Path(t.get("mono") or "")
+        if t.get("estado") != "terminado" or not mono.is_file() or traducido != mono:
+            raise HTTPException(409, N_("Solo se puede corregir el texto de una traducción terminada."))
+        if numero not in hechas:
+            raise HTTPException(404, N_("Esta página aún no está traducida."))
+        return mono, t, hechas
+
+    @app.get("/api/trabajos/{id_trabajo}/parrafos/{numero}")
+    def parrafos_pagina(id_trabajo: str, numero: int):
+        """Párrafos de una página traducida (recuadro en puntos y texto en HTML) para corregirlos."""
+        from .. import corrections
+
+        mono, _t, _hechas = _documento_corregible(id_trabajo, numero)
+        try:
+            return corrections.parrafos(mono, numero)
+        except ValueError as exc:
+            raise HTTPException(404, N_("Esa página no existe.")) from exc
+
+    @app.post("/api/trabajos/{id_trabajo}/corregir")
+    async def corregir_parrafo(id_trabajo: str, request: Request):
+        """Sustituye el texto de un párrafo de la traducción (y la página del bilingüe), sin gastar cuota."""
+        from .. import corrections
+
+        datos = await request.json()
+        try:
+            numero = int(datos.get("pagina"))
+            caja = [float(v) for v in datos.get("caja")][:4]
+            texto = str(datos.get("html") or "")
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400, N_("Petición no válida.")) from exc
+        if len(caja) != 4:
+            raise HTTPException(400, N_("Petición no válida."))
+        mono, t, hechas = _documento_corregible(id_trabajo, numero)
+        try:
+            resultado = corrections.corregir(mono, numero, caja, texto)
+        except corrections.TextoNoCabe as exc:
+            raise HTTPException(422, N_("El texto no cabe en el hueco del párrafo ni reduciendo la letra: acórtalo un poco.")) from exc
+        except ValueError as exc:
+            raise HTTPException(409, N_("No se encuentra ese párrafo en la página (¿ha cambiado?).")) from exc
+        bilingue = Path(t.get("bilingue") or "")
+        resultado["bilingue"] = False
+        if bilingue.is_file() and Path(t.get("pdf") or "").is_file():
+            try:
+                resultado["bilingue"] = corrections.rehacer_bilingue(
+                    bilingue, Path(t["pdf"]), mono, numero, hechas, bool((t.get("opciones") or {}).get("traduccion_primero")))
+            except Exception:  # noqa: BLE001 - el traducido ya está corregido; el bilingüe se queda como estaba
+                log.exception("No se pudo rehacer la página %d del bilingüe.", numero)
+        return resultado
 
     @app.get("/api/trabajos/{id_trabajo}/buscar")
     def buscar(id_trabajo: str, q: str = "", lado: str = "original"):
@@ -609,7 +682,11 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             paginas = None
         conocidos = [e.original for e in glosario_mod.cargar_glosario(glosario_mod.rutas_glosario_para(pdf))]
         lang_out = opciones.get("lang_out") or i18n.DESTINO_POR_DEFECTO
-        sugeridos = glosario_mod.sugerir_terminos(pdf, paginas, conocidos)
+        # Primero, la terminología que BabelDOC ya extrajo y tradujo durante la traducción (gratis).
+        extraidos = [{"original": x["original"], "propuesta": x["traduccion"], "tipo": "babeldoc", "veces": 0}
+                     for x in (t.get("terminos") or []) if x.get("original") and x["original"] not in conocidos]
+        ya = {x["original"].lower() for x in extraidos}
+        sugeridos = [x for x in glosario_mod.sugerir_terminos(pdf, paginas, conocidos) if x["original"].lower() not in ya]
         # Cómo quedó cada término en la traducción ya hecha (en local) y, para los que se tradujeron,
         # una propuesta del modelo en una sola petición. Sin traducción o sin cuota, se quedan vacíos
         # para que el usuario los rellene (antes se proponía el original: «Fate» → «Fate»).
@@ -633,7 +710,32 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
                     x["propuesta"] = propuestas.get(i, "")
             except Exception:  # noqa: BLE001 - sin propuesta, el usuario la escribe
                 log.warning("No se pudo pedir la traducción de los términos sugeridos.", exc_info=True)
-        return {"lang_out": lang_out, "nombre": t.get("nombre"), "terminos": sugeridos}
+        return {"lang_out": lang_out, "nombre": t.get("nombre"), "terminos": extraidos + sugeridos}
+
+    @app.get("/api/trabajos/{id_trabajo}/portada")
+    def portada(id_trabajo: str, ancho: int = 180):
+        """Miniatura de la cubierta (la primera página del traducido o, si no hay, del original)."""
+        import pymupdf
+
+        t = gestor.buscar_en_historial(id_trabajo)
+        if not t:
+            raise HTTPException(404, N_("No se encuentra ese trabajo."))
+        fuente = next((Path(v) for v in (t.get("mono"), t.get("pdf")) if v and Path(v).is_file()), None)
+        if fuente is None:
+            raise HTTPException(404, N_("El archivo ya no existe (¿se ha movido o borrado?)."))
+        ancho = max(60, min(600, ancho))
+        clave = ("portada", str(fuente), fuente.stat().st_mtime, ancho)
+        if clave not in cache_paginas:
+            try:
+                with pymupdf.open(fuente) as doc:
+                    pag = doc[0]
+                    escala = ancho / pag.rect.width
+                    cache_paginas[clave] = pag.get_pixmap(matrix=pymupdf.Matrix(escala, escala), alpha=False).tobytes("jpeg", jpg_quality=80)
+            except Exception as exc:  # noqa: BLE001 - PDF dañado o vacío: sin portada
+                raise HTTPException(404, N_("Esa página no existe.")) from exc
+            while len(cache_paginas) > 160:
+                cache_paginas.pop(next(iter(cache_paginas)))
+        return Response(cache_paginas[clave], media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/api/trabajos/{id_trabajo}/pagina/{numero}")
     def pagina(id_trabajo: str, numero: int, lado: str = "original", ancho: int = 900):
@@ -711,6 +813,32 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     def abrir_registro():
         _abrir_en_sistema(system.ruta_log())
         return {"ok": True}
+
+    # --- Actualizaciones -------------------------------------------------------------------
+    @app.get("/api/actualizacion")
+    def ver_actualizacion(comprobar: bool = False, forzar: bool = False):
+        """Estado del actualizador. `comprobar`: pregunta a GitHub (si el ajuste lo permite o `forzar`,
+        que es el botón «Buscar actualizaciones»)."""
+        if forzar or (comprobar and config.cargar_ajustes().buscar_actualizaciones):
+            return actualizador.comprobar(forzar=forzar)
+        return actualizador.publico()
+
+    @app.post("/api/actualizacion/instalar")
+    def instalar_actualizacion():
+        try:
+            return actualizador.instalar()
+        except updater.ErrorActualizacion as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/actualizacion/reiniciar")
+    def reiniciar_actualizado():
+        """Abre la versión nueva en cuanto esta se cierre y cierra PyLore. Las traducciones en marcha se
+        reanudan solas en la versión nueva (igual que al cerrar y abrir)."""
+        try:
+            actualizador.reiniciar()
+        except updater.ErrorActualizacion as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return apagar()
 
     @app.post("/api/apagar")
     def apagar():

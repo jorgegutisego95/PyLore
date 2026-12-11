@@ -85,3 +85,19 @@ def test_sugerir_terminos_descarta_fichas_creditos_y_marcas_de_tienda(fabrica_pd
     assert {"Mordiggian", "Lankhmar", "Will McAusland"} <= nombres
     assert not nombres & {"Atk", "Act", "Fort", "Ref", "Init", "Open Game Content", "Open Game License", "Inc", "Writer", "Editor"}
     assert not any("Lucia" in n or "Perez" in n for n in nombres)  # el comprador del PDF no es un término
+
+
+def test_terminologia_extraida_por_babeldoc(tmp_path):
+    from pylore.engine.pipeline import leer_terminos_extraidos
+
+    a = tmp_path / "chunk0000-glossary.csv"
+    a.write_text("﻿source,target,tgt_lng\nLankhmar,Lankhmar,es\nGray Mouser,Ratonero Gris,es\nFate,,es\n"
+                 "\"Thieves, Guild\",\"Gremio, de Ladrones\",es\n", encoding="utf-8")
+    b = tmp_path / "chunk0001-glossary.csv"
+    b.write_text("source,target,tgt_lng\ngray mouser,Ratón Gris,es\nNingauble,Ningauble,\n" + "x" * 90 + ",y,es\n", encoding="utf-8")
+    roto = tmp_path / "roto.csv"
+    roto.write_bytes(b"\xff\xfe\x00basura")
+    terminos = leer_terminos_extraidos([a, b, roto, tmp_path / "no-existe.csv"], {"lankhmar"})
+    assert terminos == [{"original": "Gray Mouser", "traduccion": "Ratonero Gris"},
+                        {"original": "Thieves, Guild", "traduccion": "Gremio, de Ladrones"},
+                        {"original": "Ningauble", "traduccion": "Ningauble"}]

@@ -20,7 +20,8 @@ Composición de PDF a partir de los tramos traducidos.
 - `componer_mono`: el documento completo con la numeración original; las páginas ya traducidas
   se sustituyen por su traducción y el resto queda como en el original. Se usa para el PDF parcial
   de la vista previa y para el resultado final. Conserva el índice (marcadores) del original.
-- `concatenar`: une los PDF bilingües de los tramos en orden.
+- `componer_bilingue`: monta el PDF bilingüe con el original y el traducido final.
+- `concatenar`: une varios PDF en orden.
 """
 
 from __future__ import annotations
@@ -560,6 +561,34 @@ def poner_marcadores(pdf: Path, toc: list[list], paginas: list[int] | None = Non
         temporal = pdf.with_name(pdf.name + ".tmp")
         doc.save(temporal, garbage=3, deflate=True)
     temporal.replace(pdf)
+
+
+def componer_bilingue(original: Path, mono: Path, paginas: list[int], destino: Path, alterno: bool = False,
+                      traduccion_primero: bool = False) -> None:
+    """PDF bilingüe con las `paginas` (base 1) del original y del traducido `mono` (numerado como el
+    original): cada página del original al lado de su traducción o, con `alterno`, una detrás de otra.
+    Se monta con el traducido final, así lleva los mismos arreglos (palabras partidas, capitales,
+    tablas, listas, párrafos corregidos)."""
+    nuevo = pymupdf.open()
+    with pymupdf.open(original) as d_o, pymupdf.open(mono) as d_m:
+        for n in paginas:
+            if not (1 <= n <= d_o.page_count and n <= d_m.page_count):
+                continue
+            fuentes = [(d_o, n - 1), (d_m, n - 1)]
+            if traduccion_primero:
+                fuentes.reverse()
+            if alterno:
+                for doc, i in fuentes:
+                    nuevo.insert_pdf(doc, from_page=i, to_page=i)
+                continue
+            rects = [doc[i].rect for doc, i in fuentes]
+            pagina = nuevo.new_page(width=sum(r.width for r in rects), height=max(r.height for r in rects))
+            x = 0.0
+            for (doc, i), r in zip(fuentes, rects, strict=True):
+                pagina.show_pdf_page(pymupdf.Rect(x, 0, x + r.width, r.height), doc, i)
+                x += r.width
+    _guardar(nuevo, destino)
+    nuevo.close()
 
 
 def concatenar(pdfs: list[Path], destino: Path) -> None:

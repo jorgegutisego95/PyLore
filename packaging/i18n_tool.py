@@ -66,7 +66,8 @@ _RUIDO = {"Escape", "(prefers-color-scheme: dark)", "ArrowLeft", "ArrowRight", "
           "Notification", "SCRIPT", "STYLE", "PyLore", "use strict", "boton enlace", "boton peligro", "boton secundario",
           "botonera compacta", "estado-conexion mal", "estado-conexion ok", "nota error", "nota info", "nota ok",
           "tarjeta estrecha", "tarjeta-proveedor opcion", "tenue pequeno", "recien-anadido", "0px 0px -70% 0px", "insignia gratis", "boton secundario vista-retraducir",
-          "600px 0px", "Add", "Subtract", "input, select, textarea", "actual"}
+          "600px 0px", "Add", "Subtract", "input, select, textarea", "actual", "boton secundario aviso-revisar",
+          "boton secundario vista-corregir", "ficha-portada sin-portada", "input, select, textarea, [contenteditable]"}
 _RE_LLAMADA_T = re.compile(r"""\btx?\(\s*"((?:[^"\\]|\\.)*)\"""")
 _RE_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _NO_UI = re.compile(r"^(#|\.|/|\[|input\[|pylore-|application/|text/|image/|X-|[a-z_]+$|[a-z-]+$)|\$\{|=>|=")

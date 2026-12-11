@@ -43,7 +43,9 @@
   - **Modelos de respaldo:** si el principal agota su cuota, se sigue con el siguiente.
   - **Espera automática:** si se agotan todos, se continúa solo cuando la cuota se renueva.
   - **Traducción por tramos:** cada tramo de páginas terminado se guarda, así que nada se pierde ni se paga dos veces.
-- **Vista previa comparativa** del original y la traducción, lado a lado, mientras se traduce.
+- **Vista previa comparativa** del original y la traducción, lado a lado, mientras se traduce, con buscador y zoom.
+- **Corrige a mano sin gastar cuota:** en la vista previa, **✎ Corregir texto** muestra los párrafos de la página; pulsas uno, cambias su texto y PyLore lo recompone en su sitio (también en el bilingüe).
+- **Libro electrónico (EPUB) y Markdown:** el texto traducido con ilustraciones, títulos, índice y tablas, para leerlo en el móvil o llevarlo a Obsidian o Foundry VTT.
 - **Verificación de completitud:** detecta las páginas con texto sin traducir, truncadas o con marcadores sin resolver.
 - **Cola de trabajos:**
   - Progreso por páginas, tiempo restante, pausar, reordenar, cancelar al instante y reintentar.
@@ -54,6 +56,7 @@
 - **Interfaz en español o en inglés**, con un selector arriba a la derecha (por defecto, el idioma del sistema).
 - **Consumo bajo:** los párrafos se agrupan en el menor número de peticiones posible y el razonamiento es bajo, así los planes gratuitos dan para mucho más (10 páginas: de 71 a 18 peticiones).
 - **Aplicación de escritorio** con ventana propia, versión portátil para Windows y AppImage para Linux.
+- **Se actualiza sola, sin perder nada:** avisa cuando hay una versión nueva y la instala con un clic (ver [Actualizar](#actualizar)).
 
 ## Idiomas
 
@@ -94,6 +97,13 @@
 3. Haz doble clic.
 
 > La primera vez, PyLore descarga sus modelos de maquetación y fuentes (~300 MB). Las siguientes veces arranca en unos segundos.
+
+### Actualizar
+PyLore avisa al abrirse cuando hay una versión nueva (puedes desactivarlo en **Ajustes** o buscarla tú en **Ayuda → Buscar actualizaciones**). Pulsa **Actualizar ahora**: descarga la versión nueva, comprueba su suma SHA-256 con la publicada en GitHub y la instala; luego **Reiniciar PyLore**. No hay que borrar nada ni volver a configurar: tus ajustes, claves, glosario, historial y traducciones se conservan.
+
+- **Linux:** la AppImage nueva sustituye a la anterior con el mismo nombre (los accesos directos siguen valiendo). La carpeta de la AppImage tiene que permitir escribir.
+- **Windows:** al reiniciar, un pequeño script espera a que PyLore se cierre, copia la versión nueva encima de la carpeta del programa (sin tocar los datos del modo portátil) y vuelve a abrirlo. Si la carpeta no permite escribir (por ejemplo, dentro de *Archivos de programa*), PyLore te lleva a la página de descarga.
+- **Desde el código fuente:** avisa, pero se actualiza con `git pull`.
 
 ### Desde el código fuente
 Necesitas [uv](https://docs.astral.sh/uv/). En **Linux** haz doble clic en `pylore.sh`; en **Windows**, en `pylore.bat`. La primera vez instalan Python 3.12 y las dependencias, y después abren la aplicación.

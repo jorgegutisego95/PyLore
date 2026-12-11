@@ -72,6 +72,8 @@ class Ajustes:
     lotes_por_peticion: int = 12
     # Idioma de la interfaz: "auto" (el del sistema), "es" o "en".
     idioma_interfaz: str = "auto"
+    # Al abrir PyLore, preguntar a GitHub si hay una versión nueva (no envía ningún dato personal).
+    buscar_actualizaciones: bool = True
     # Versión del formato de los ajustes guardados (para actualizar valores por defecto antiguos).
     version: int = 3
 

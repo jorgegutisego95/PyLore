@@ -89,6 +89,80 @@ def _no_hace_falta_traducir(texto: str) -> bool:
             and not _RE_CABECERA.match(texto))
 
 
+# ─── Arreglos de la salida del modelo ─────────────────────────────────────────────────────────
+# Algunas letras de título (versalitas como la «Duvall» de Goodman Games) guardan unas letras como
+# mayúsculas y otras como minúsculas: el PDF dice «The OpenIng GambIt» aunque se vea «THE OPENING
+# GAMBIT». El modelo imita ese patrón al traducir («El gamBIto InIcIal»), así que esos textos se
+# devuelven en mayúsculas, que es como se ven en el original.
+_RE_MARCAS = re.compile(r"(<[^>]*>|\{v\d+\}|&\w+;)")
+_RE_PALABRA_LETRAS = re.compile(r"[^\W\d_]+")
+_PREFIJOS_MIXTOS = {"mc", "mac", "o", "d", "l", "de", "di", "du", "la", "le", "van", "von"}  # McLeod, DeVries…
+# «an- ticipando»: el guion de partir una palabra que venía en el texto del PDF y el modelo copió.
+_MINUSCULA = "a-záéíóúñüàèìòùçäëïöâêîôûß"
+_RE_GUION_ROTO = re.compile(rf"(?<=[{_MINUSCULA}])- (?=([{_MINUSCULA}]+))")
+_CONJUNCIONES = {"y", "e", "o", "u", "ni", "and", "or", "und", "oder", "et", "ou", "ed", "and/or"}
+
+
+def _palabra_mezclada(palabra: str) -> bool:
+    """«OpenIng», «LeveL», «gamBIto»: una minúscula seguida de una mayúscula que no es un apellido."""
+    if palabra.isupper() or palabra.islower() or len(palabra) < 2:
+        return False
+    return any(palabra[i].isupper() and palabra[i - 1].islower() and palabra[:i].lower() not in _PREFIJOS_MIXTOS
+               for i in range(1, len(palabra)))
+
+
+def mayusculas_mezcladas(texto: str) -> bool:
+    """¿Viene el texto de una letra de versalitas con mayúsculas y minúsculas mezcladas al azar?"""
+    palabras = _RE_PALABRA_LETRAS.findall(_RE_MARCAS.sub(" ", texto or ""))
+    raras = sum(1 for p in palabras if _palabra_mezclada(p))
+    return bool(palabras) and (raras >= 3 or (raras >= 1 and raras / len(palabras) >= 0.25))
+
+
+def _en_mayusculas(texto: str) -> str:
+    """Mayúsculas fuera de las marcas de BabelDOC ({v1}, <style id='1'>, entidades)."""
+    return "".join(t if _RE_MARCAS.fullmatch(t) else t.upper() for t in _RE_MARCAS.split(texto))
+
+
+def _sin_guiones_rotos(texto: str) -> str:
+    def unir(m: re.Match) -> str:
+        return "- " if m.group(1) in _CONJUNCIONES else ""
+
+    return _RE_GUION_ROTO.sub(unir, texto)
+
+
+def arreglar_salida(entrada: str, salida: str) -> str:
+    """Corrige en la traducción dos rastros del PDF que el modelo imita: mayúsculas mezcladas y guiones
+    de partir palabras («an- ticipando»). Solo actúa si el texto original los traía."""
+    if not salida:
+        return salida
+    if mayusculas_mezcladas(entrada):
+        salida = _en_mayusculas(salida)
+    if _RE_GUION_ROTO.search(entrada or ""):
+        salida = _sin_guiones_rotos(salida)
+    return salida
+
+
+def arreglar_respuesta_lote(prompt: str, respuesta: str) -> str:
+    """`arreglar_salida` en cada elemento de la respuesta JSON de un lote de BabelDOC."""
+    lote = desmontar(prompt)
+    if lote is None:
+        return respuesta
+    entradas = {str(e.get("id")): str(e.get("input", "")) for e in lote.entradas}
+    try:
+        datos = json.loads(_RE_VALLA.sub("", respuesta.strip()))
+    except (ValueError, TypeError):
+        return respuesta
+    if not isinstance(datos, list):
+        return respuesta
+    cambiado = False
+    for d in datos:
+        if isinstance(d, dict) and isinstance(d.get("output"), str) and str(d.get("id")) in entradas:
+            nuevo = arreglar_salida(entradas[str(d.get("id"))], d["output"])
+            if nuevo != d["output"]:
+                d["output"], cambiado = nuevo, True
+    return json.dumps(datos, ensure_ascii=False) if cambiado else respuesta
+
+
 class RespuestaNoRepartible(ValueError):
     """La respuesta conjunta no trae exactamente los ids pedidos."""
 
@@ -691,13 +765,15 @@ class TraductorRolLLM(BaseTranslator):
         json_pedido = bool(rate_limit_params and rate_limit_params.get("request_json_mode"))
         if json_pedido:
             respuesta = self.agrupador.traducir(text) if self.agrupador is not None else self._llamar(text, sistema=None, formato_json=True)
+            respuesta = arreglar_respuesta_lote(text, respuesta)
             self._anotar_sin_cambios(text, respuesta)
             return respuesta
         suelto = self._parrafo_suelto(text)
         if suelto is not None and suelto.strip() in self._sin_cambios:
             self.metricas.sin_cambios_evitadas += 1
             return suelto
-        return self._llamar(text, sistema=None, formato_json=False)
+        respuesta = self._llamar(text, sistema=None, formato_json=False)
+        return arreglar_salida(suelto, respuesta) if suelto is not None else respuesta
 
     MARCA_SUELTO = "Now translate the following text:"
 
@@ -738,7 +814,7 @@ class TraductorRolLLM(BaseTranslator):
         if text and text.strip() in self._sin_cambios:
             self.metricas.sin_cambios_evitadas += 1
             return text
-        return self._llamar(prompt_parrafo(self.lang_out_pylore, text), sistema=self.prompt_sistema, formato_json=False)
+        return arreglar_salida(text, self._llamar(prompt_parrafo(self.lang_out_pylore, text), sistema=self.prompt_sistema, formato_json=False))
 
     def __del__(self):  # BaseTranslator escribe en el log al destruirse; no hace falta aquí
         pass

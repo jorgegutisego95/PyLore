@@ -97,6 +97,13 @@
 
 > On first launch PyLore downloads its layout models and fonts (~300 MB). After that it starts in a few seconds.
 
+### Updating
+PyLore tells you when a new version is out (you can turn this off in **Settings** or check yourself in **Help → Check for updates**). Click **Update now**: it downloads the new version, checks its SHA-256 against the one published on GitHub and installs it; then **Restart PyLore**. Nothing to delete or set up again: your settings, keys, glossary, history and translations are kept.
+
+- **Linux:** the new AppImage replaces the old one under the same name (shortcuts keep working). The AppImage's folder must be writable.
+- **Windows:** on restart, a small script waits for PyLore to close, copies the new version over the program folder (leaving portable-mode data alone) and opens it again. If the folder isn't writable (for example under *Program Files*), PyLore sends you to the download page.
+- **From source:** you're told about it, but you update with `git pull`.
+
 ### From source
 You need [uv](https://docs.astral.sh/uv/). On **Linux** double-click `pylore.sh`; on **Windows**, `pylore.bat`. The first run installs Python 3.12 and the dependencies, then opens the app.
 
