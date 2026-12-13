@@ -156,6 +156,27 @@ def migrar_nombres_antiguos(usuario: Path) -> None:
                         _mover(f, carpeta / nombre)
 
 
+class ArchivoBloqueado(PermissionError):
+    """El archivo de destino está abierto en otro programa que lo bloquea (Acrobat, en Windows)."""
+
+
+def reemplazar(temporal: Path, destino: Path, intentos: int = 10, espera: float = 0.3) -> None:
+    """Pone `temporal` en el lugar de `destino`. En Windows un lector de PDF, el antivirus o el indexador
+    pueden tener el archivo abierto un momento: se reintenta unos segundos y, si sigue bloqueado, se
+    borra el temporal y se lanza `ArchivoBloqueado`."""
+    import time
+
+    for i in range(intentos):
+        try:
+            temporal.replace(destino)
+            return
+        except PermissionError:
+            if i + 1 == intentos:
+                temporal.unlink(missing_ok=True)
+                raise ArchivoBloqueado(f"{destino} está abierto en otro programa") from None
+            time.sleep(espera)
+
+
 def carpeta_paquete() -> Path:
     """Carpeta del paquete `traductor` (o su copia extraída por PyInstaller)."""
     base = getattr(sys, "_MEIPASS", None)

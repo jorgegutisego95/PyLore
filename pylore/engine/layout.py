@@ -162,7 +162,7 @@ def reparar(pdf: Path, indices: list[int] | None = None) -> int:
                 total += 1
         if total:
             temporal = pdf.with_suffix(".guiones.pdf")
-            doc.save(temporal, garbage=3, deflate=True)
+            doc.save(temporal, garbage=4, deflate=True)
     if total:
         temporal.replace(pdf)
         log.info("Palabras partidas sin guion: %d (guion añadido).", total)
@@ -272,7 +272,7 @@ def recomponer(pdf: Path, indices: list[int] | None = None) -> int:
                 total += _recomponer_pagina(doc[i], voc)
         if total:
             temporal = pdf.with_suffix(".parrafos.pdf")
-            doc.save(temporal, garbage=3, deflate=True)
+            doc.save(temporal, garbage=4, deflate=True)
     if total:
         temporal.replace(pdf)
         log.info("Párrafos recompuestos (palabras partidas): %d.", total)
@@ -364,7 +364,7 @@ def tamano_habitual(lineas: list[dict]) -> float:
 def estilo(span: dict) -> tuple[bool, bool]:
     nombre = span["font"].lower()
     cursiva = bool(span["flags"] & 2) or "italic" in nombre or "oblique" in nombre or nombre.endswith("-it")
-    negrita = bool(span["flags"] & 16) or "bold" in nombre
+    negrita = bool(span["flags"] & 16) or any(p in nombre for p in ("bold", "black", "heavy", "semibold", "demi"))
     return cursiva, negrita
 
 
@@ -469,8 +469,10 @@ def dibujar_texto(pagina: pymupdf.Page, html_texto: str, cajas: list[pymupdf.Rec
 def _guardar(doc: pymupdf.Document, destino: Path) -> None:
     destino.parent.mkdir(parents=True, exist_ok=True)
     temporal = destino.with_name(destino.name + ".tmp")
-    doc.save(temporal, garbage=3, deflate=True)
-    temporal.replace(destino)
+    doc.save(temporal, garbage=4, deflate=True)
+    from .. import system
+
+    system.reemplazar(temporal, destino)
 
 
 def componer_mono(original: Path, traducidas: dict[int, tuple[Path, int]], destino: Path) -> None:
@@ -559,7 +561,7 @@ def poner_marcadores(pdf: Path, toc: list[list], paginas: list[int] | None = Non
         toc = [e for e in toc if 1 <= e[2] <= doc.page_count]
         doc.set_toc(_niveles_validos(toc))
         temporal = pdf.with_name(pdf.name + ".tmp")
-        doc.save(temporal, garbage=3, deflate=True)
+        doc.save(temporal, garbage=4, deflate=True)
     temporal.replace(pdf)
 
 

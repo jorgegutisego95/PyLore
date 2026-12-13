@@ -129,7 +129,7 @@ def separar(mono: Path, original: Path, paginas: list[int]) -> int:
                 total += separar_pagina(doc[i], orig[n - 1])
         if total:
             temporal = mono.with_name(mono.name + ".lists.tmp")
-            doc.save(temporal, garbage=3, deflate=True)
+            doc.save(temporal, garbage=4, deflate=True)
     if total:
         temporal.replace(mono)
         log.info("Listas numeradas separadas: %d.", total)

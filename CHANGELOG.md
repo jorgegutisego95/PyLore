@@ -5,6 +5,29 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+## [0.4.2] — 2026-12-13
+Arreglos del segundo informe del tester.
+
+### Arreglos
+- **Corregir un párrafo parecía no guardar el cambio:** al cerrar y volver a abrir la vista previa, el
+  navegador enseñaba la imagen vieja de la página. Ahora pide la nueva en cuanto cambia el PDF. Si el
+  PDF está abierto en otro programa que lo bloquea (Acrobat, en Windows), se reintenta unos segundos y
+  se explica qué pasa en lugar de un error genérico.
+- **El PDF ya no engorda al retraducir páginas ni al corregir:** cada página nueva traía su propia copia
+  de imágenes y fuentes (un PDF de 30 MB acababa en 300). Ahora los objetos repetidos se guardan una
+  sola vez: los PDF traducidos ocupan bastante menos desde el principio (60 MB → 15 MB en una prueba).
+- **OCR de PDF escaneados:** en el programa compilado faltaban los modelos del OCR y no se podían
+  descargar (la AppImage es de solo lectura; en Windows, según la carpeta). Ahora van dentro del
+  programa y, si faltaran, se descargan en la carpeta de datos. Un fallo del OCR se explica en lugar de
+  dar un error genérico. Además, las líneas reconocidas se juntan mejor en párrafos (antes se traducía
+  cada línea suelta).
+- **Mapas, portadas e ilustraciones:** su texto (rótulos de un mapa, el título de la portada) se deja
+  como en el original. Antes se traducía y quedaba descolocado. Solo se aplica a la portada y a páginas
+  que son casi todo imagen con rótulos cortos; el texto normal sobre un fondo se sigue traduciendo.
+- **Negritas:** instrucción más clara al modelo para que conserve las marcas de negrita y cursiva, y
+  letras como «Black», «Heavy», «Semibold» o «Demi» se reconocen como negrita al recomponer. Las
+  traducciones que pierden las marcas quedan anotadas en el registro, para medir cuántas son.
+
 ## [0.4.1] — 2026-12-11
 Versión de mantenimiento, sin cambios visibles: sirve para probar el aviso de actualización y la
 actualización sin reinstalar desde la 0.4.0.

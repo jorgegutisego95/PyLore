@@ -169,3 +169,54 @@ def test_solo_paginas_pedidas_y_serializable(fabrica_pdf):
     assert inf.paginas_comprobadas == 1 and inf.estado == "ok"
     d = inf.como_dict()
     assert d["estado"] == "ok" and d["paginas"][0]["sospechosa"] is False
+
+
+def test_capa_ocr_con_un_tamano_por_pagina():
+    """Las líneas de cuerpo reconocidas por el OCR comparten tamaño y ocupan su anchura: BabelDOC las
+    junta en párrafos (con un tamaño por línea traducía cada línea suelta)."""
+    import pymupdf
+
+    from pylore import pdftools
+
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=500)
+    escala = 2.0
+    lineas = [((40, 100), (360, 100), 11.0, "The tower gets its name from its strange behavior."),
+              ((40, 113), (300, 113), 12.5, "It never retains the same outward appearance."),
+              ((40, 126), (350, 126), 10.0, "When first glimpsed, the judge should roll a d6."),
+              ((40, 160), (200, 160), 30.0, "BIG TITLE")]
+    cajas = [[(x0 * escala, (y - h) * escala), (x1 * escala, (y - h) * escala), (x1 * escala, y * escala), (x0 * escala, y * escala)]
+             for (x0, y), (x1, _), h, _t in lineas]
+    pdftools._escribir_capa_ocr(p, cajas, [t for *_r, t in lineas], escala)
+    spans = [s for b in p.get_text("dict")["blocks"] for ln in b["lines"] for s in ln["spans"]]
+    cuerpo = [s for s in spans if s["text"] != "BIG TITLE"]
+    altos = [s["bbox"][3] - s["bbox"][1] for s in cuerpo]
+    assert max(altos) - min(altos) < 0.5  # un solo tamaño (de alto) para el cuerpo
+    titulo = next(s for s in spans if s["text"] == "BIG TITLE")
+    assert titulo["bbox"][3] - titulo["bbox"][1] > max(altos) * 2
+    for s, ((x0, _y), (x1, _), _h, _t) in zip(cuerpo, lineas, strict=False):
+        assert abs(s["bbox"][0] - x0) < 2 and abs(s["bbox"][2] - x1) < 4  # estirada a su anchura
+    assert all(s["flags"] is not None for s in spans) and "strange behavior" in p.get_text()
+
+
+def test_carpeta_de_modelos_ocr(tmp_path, monkeypatch, carpeta_app):
+    """El programa compilado lleva los modelos dentro; si la carpeta del paquete no los trae y no se
+    puede escribir (AppImage), se usa la de datos."""
+    import types
+
+    import rapidocr
+
+    from pylore import pdftools
+
+    paquete = tmp_path / "rapidocr"
+    (paquete / "models").mkdir(parents=True)
+    monkeypatch.setattr(rapidocr, "__file__", str(paquete / "__init__.py"))
+    (paquete / "models" / "det.onnx").write_bytes(b"x")
+    assert pdftools.carpeta_modelos_ocr() == paquete / "models"
+    (paquete / "models" / "det.onnx").unlink()
+    monkeypatch.setattr(pdftools, "os", types.SimpleNamespace(access=lambda *a: False, W_OK=2), raising=False)
+    import os as _os
+
+    monkeypatch.setattr(_os, "access", lambda *a: False)
+    propia = pdftools.carpeta_modelos_ocr()
+    assert propia.name == "ocr-models" and propia.is_dir() and propia != paquete / "models"

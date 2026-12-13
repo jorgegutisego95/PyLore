@@ -561,7 +561,9 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             "hay_traduccion": traducido is not None,
             "paginas_marcadas": list((t.get("verificacion") or {}).get("sospechosas") or []),
             "estado": t.get("estado"),
-            "version": gestor.version,
+            # Cambia al corregir un párrafo o retraducir una página: el visor pide entonces las
+            # imágenes nuevas en vez de las que el navegador tenga guardadas.
+            "version": f"{gestor.version}.{traducido.stat().st_mtime_ns if traducido else 0}",
         }
 
     @app.post("/api/trabajos/{id_trabajo}/retraducir-pagina")
@@ -611,6 +613,9 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         mono, t, hechas = _documento_corregible(id_trabajo, numero)
         try:
             resultado = corrections.corregir(mono, numero, caja, texto)
+        except system.ArchivoBloqueado as exc:
+            raise HTTPException(423, tr("No se pudo guardar: «{archivo}» está abierto en otro programa (por ejemplo, Acrobat). "
+                                        "Ciérralo y vuelve a intentarlo.", archivo=mono.name)) from exc
         except corrections.TextoNoCabe as exc:
             raise HTTPException(422, N_("El texto no cabe en el hueco del párrafo ni reduciendo la letra: acórtalo un poco.")) from exc
         except ValueError as exc:

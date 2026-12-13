@@ -218,7 +218,7 @@ def escribir(mono: Path, pendientes: list[Pendiente], traducciones: dict[str, st
                 log.info("Párrafo sin traducir de la página %d no recompuesto: %s", p.indice + 1, exc)
         if hechos:
             temporal = mono.with_name(mono.name + ".rescue.tmp")
-            doc.save(temporal, garbage=3, deflate=True)
+            doc.save(temporal, garbage=4, deflate=True)
     if hechos:
         temporal.replace(mono)
         log.info("Párrafos que el motor dejó sin traducir, traducidos aparte: %d.", hechos)

@@ -572,3 +572,32 @@ def test_cadena_con_modelo_preferido(monkeypatch):
     creados.clear()
     pipeline.crear_cadena_clientes(ajustes, {"proveedor": "openai", "modelo": "gpt-x", "nivel": "high"})
     assert creados == [("openai", "gpt-x", "high"), ("gemini", "gemini-3.8-flash", "low")]  # sin repetirlo
+
+
+def test_corregir_con_el_pdf_bloqueado_y_version_del_visor(cliente, fabrica_pdf, monkeypatch):
+    """Si el PDF está abierto en otro programa, la corrección explica qué pasa (423). La versión del
+    visor cambia cuando cambia el traducido: así no se ve la página vieja que guarda el navegador."""
+    import os
+    import time as _t
+
+    from pylore import corrections, system
+
+    c, gestor = cliente
+    pdf = fabrica_pdf("libro.pdf", ["Primera página del libro original.", "Segunda página."])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {"salida": "mono"}}).json()["anadidos"][0]
+    t = gestor.obtener(i)
+    t.mono = str(fabrica_pdf("libro-es.pdf", ["Primera página del libro traducido.", "Segunda página traducida."]))
+    t.estado = t.estado.__class__.TERMINADO
+    antes = c.get(f"/api/trabajos/{i}/vista").json()["version"]
+    parrafo = c.get(f"/api/trabajos/{i}/parrafos/1").json()["parrafos"][0]
+
+    def bloqueado(*a, **k):
+        raise system.ArchivoBloqueado("abierto")
+
+    monkeypatch.setattr(corrections, "corregir", bloqueado)
+    r = c.post(f"/api/trabajos/{i}/corregir", headers=CABECERA, json={"pagina": 1, "caja": parrafo["caja"], "html": "Otro texto."})
+    assert r.status_code == 423 and "libro-es.pdf" in r.json()["detail"] and "otro programa" in r.json()["detail"]
+    monkeypatch.undo()
+    futuro = _t.time() + 5
+    os.utime(t.mono, (futuro, futuro))
+    assert c.get(f"/api/trabajos/{i}/vista").json()["version"] != antes

@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import i18n
+from . import i18n, system
 from .i18n import N_, tr
 
 log = logging.getLogger(__name__)
@@ -250,8 +250,55 @@ def _obtener_motor_ocr():
         if _motor_ocr is None:
             from rapidocr import RapidOCR
 
-            _motor_ocr = RapidOCR()
+            _motor_ocr = RapidOCR(params={"Global.model_root_dir": str(carpeta_modelos_ocr())})
         return _motor_ocr
+
+
+def carpeta_modelos_ocr() -> Path:
+    """Carpeta de los modelos de RapidOCR: la del paquete si ya los trae (el programa compilado los
+    lleva dentro) y se puede usar; si no, una de la carpeta de datos, que siempre admite escribir (la
+    AppImage es de solo lectura y en Windows el programa puede estar en una carpeta protegida)."""
+    import os
+
+    import rapidocr
+
+    del_paquete = Path(rapidocr.__file__).parent / "models"
+    if any(del_paquete.glob("*.onnx")) or (del_paquete.is_dir() and os.access(del_paquete, os.W_OK)):
+        return del_paquete
+    propia = system.carpeta_datos() / "ocr-models"
+    propia.mkdir(parents=True, exist_ok=True)
+    return propia
+
+
+def _escribir_capa_ocr(pagina: pymupdf.Page, cajas, textos, escala: float) -> None:
+    """Escribe el texto reconocido, invisible, encima de la imagen. Todas las líneas de cuerpo usan el
+    MISMO tamaño (el habitual de la página) y cada una se estira a la anchura que ocupa en la imagen:
+    BabelDOC junta en párrafos las líneas seguidas de igual tamaño; con un tamaño distinto por línea
+    traducía cada línea suelta («…paraphrase the» / «follow»)."""
+    import statistics
+
+    lineas = []
+    for caja, texto in zip(cajas, textos, strict=False):
+        texto = (texto or "").strip()
+        if not texto:
+            continue
+        xs = [float(p[0]) / escala for p in caja]
+        ys = [float(p[1]) / escala for p in caja]
+        lineas.append((min(xs), min(ys), max(xs), max(ys), texto))
+    if not lineas:
+        return
+    habitual = statistics.median(y1 - y0 for _x0, y0, _x1, y1, _t in lineas)
+    for x0, y0, x1, y1, texto in lineas:
+        alto = max(y1 - y0, 6.0)
+        # Las líneas de cuerpo (hasta un 35 % más altas o bajas que la habitual) comparten tamaño;
+        # títulos y notas conservan el suyo.
+        base = habitual if abs(alto - habitual) <= habitual * 0.35 else alto
+        tam = max(4.0, min(base * 0.8, 36.0))
+        ancho = pymupdf.get_text_length(texto, fontname="helv", fontsize=tam)
+        origen = pymupdf.Point(x0, y1 - alto * 0.2)
+        estirar = (origen, pymupdf.Matrix((x1 - x0) / ancho, 1)) if ancho > 0 else None
+        # render_mode=3: texto invisible sobre la imagen (seleccionable y traducible).
+        pagina.insert_text(origen, texto, fontsize=tam, fontname="helv", render_mode=3, morph=estirar)
 
 
 def aplicar_ocr(origen: Path, destino: Path, paginas: list[int], parar: threading.Event | None = None) -> int:
@@ -273,19 +320,10 @@ def aplicar_ocr(origen: Path, destino: Path, paginas: list[int], parar: threadin
             if cajas is None or textos is None or len(textos) == 0:
                 log.warning("Página %d: el OCR no ha encontrado texto.", n)
                 continue
-            for caja, texto in zip(cajas, textos, strict=False):
-                texto = (texto or "").strip()
-                if not texto:
-                    continue
-                xs = [float(p[0]) / escala for p in caja]
-                ys = [float(p[1]) / escala for p in caja]
-                alto = max(max(ys) - min(ys), 6.0)
-                tam = max(4.0, min(alto * 0.85, 36.0))
-                # render_mode=3: texto invisible sobre la imagen (seleccionable y traducible).
-                pagina.insert_text(pymupdf.Point(min(xs), max(ys) - alto * 0.15), texto, fontsize=tam, render_mode=3)
+            _escribir_capa_ocr(pagina, cajas, textos, escala)
             procesadas += 1
             log.info("Página %d: OCR con %d líneas de texto.", n, len(textos))
-        doc.save(destino, garbage=3, deflate=True)
+        doc.save(destino, garbage=4, deflate=True)
     return procesadas
 
 

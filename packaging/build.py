@@ -99,12 +99,23 @@ def obtener_libxcb_cursor() -> None:
         shutil.copy2(origen.resolve(), LIBXCB_CURSOR)
 
 
+def modelos_ocr() -> None:
+    """RapidOCR descarga sus modelos (~15 MB) la primera vez que se usa, dentro de su carpeta de
+    paquete. En el programa compilado esa carpeta es de solo lectura (AppImage) o puede no tener red:
+    se descargan aquí, antes de PyInstaller, para que vayan dentro."""
+    paso("Descargando los modelos del OCR (RapidOCR)")
+    ejecutar([sys.executable, "-c", "from rapidocr import RapidOCR; RapidOCR()"])
+
+
 def pyinstaller() -> None:
     if not ES_WINDOWS:
         obtener_libxcb_cursor()
+    modelos_ocr()
     paso("Compilando con PyInstaller")
     ejecutar([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
               "--distpath", str(DIST), "--workpath", str(BUILD / "pyinstaller"), "packaging/pylore.spec"])
+    if not list((DIST / "PyLore").rglob("rapidocr/models/*.onnx")):
+        raise SystemExit("ERROR: los modelos del OCR no han entrado en el paquete: el OCR no funcionaría.")
     if not ES_WINDOWS and not list((DIST / "PyLore").rglob("libxcb-cursor.so.0")):
         raise SystemExit("ERROR: libxcb-cursor.so.0 no ha entrado en el paquete: la ventana no abriría.")
 

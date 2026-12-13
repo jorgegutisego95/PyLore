@@ -26,7 +26,7 @@ import pymupdf
 from .. import config, glossary, i18n, pdftools, prompt, system
 from ..i18n import N_, tr
 from ..providers import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, modelo_ligero, obtener_proveedor
-from . import dropcaps, layout, lists, rescue, tables
+from . import dropcaps, figures, layout, lists, rescue, tables
 from .llm import ErrorSaturacion, TraduccionCancelada, TraductorRolLLM
 
 log = logging.getLogger(__name__)
@@ -294,7 +294,7 @@ class MotorBabelDOC:
                             "lang": lang_in, "destino": opciones.lang_out, "glosario": opciones.usar_glosario, "ocr": opciones.ocr}, sort_keys=True)
         firma_ruta = cw / "signature.json"
         if firma_ruta.exists() and firma_ruta.read_text(encoding="utf-8") != firma:
-            for f in [*cw.glob("chunk*.pdf"), *cw.glob("dropcaps*"), *cw.glob("tables*")]:
+            for f in [*cw.glob("chunk*.pdf"), *cw.glob("dropcaps*"), *cw.glob("tables*"), *cw.glob("figures*")]:
                 f.unlink(missing_ok=True)
         firma_ruta.write_text(firma, encoding="utf-8")
 
@@ -312,6 +312,11 @@ class MotorBabelDOC:
                         procesadas = pdftools.aplicar_ocr(pdf, pdf_ocr, paginas, parar)
                     except InterruptedError as exc:
                         raise Cancelado() from exc
+                    except Exception as exc:  # noqa: BLE001 - modelos sin descargar, memoria, imagen rara…
+                        log.exception("Falló el OCR de %s", pdf.name)
+                        raise ErrorTraduccion(N_("No se pudo reconocer el texto de las páginas escaneadas (OCR). La primera "
+                                                 "vez necesita conexión para descargar sus modelos; los detalles están en el "
+                                                 "registro técnico.")) from exc
                     if not procesadas and analisis.escaneado:
                         raise ErrorTraduccion(N_("El PDF parece escaneado y el OCR no ha encontrado texto legible."))
                 pdf_a_traducir, usar_ocr = pdf_ocr, True
@@ -348,6 +353,24 @@ class MotorBabelDOC:
                 tables.guardar(lista_tablas, info_tablas)
             if lista_tablas and pdftools.es_pdf_valido(pdf_tablas):
                 pdf_a_traducir = pdf_tablas
+
+            # --- Mapas, portadas e ilustraciones: su texto se queda como en el original ---
+            protegidas: dict[int, list] = {}
+            pdf_figuras, info_figuras = cw / "figures.pdf", cw / "figures.json"
+            if not usar_ocr:  # con OCR todas las páginas son una imagen: no se protege nada
+                if info_figuras.exists():
+                    protegidas = figures.cargar(info_figuras)
+                else:
+                    try:
+                        protegidas = figures.preparar(pdf_a_traducir, pdf_figuras, paginas)
+                    except Exception:  # noqa: BLE001 - sin este paso se traduce todo, como antes
+                        log.exception("No se pudo preparar el texto de mapas y portadas; se traduce todo.")
+                        protegidas = {}
+                    figures.guardar(protegidas, info_figuras)
+            if protegidas and pdftools.es_pdf_valido(pdf_figuras):
+                pdf_a_traducir = pdf_figuras
+            else:
+                protegidas = {}
 
             # --- Traductor con la cadena de modelos ---
             clientes = crear_cadena_clientes(ajustes, opciones.modelo_preferido)
@@ -410,6 +433,14 @@ class MotorBabelDOC:
                         pdf_a_traducir, cw, k, tramo, lang_in, opciones, ajustes, traductor, objeto_glosario,
                         usar_ocr, analisis.escaneado, aviso_tramo, parar,
                     )
+                hechas_figuras = cw / "figures_done.json"
+                ya_figuras = set(json.loads(hechas_figuras.read_text(encoding="utf-8"))) if hechas_figuras.exists() else set()
+                if protegidas and k not in ya_figuras:
+                    try:
+                        figures.restaurar(mono_k, pdf, tramo, protegidas)
+                    except Exception:  # noqa: BLE001
+                        log.exception("No se pudo restaurar el texto de mapas y portadas.")
+                    hechas_figuras.write_text(json.dumps(sorted(ya_figuras | {k})), encoding="utf-8")
                 try:
                     # Párrafos con palabras partidas a mitad: se recomponen enteros; los que no caben
                     # ni así se quedan como estaban, con el guion que falta.
@@ -426,7 +457,7 @@ class MotorBabelDOC:
                 if lista_tablas:
                     self._componer_tablas(mono_k, tramo, lista_tablas, cw, traductor, opciones)
                 if not i18n.mismo_idioma(lang_in, opciones.lang_out):
-                    self._rescatar(mono_k, pdf, tramo, traductor, opciones)
+                    self._rescatar(mono_k, pdf, tramo, traductor, opciones, protegidas)
                 with pymupdf.open(mono_k) as d:
                     n_mono = d.page_count
                 for i, p in enumerate(tramo[:n_mono]):
@@ -550,10 +581,13 @@ class MotorBabelDOC:
         tables.restaurar(mono_k, por_indice, traducciones)
         hechas_ruta.write_text(json.dumps(sorted(hechas | {t.clave for t in pendientes})), encoding="utf-8")
 
-    def _rescatar(self, mono_k: Path, original: Path, tramo: list[int], traductor, opciones) -> None:
-        """Traduce aparte (una petición) los párrafos que el motor dejó en el idioma original."""
+    def _rescatar(self, mono_k: Path, original: Path, tramo: list[int], traductor, opciones,
+                  protegidas: dict[int, list] | None = None) -> None:
+        """Traduce aparte (una petición) los párrafos que el motor dejó en el idioma original (salvo el
+        texto de mapas y portadas, que se deja como en el original a propósito)."""
         try:
-            pendientes = rescue.buscar(mono_k, original, tramo)
+            pendientes = [p for p in rescue.buscar(mono_k, original, tramo)
+                          if not figures.dentro(pymupdf.Rect(p.caja), (protegidas or {}).get(tramo[p.indice], []))]
         except Exception:  # noqa: BLE001 - sin este paso queda como antes
             log.exception("No se pudieron buscar los párrafos sin traducir.")
             return

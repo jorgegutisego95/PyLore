@@ -120,7 +120,7 @@ def preparar(pdf: Path, destino: Path, paginas: list[int], carpeta_fuentes: Path
                     pagina.add_redact_annot(pymupdf.Rect(ln["bbox"]))
             pagina.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
         if capitales:
-            doc.save(destino, garbage=3, deflate=True)
+            doc.save(destino, garbage=4, deflate=True)
             log.info("Capitales decorativas: %d (PyLore las traduce y compone conservando el adorno).", len(capitales))
         return capitales
     finally:
@@ -237,7 +237,7 @@ def restaurar(pdf_traducido: Path, capitales_por_indice: dict[int, list[Capital]
                     log.exception("No se pudo componer la capital de la página %d", c.pagina)
         if hechas:
             temporal = pdf_traducido.with_suffix(".dropcaps.pdf")
-            doc.save(temporal, garbage=3, deflate=True)
+            doc.save(temporal, garbage=4, deflate=True)
     if hechas:
         temporal.replace(pdf_traducido)
     return hechas

@@ -494,3 +494,32 @@ def test_sumar_metricas_y_opciones():
 def test_modelo_no_valido(modelo):
     with pytest.raises(ValueError):
         jobs._modelo_valido(modelo)
+
+
+def test_sustituir_muchas_veces_no_engorda_el_pdf(gestor, tmp_path):
+    """Retraducir páginas una y otra vez no debe multiplicar el tamaño (antes cada página nueva traía su
+    propia copia de las imágenes y fuentes: un PDF de 30 MB acababa en 300)."""
+    imagen = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 400, 400), False)
+    for x in range(0, 400, 7):
+        imagen.set_rect(pymupdf.IRect(x, 0, x + 3, 400), (x % 255, 90, 200))
+
+    def con_imagen(ruta, textos):
+        doc = pymupdf.open()
+        for x in textos:
+            p = doc.new_page(width=300, height=400)
+            p.insert_image(p.rect, pixmap=imagen)
+            p.insert_text((20, 40), x)
+        doc.save(ruta, garbage=4, deflate=True)
+        return ruta
+
+    pdf = con_imagen(tmp_path / "a.pdf", ["o1", "o2", "o3"])
+    mono = con_imagen(tmp_path / "a-es.pdf", ["t1", "t2", "t3"])
+    t = _terminado(gestor, pdf, mono, None)
+    inicial = mono.stat().st_size
+    for k in range(8):
+        r = gestor.retraducir_pagina(t.id, 2)
+        r.mono = str(con_imagen(tmp_path / f"p{k}.pdf", ["t1", f"t2 v{k}", "t3"]))
+        assert "sustituida" in gestor._sustituir_pagina(r)
+    assert mono.stat().st_size < inicial * 1.3
+    with pymupdf.open(mono) as d:
+        assert d[1].get_text().strip() == "t2 v7"

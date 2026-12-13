@@ -201,9 +201,11 @@ def corregir_pagina(pagina: pymupdf.Page, caja: pymupdf.Rect, nuevo_html: str, c
 
 def _guardar_encima(doc: pymupdf.Document, ruta: Path) -> None:
     temporal = ruta.with_name(ruta.name + ".tmp")
-    doc.save(temporal, garbage=3, deflate=True)
+    doc.save(temporal, garbage=4, deflate=True)
     doc.close()
-    temporal.replace(ruta)
+    from . import system
+
+    system.reemplazar(temporal, ruta)
 
 
 def corregir(mono: Path, numero: int, caja: list[float], texto_html: str) -> dict:

@@ -51,7 +51,8 @@ def construir_prompt_sistema(
         "1. Translate every sentence in full. NEVER summarize, shorten, omit, simplify, adapt or «improve» the content.",
         "2. Output only the translation in the requested format: no introductions, notes or comments.",
         "3. Keep EXACTLY every marker, tag and placeholder ({v1}, <style id='1'>…</style>, <b1>…</b1>): "
-        "do not translate, drop, duplicate or reorder them.",
+        "do not translate, drop, duplicate or reorder them. Words in bold or italics come wrapped in "
+        "<style id='N'>…</style>: wrap their translation in the same tag, even if the word order changes.",
         "4. Do NOT translate: invented proper names of characters, places, ships or organizations (Emirikol, "
         "Lankhmar); dice notation (1d20, 2d6+3, d100); numbers.",
         f"5. Game stat and currency abbreviations (AC, DC, HD, hp, XP, Init, Atk, SV, Will, STR, gp, sp…): {siglas} "

@@ -169,3 +169,34 @@ def test_migracion_con_un_fallo_no_rompe_el_arranque(carpeta_app, monkeypatch):
     datos = system.carpeta_datos()  # no lanza
     assert (datos / "queue.json").read_text(encoding="utf-8") == "{esto no es json"
     assert (carpeta_app / "ventana").is_dir()  # se reintentará en el próximo arranque
+
+
+def test_reemplazar_reintenta_y_avisa_si_sigue_bloqueado(tmp_path, monkeypatch):
+    """En Windows, un PDF abierto en Acrobat no se puede sustituir: se reintenta y, si sigue
+    bloqueado, error claro sin dejar el temporal por ahí."""
+    from pathlib import Path
+
+    from pylore import system
+
+    destino, temporal = tmp_path / "a.pdf", tmp_path / "a.pdf.tmp"
+    destino.write_text("viejo")
+    temporal.write_text("nuevo")
+    original = Path.replace
+    fallos = {"n": 2}
+
+    def replace(self, objetivo):
+        if fallos["n"]:
+            fallos["n"] -= 1
+            raise PermissionError("bloqueado")
+        return original(self, objetivo)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    system.reemplazar(temporal, destino, espera=0)
+    assert destino.read_text() == "nuevo" and not temporal.exists()
+    temporal.write_text("otra")
+    fallos["n"] = 99
+    import pytest
+
+    with pytest.raises(system.ArchivoBloqueado):
+        system.reemplazar(temporal, destino, intentos=3, espera=0)
+    assert destino.read_text() == "nuevo" and not temporal.exists()

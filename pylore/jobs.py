@@ -395,8 +395,8 @@ class GestorTrabajos:
                     if toc:
                         doc.set_toc(toc)
                     temporal = destino.with_suffix(".tmp.pdf")
-                    doc.save(temporal, garbage=3, deflate=True)
-                temporal.replace(destino)
+                    doc.save(temporal, garbage=4, deflate=True)
+                system.reemplazar(temporal, destino)
                 Path(nuevo).unlink(missing_ok=True)
                 hechos.append(destino)
                 setattr(t, tipo, str(destino))  # los botones del trabajo abren el documento completo

@@ -142,6 +142,24 @@ def arreglar_salida(entrada: str, salida: str) -> str:
     return salida
 
 
+_RE_ESTILO = re.compile(r"<style id='?(\w+)'?>")
+etiquetas_perdidas = 0  # traducciones devueltas sin las etiquetas de negrita/cursiva del original (para el registro)
+
+
+def _anotar_etiquetas_perdidas(entradas: dict[str, str], datos: list) -> None:
+    """Cuenta (y apunta en el registro) las traducciones que perdieron alguna <style id='N'>: así se
+    pierde la negrita o la cursiva de esas palabras."""
+    global etiquetas_perdidas
+    for d in datos:
+        if not isinstance(d, dict) or not isinstance(d.get("output"), str):
+            continue
+        faltan = set(_RE_ESTILO.findall(entradas.get(str(d.get("id")), ""))) - set(_RE_ESTILO.findall(d["output"]))
+        if faltan:
+            etiquetas_perdidas += 1
+            log.info("El modelo devolvió un texto sin %d etiqueta(s) de estilo (negrita/cursiva): %.60r",
+                     len(faltan), d["output"])
+
+
 def arreglar_respuesta_lote(prompt: str, respuesta: str) -> str:
     """`arreglar_salida` en cada elemento de la respuesta JSON de un lote de BabelDOC."""
     lote = desmontar(prompt)
@@ -155,6 +173,7 @@ def arreglar_respuesta_lote(prompt: str, respuesta: str) -> str:
     if not isinstance(datos, list):
         return respuesta
     cambiado = False
+    _anotar_etiquetas_perdidas(entradas, datos)
     for d in datos:
         if isinstance(d, dict) and isinstance(d.get("output"), str) and str(d.get("id")) in entradas:
             nuevo = arreglar_salida(entradas[str(d.get("id"))], d["output"])

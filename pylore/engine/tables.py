@@ -534,7 +534,7 @@ def preparar(pdf: Path, destino: Path, paginas: list[int]) -> list[Tabla]:
             if halladas:
                 pagina.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
         if tablas:
-            doc.save(destino, garbage=3, deflate=True)
+            doc.save(destino, garbage=4, deflate=True)
             log.info("Tablas: %d (PyLore las traduce por celdas).", len(tablas))
         return tablas
     finally:
@@ -642,7 +642,7 @@ def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], tr
                     log.exception("No se pudo componer la tabla de la página %d", t.pagina)
         if hechas:
             temporal = pdf_traducido.with_suffix(".tables.pdf")
-            doc.save(temporal, garbage=3, deflate=True)
+            doc.save(temporal, garbage=4, deflate=True)
     if hechas:
         temporal.replace(pdf_traducido)
     return hechas

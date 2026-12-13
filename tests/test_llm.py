@@ -569,3 +569,26 @@ def test_arreglar_respuesta_de_lote():
     assert arreglar_respuesta_lote(prompt, sin_cambios) is sin_cambios
     assert arreglar_respuesta_lote(prompt, "no es JSON") == "no es JSON"
     assert arreglar_respuesta_lote("sin formato de lote", respuesta) == respuesta
+
+
+def test_se_anotan_las_etiquetas_de_estilo_perdidas(caplog):
+    """Una traducción que pierde <style id='N'> pierde la negrita: se cuenta y se apunta en el registro."""
+    import logging
+
+    from pylore.engine import llm
+
+    antes = llm.etiquetas_perdidas
+    prompt = "x\n" + llm.MARCA_ENTRADA + json.dumps([{"id": 0, "input": "the <style id='1'>Golem</style> attacks"},
+                                                     {"id": 1, "input": "<style id='2'>DC</style> 15"}])
+    respuesta = json.dumps([{"id": 0, "output": "el gólem ataca"}, {"id": 1, "output": "<style id='2'>CD</style> 15"}])
+    with caplog.at_level(logging.INFO, logger="pylore.engine.llm"):
+        llm.arreglar_respuesta_lote(prompt, respuesta)
+    assert llm.etiquetas_perdidas == antes + 1 and "sin 1 etiqueta" in caplog.text
+
+
+def test_negrita_por_nombre_de_letra():
+    from pylore.engine import layout
+
+    for nombre in ("CooperBlack", "Duvall-Heavy", "MinionPro-Semibold", "Garamond-Demi", "Book-Bold"):
+        assert layout.estilo({"font": nombre, "flags": 0})[1], nombre
+    assert not layout.estilo({"font": "BookAntiqua", "flags": 0})[1]
