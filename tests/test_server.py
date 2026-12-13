@@ -520,10 +520,11 @@ def test_actualizacion_desde_la_interfaz(cliente, monkeypatch):
     c.get("/api/actualizacion?comprobar=1")
     assert llamadas == [True, False]
     # Instalar o reiniciar sin nada preparado: 409 con mensaje, y la cabecera anti-CSRF es obligatoria.
-    assert c.post("/api/actualizacion/instalar").status_code == 403
-    r = c.post("/api/actualizacion/instalar", headers=CABECERA)
+    assert c.post("/api/actualizacion/descargar").status_code == 403
+    r = c.post("/api/actualizacion/descargar", headers=CABECERA)
     assert r.status_code == 409 and r.json()["detail"]
-    assert c.post("/api/actualizacion/reiniciar", headers=CABECERA).status_code == 409
+    assert c.post("/api/actualizacion/aplicar", headers=CABECERA).status_code == 409
+    assert c.post("/api/actualizacion/aplicar").status_code == 403
     # Enlaces de las notas: solo páginas de versiones de PyLore en GitHub.
     abiertas = []
     monkeypatch.setattr("pylore.system.abrir_url", abiertas.append)

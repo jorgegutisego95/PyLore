@@ -210,35 +210,6 @@ def estimar_peticiones(pdf: Path, paginas: list[int], lotes_por_peticion: int = 
 
 # ─── ocr ───────────────────────────────────────────────────────────────────────────────────────
 
-MIN_CHARS_TEXTO = 40  # por debajo, una página con imágenes se considera escaneada
-
-
-@dataclass
-class AnalisisEscaneo:
-    escaneado: bool
-    paginas_sin_texto: int
-    paginas_analizadas: int
-    media_caracteres: float
-
-
-def analizar_escaneo(pdf: Path, paginas: list[int]) -> AnalisisEscaneo:
-    """Un PDF es «escaneado» si ≥80 % de las páginas tienen imágenes pero casi nada de texto."""
-    sin_texto = 0
-    total_chars = 0
-    with pymupdf.open(pdf) as doc:
-        for n in paginas:
-            pagina = doc[n - 1]
-            chars = len(pagina.get_text("text").strip())
-            total_chars += chars
-            tiene_imagen = bool(pagina.get_images(full=False))
-            if chars < MIN_CHARS_TEXTO and tiene_imagen:
-                sin_texto += 1
-    analizadas = max(len(paginas), 1)
-    media = total_chars / analizadas
-    escaneado = sin_texto / analizadas >= 0.8 or (media < 15 and sin_texto > 0)
-    return AnalisisEscaneo(escaneado, sin_texto, analizadas, media)
-
-
 _motor_ocr = None
 _lock_ocr = threading.Lock()
 
@@ -268,64 +239,6 @@ def carpeta_modelos_ocr() -> Path:
     propia = system.carpeta_datos() / "ocr-models"
     propia.mkdir(parents=True, exist_ok=True)
     return propia
-
-
-def _escribir_capa_ocr(pagina: pymupdf.Page, cajas, textos, escala: float) -> None:
-    """Escribe el texto reconocido, invisible, encima de la imagen. Todas las líneas de cuerpo usan el
-    MISMO tamaño (el habitual de la página) y cada una se estira a la anchura que ocupa en la imagen:
-    BabelDOC junta en párrafos las líneas seguidas de igual tamaño; con un tamaño distinto por línea
-    traducía cada línea suelta («…paraphrase the» / «follow»)."""
-    import statistics
-
-    lineas = []
-    for caja, texto in zip(cajas, textos, strict=False):
-        texto = (texto or "").strip()
-        if not texto:
-            continue
-        xs = [float(p[0]) / escala for p in caja]
-        ys = [float(p[1]) / escala for p in caja]
-        lineas.append((min(xs), min(ys), max(xs), max(ys), texto))
-    if not lineas:
-        return
-    habitual = statistics.median(y1 - y0 for _x0, y0, _x1, y1, _t in lineas)
-    for x0, y0, x1, y1, texto in lineas:
-        alto = max(y1 - y0, 6.0)
-        # Las líneas de cuerpo (hasta un 35 % más altas o bajas que la habitual) comparten tamaño;
-        # títulos y notas conservan el suyo.
-        base = habitual if abs(alto - habitual) <= habitual * 0.35 else alto
-        tam = max(4.0, min(base * 0.8, 36.0))
-        ancho = pymupdf.get_text_length(texto, fontname="helv", fontsize=tam)
-        origen = pymupdf.Point(x0, y1 - alto * 0.2)
-        estirar = (origen, pymupdf.Matrix((x1 - x0) / ancho, 1)) if ancho > 0 else None
-        # render_mode=3: texto invisible sobre la imagen (seleccionable y traducible).
-        pagina.insert_text(origen, texto, fontsize=tam, fontname="helv", render_mode=3, morph=estirar)
-
-
-def aplicar_ocr(origen: Path, destino: Path, paginas: list[int], parar: threading.Event | None = None) -> int:
-    """Añade una capa de texto invisible a las páginas sin texto. Devuelve cuántas se procesaron."""
-    motor = _obtener_motor_ocr()
-    escala = 2.0  # ~144 ppp: buena precisión sin disparar la memoria
-    procesadas = 0
-    with pymupdf.open(origen) as doc:
-        for n in paginas:
-            if parar is not None and parar.is_set():
-                raise InterruptedError("OCR cancelado")
-            pagina = doc[n - 1]
-            if len(pagina.get_text("text").strip()) >= MIN_CHARS_TEXTO:
-                continue
-            pix = pagina.get_pixmap(matrix=pymupdf.Matrix(escala, escala), alpha=False)
-            resultado = motor(pix.tobytes("png"))
-            cajas = getattr(resultado, "boxes", None)
-            textos = getattr(resultado, "txts", None)
-            if cajas is None or textos is None or len(textos) == 0:
-                log.warning("Página %d: el OCR no ha encontrado texto.", n)
-                continue
-            _escribir_capa_ocr(pagina, cajas, textos, escala)
-            procesadas += 1
-            log.info("Página %d: OCR con %d líneas de texto.", n, len(textos))
-        doc.save(destino, garbage=4, deflate=True)
-    return procesadas
-
 
 
 # ─── verificacion ──────────────────────────────────────────────────────────────────────────────

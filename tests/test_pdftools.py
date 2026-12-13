@@ -76,18 +76,14 @@ def _pdf_imagen(ruta):
     return ruta
 
 
-def test_pdf_escaneado(tmp_path):
-    a = pdftools.analizar_escaneo(_pdf_imagen(tmp_path / "scan.pdf"), [1])
-    assert a.escaneado and a.paginas_sin_texto == 1
+def test_pagina_escaneada(tmp_path, fabrica_pdf):
+    """Una página que es solo una imagen es candidata al OCR; una con texto o en blanco, no."""
+    from pylore.engine import scanned
 
-
-def test_pdf_con_texto(fabrica_pdf):
+    assert scanned.candidatas(_pdf_imagen(tmp_path / "scan.pdf"), [1]) == [1]
     pdf = fabrica_pdf("texto.pdf", ["Un párrafo con bastante texto seleccionable para no ser escaneado. " * 3])
-    assert not pdftools.analizar_escaneo(pdf, [1]).escaneado
-
-
-def test_pagina_en_blanco_sin_imagen_no_es_escaneada(fabrica_pdf):
-    assert not pdftools.analizar_escaneo(fabrica_pdf("blanco.pdf", [""]), [1]).escaneado
+    assert scanned.candidatas(pdf, [1]) == []
+    assert scanned.candidatas(fabrica_pdf("blanco.pdf", [""]), [1]) == []
 
 
 
@@ -169,34 +165,6 @@ def test_solo_paginas_pedidas_y_serializable(fabrica_pdf):
     assert inf.paginas_comprobadas == 1 and inf.estado == "ok"
     d = inf.como_dict()
     assert d["estado"] == "ok" and d["paginas"][0]["sospechosa"] is False
-
-
-def test_capa_ocr_con_un_tamano_por_pagina():
-    """Las líneas de cuerpo reconocidas por el OCR comparten tamaño y ocupan su anchura: BabelDOC las
-    junta en párrafos (con un tamaño por línea traducía cada línea suelta)."""
-    import pymupdf
-
-    from pylore import pdftools
-
-    doc = pymupdf.open()
-    p = doc.new_page(width=400, height=500)
-    escala = 2.0
-    lineas = [((40, 100), (360, 100), 11.0, "The tower gets its name from its strange behavior."),
-              ((40, 113), (300, 113), 12.5, "It never retains the same outward appearance."),
-              ((40, 126), (350, 126), 10.0, "When first glimpsed, the judge should roll a d6."),
-              ((40, 160), (200, 160), 30.0, "BIG TITLE")]
-    cajas = [[(x0 * escala, (y - h) * escala), (x1 * escala, (y - h) * escala), (x1 * escala, y * escala), (x0 * escala, y * escala)]
-             for (x0, y), (x1, _), h, _t in lineas]
-    pdftools._escribir_capa_ocr(p, cajas, [t for *_r, t in lineas], escala)
-    spans = [s for b in p.get_text("dict")["blocks"] for ln in b["lines"] for s in ln["spans"]]
-    cuerpo = [s for s in spans if s["text"] != "BIG TITLE"]
-    altos = [s["bbox"][3] - s["bbox"][1] for s in cuerpo]
-    assert max(altos) - min(altos) < 0.5  # un solo tamaño (de alto) para el cuerpo
-    titulo = next(s for s in spans if s["text"] == "BIG TITLE")
-    assert titulo["bbox"][3] - titulo["bbox"][1] > max(altos) * 2
-    for s, ((x0, _y), (x1, _), _h, _t) in zip(cuerpo, lineas, strict=False):
-        assert abs(s["bbox"][0] - x0) < 2 and abs(s["bbox"][2] - x1) < 4  # estirada a su anchura
-    assert all(s["flags"] is not None for s in spans) and "strange behavior" in p.get_text()
 
 
 def test_carpeta_de_modelos_ocr(tmp_path, monkeypatch, carpeta_app):

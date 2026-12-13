@@ -139,6 +139,14 @@ def main(abrir_navegador: bool = True, ventana: bool = True) -> int:
             system.abrir_url(url)
         return 0
 
+    # Una actualización descargada con «Más tarde» se instala ahora, antes de abrir nada: se abre la
+    # consola «PyLore se está actualizando…» y la versión nueva arranca sola al terminar.
+    from . import updater
+
+    if updater.instalar_al_arrancar():
+        log.info("Se cierra PyLore para instalar la actualización pendiente.")
+        return 0
+
     import uvicorn
 
     from .jobs import GestorTrabajos

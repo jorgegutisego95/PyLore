@@ -130,6 +130,20 @@ def _sin_guiones_rotos(texto: str) -> str:
     return _RE_GUION_ROTO.sub(unir, texto)
 
 
+# BabelDOC pierde el espacio del salto de línea cuando la línea siguiente empieza con otro estilo:
+# envía «not from<style id='1'>holy smite</style>» y el texto salía «fromholy smite».
+_RE_PEGADO_ABRE = re.compile(r"(?<=[^\W\d_])(<style id='?\w+'?>)(?=[^\W\d_])")
+_RE_PEGADO_CIERRA = re.compile(r"(?<=[^\W\d_])(</style>)(?=[^\W\d_])")
+
+
+def _separar_etiquetas(entrada: str, salida: str) -> str:
+    if _RE_PEGADO_ABRE.search(entrada):
+        salida = _RE_PEGADO_ABRE.sub(r" \1", salida)
+    if _RE_PEGADO_CIERRA.search(entrada):
+        salida = _RE_PEGADO_CIERRA.sub(r"\1 ", salida)
+    return salida
+
+
 def arreglar_salida(entrada: str, salida: str) -> str:
     """Corrige en la traducción dos rastros del PDF que el modelo imita: mayúsculas mezcladas y guiones
     de partir palabras («an- ticipando»). Solo actúa si el texto original los traía."""
@@ -139,7 +153,7 @@ def arreglar_salida(entrada: str, salida: str) -> str:
         salida = _en_mayusculas(salida)
     if _RE_GUION_ROTO.search(entrada or ""):
         salida = _sin_guiones_rotos(salida)
-    return salida
+    return _separar_etiquetas(entrada or "", salida)
 
 
 _RE_ESTILO = re.compile(r"<style id='?(\w+)'?>")

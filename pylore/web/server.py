@@ -828,19 +828,19 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             return actualizador.comprobar(forzar=forzar)
         return actualizador.publico()
 
-    @app.post("/api/actualizacion/instalar")
-    def instalar_actualizacion():
+    @app.post("/api/actualizacion/descargar")
+    def descargar_actualizacion():
         try:
-            return actualizador.instalar()
+            return actualizador.descargar()
         except updater.ErrorActualizacion as exc:
             raise HTTPException(409, str(exc)) from exc
 
-    @app.post("/api/actualizacion/reiniciar")
-    def reiniciar_actualizado():
-        """Abre la versión nueva en cuanto esta se cierre y cierra PyLore. Las traducciones en marcha se
-        reanudan solas en la versión nueva (igual que al cerrar y abrir)."""
+    @app.post("/api/actualizacion/aplicar")
+    def aplicar_actualizacion():
+        """«Sí, actualizar ahora»: lanza el instalador y cierra PyLore; la versión nueva se abre sola.
+        Las traducciones en marcha se reanudan donde se quedaron (igual que al cerrar y abrir)."""
         try:
-            actualizador.reiniciar()
+            actualizador.aplicar()
         except updater.ErrorActualizacion as exc:
             raise HTTPException(409, str(exc)) from exc
         return apagar()

@@ -159,7 +159,7 @@ def lineas_en(pagina: pymupdf.Page, caja: pymupdf.Rect) -> list[dict]:
 
 
 def corregir_pagina(pagina: pymupdf.Page, caja: pymupdf.Rect, nuevo_html: str, componer=None,
-                    reduccion: float = REDUCCION_MAXIMA, varios: bool = False) -> float:
+                    reduccion: float = REDUCCION_MAXIMA, varios: bool = False, carpeta: Path | None = None) -> float:
     """Sustituye en `pagina` el párrafo de `caja` por `nuevo_html` (ya saneado). Devuelve el tamaño de
     letra con el que ha cabido. `componer(tamano, color, css, alineacion)` da el HTML completo cuando no
     es un párrafo corriente (una lista, por ejemplo). Con `varios`, se sustituyen todas las líneas
@@ -176,7 +176,8 @@ def corregir_pagina(pagina: pymupdf.Page, caja: pymupdf.Rect, nuevo_html: str, c
     tamano = statistics.median(s["size"] for s in spans)
     color = statistics.mode(s["color"] for s in spans)
     familia = "Sans" if any("Sans" in s["font"] for s in spans) else "Serif"
-    carpeta, css = layout._fuentes_noto(familia)
+    carpeta_noto, css = layout._fuentes_noto(familia)
+    carpeta = carpeta or carpeta_noto  # otra carpeta si `componer` usa otras fuentes (engine/fonts.py)
     propias = {id(ln) for ln in lineas}
     otras = [_caja([ln]) for b in layout._lineas(pagina) for ln in b if id(ln) not in propias]
     otras += [pymupdf.Rect(im["bbox"]) for im in pagina.get_image_info()]

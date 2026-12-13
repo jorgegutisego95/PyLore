@@ -12,10 +12,12 @@ portátil, en carpetas que el actualizador no toca), así que actualizar es solo
    - Linux (`instalar_appimage`): la AppImage nueva sustituye a la que está abierta, con el mismo
      nombre (los accesos directos siguen valiendo). Linux permite cambiar el archivo de un programa
      en marcha: el que está abierto sigue funcionando hasta que se cierra.
-   - Windows (`preparar_windows`): un programa no puede sobrescribirse mientras se ejecuta, así que
-     se descomprime la versión nueva aparte y un pequeño script espera a que PyLore se cierre, copia
-     los archivos nuevos encima (sin tocar los datos del modo portátil) y vuelve a abrirlo.
-4. **Reiniciar** (`reiniciar`): se abre la versión nueva en cuanto se cierra esta.
+   - Windows (`lanzar_windows`): un programa no puede sobrescribirse mientras se ejecuta, así que
+     se descomprime la versión nueva aparte y un script, en una consola visible, espera a que PyLore
+     se cierre, copia los archivos nuevos encima (sin borrar nada fuera de `_internal`, la carpeta
+     propia del programa) y vuelve a abrirlo.
+4. La descarga queda **pendiente** hasta que se acepta («Sí») o, con «Más tarde», hasta el
+   siguiente arranque (`instalar_al_arrancar`).
 
 Desde el código fuente no se instala nada: se avisa de la versión nueva con su enlace.
 """
@@ -51,9 +53,6 @@ SUMAS = "SHA256SUMS.txt"
 TAMANO_MAXIMO = 1_500_000_000  # bytes: nada de lo que se publica se acerca a esto
 CADA_CUANTO = 6 * 3600  # segundos entre comprobaciones automáticas
 _RE_VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
-# Lo que PyLore escribe en su carpeta en modo portátil: el actualizador nunca lo copia ni lo borra.
-DATOS_PORTATILES_CARPETAS = ("data", "datos", "window", "ventana", "manuales")
-DATOS_PORTATILES_ARCHIVOS = ("portable.txt", ".env", "glossary.csv", "glosario.csv", "pylore.log", "pylore.log.*")
 
 
 class ErrorActualizacion(Exception):
@@ -110,12 +109,25 @@ def _contexto_ssl() -> ssl.SSLContext:
         return ssl.create_default_context()
 
 
+PERMITIDAS = ("https://api.github.com/", f"https://github.com/{REPOSITORIO}/releases/download/",
+              "https://objects.githubusercontent.com/", "https://release-assets.githubusercontent.com/")
+
+
+class _SoloGitHub(urllib.request.HTTPRedirectHandler):
+    """Las descargas de GitHub redirigen a su almacenamiento: cada salto se comprueba también."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith(PERMITIDAS):
+            raise ErrorActualizacion(N_("Dirección de descarga no permitida."))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _abrir(url: str, timeout: float = 20.0):
-    if not url.startswith(("https://api.github.com/", "https://github.com/", "https://objects.githubusercontent.com/",
-                           "https://release-assets.githubusercontent.com/")):
+    if not url.startswith(PERMITIDAS):
         raise ErrorActualizacion(N_("Dirección de descarga no permitida."))
     peticion = urllib.request.Request(url, headers={"User-Agent": f"PyLore/{__version__}", "Accept": "application/vnd.github+json"})
-    return urllib.request.urlopen(peticion, timeout=timeout, context=_contexto_ssl())  # noqa: S310 - solo https de GitHub
+    abridor = urllib.request.build_opener(_SoloGitHub, urllib.request.HTTPSHandler(context=_contexto_ssl()))
+    return abridor.open(peticion, timeout=timeout)
 
 
 def _json(url: str):
@@ -245,6 +257,11 @@ def descargar(nov: Novedad, carpeta: Path, progreso: Callable[[int, int], None] 
 
 
 # ─── Instalación ──────────────────────────────────────────────────────────────────────────────
+# La descarga queda «pendiente» en la carpeta de trabajo (`data/update/`) con `pending.json`. Se instala
+# al pulsar «Sí» o, si se eligió «Más tarde», en el siguiente arranque, antes de abrir la ventana.
+PENDIENTE = "pending.json"
+
+
 def se_puede_escribir(carpeta: Path) -> bool:
     prueba = carpeta / f".pylore-escritura-{os.getpid()}"
     try:
@@ -255,16 +272,52 @@ def se_puede_escribir(carpeta: Path) -> bool:
         return False
 
 
+def guardar_pendiente(carpeta: Path, version: str, archivo: Path) -> None:
+    datos = {"version": version, "archivo": archivo.name, "sha256": sha256(archivo)}
+    (carpeta / PENDIENTE).write_text(json.dumps(datos), encoding="utf-8")
+
+
+def leer_pendiente(carpeta: Path) -> dict | None:
+    """La actualización descargada y comprobada que espera a instalarse, o None (si falta el archivo o
+    no coincide su suma: un archivo dañado nunca se instala)."""
+    try:
+        datos = json.loads((carpeta / PENDIENTE).read_text(encoding="utf-8"))
+        archivo = carpeta / Path(str(datos["archivo"])).name
+        if clave_version(str(datos["version"])) is None or not archivo.is_file() or sha256(archivo) != datos["sha256"]:
+            return None
+        return {"version": str(datos["version"]), "archivo": archivo}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def entorno_limpio() -> dict:
+    """Entorno para abrir la versión nueva desde esta. Sin las variables internas de PyInstaller (con
+    ellas, el `PyLore.exe` nuevo se cree «hijo» del viejo y no arranca) ni las de la AppImage."""
+    entorno = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "_MEIPASS"))}
+    for v in ("APPIMAGE", "APPDIR", "ARGV0", "OWD", "LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH", "QT_PLUGIN_PATH"):
+        entorno.pop(v, None)
+    entorno["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return entorno
+
+
 def instalar_appimage(nueva: Path, actual: Path) -> Path:
     """Pone la AppImage nueva en lugar de `actual` (mismo nombre y permisos de ejecución)."""
     if not actual.is_file():
         raise ErrorActualizacion(N_("No se encuentra la AppImage que está abierta."))
     if not se_puede_escribir(actual.parent):
         raise ErrorActualizacion(N_("No se puede escribir en la carpeta del programa: descarga la versión nueva desde su página."))
-    temporal = actual.with_name(f".{actual.name}.nueva")
-    shutil.copyfile(nueva, temporal)
-    os.chmod(temporal, 0o755)
-    os.replace(temporal, actual)  # atómico: o queda la vieja o la nueva, nunca media
+    import tempfile
+
+    descriptor, ruta_temporal = tempfile.mkstemp(dir=actual.parent, prefix=f".{actual.name}.")  # no sigue enlaces
+    temporal = Path(ruta_temporal)
+    try:
+        with os.fdopen(descriptor, "wb") as destino, nueva.open("rb") as origen:
+            shutil.copyfileobj(origen, destino)
+        os.chmod(temporal, 0o755)
+        os.replace(temporal, actual)  # atómico: o queda la vieja o la nueva, nunca media
+    except BaseException:
+        temporal.unlink(missing_ok=True)
+        raise
     nueva.unlink(missing_ok=True)
     log.info("AppImage actualizada en %s.", actual)
     return actual
@@ -283,82 +336,145 @@ def extraer_zip(zip_ruta: Path, destino: Path) -> Path:
                 raise ErrorActualizacion(N_("El archivo descargado no es válido."))
         z.extractall(destino)
     carpeta = destino / "PyLore"
-    if not (carpeta / "PyLore.exe").is_file():
+    # `_internal` es la carpeta de PyInstaller: la única que el script sincroniza borrando lo que sobra.
+    if not (carpeta / "PyLore.exe").is_file() or not (carpeta / "_internal").is_dir():
         raise ErrorActualizacion(N_("El archivo descargado no es válido."))
     return carpeta
 
 
-def script_windows(nueva: Path, app: Path, pid: int, registro: Path) -> str:
-    """Script de cmd que espera a que se cierre PyLore (su PID), copia la versión nueva encima de la
-    carpeta del programa sin tocar los datos del modo portátil, y vuelve a abrirlo. `robocopy /MIR`
-    deja la carpeta igual que la nueva (también borra archivos que ya no existen), salvo lo excluido.
-    Códigos de robocopy: 0-7 bien, 8 o más error."""
-    carpetas = " ".join(f'"{c}"' for c in DATOS_PORTATILES_CARPETAS)
-    archivos = " ".join(f'"{a}"' for a in DATOS_PORTATILES_ARCHIVOS)
+def script_windows(pid: int, version: str) -> str:
+    """Script de cmd (siempre el mismo) que se abre en una consola visible: avisa de lo que hace,
+    espera a que se cierre PyLore, copia la versión nueva y vuelve a abrirlo.
+
+    - Las rutas llegan por variables de entorno (PYLORE_NUEVA, PYLORE_APP, PYLORE_LOG): escritas en el
+      script, un «%» en el nombre de una carpeta («50% dto») las cambiaría por otras.
+    - Solo se sincroniza del todo (`/MIR`, que borra lo que sobra) la carpeta `_internal`, que es solo
+      de PyLore. Lo de arriba se copia SIN borrar nada: si alguien guarda sus PDF o sus traducciones
+      junto a `PyLore.exe`, no se pierden.
+    - La espera usa `ping`, que funciona con o sin consola (`timeout` falla sin ella). Si PyLore no se
+      cierra en 3 minutos, no se copia nada (una copia a medias dejaría el programa roto).
+    - `robocopy` reintenta los archivos aún bloqueados (los procesos de Qt tardan en cerrarse).
+      Códigos: 0-7 bien, 8 o más, error. Los programas se llaman con su ruta completa.
+    - El `PyLore.exe` nuevo se abre con `PYINSTALLER_RESET_ENVIRONMENT=1` (ver `entorno_limpio`)."""
+    sistema = r"%SystemRoot%\System32"
     return "\r\n".join([
         "@echo off",
-        "chcp 65001 >nul",
-        "set ESPERAS=0",
+        "setlocal DisableDelayedExpansion",
+        f"{sistema}\\chcp.com 65001 >nul",
+        "title PyLore",
+        "set PYINSTALLER_RESET_ENVIRONMENT=1",
+        "echo.",
+        f"echo   PyLore se está actualizando a la versión {version}.",
+        "echo   Se abrirá en cuanto acabe la actualización. No cierres esta ventana.",
+        "echo.",
+        "set /a ESPERAS=0",
         ":esperar",
-        f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul',
-        "if not errorlevel 1 (",
-        "  set /a ESPERAS+=1",
-        "  if %ESPERAS% GEQ 120 goto fallo",
-        "  timeout /t 1 /nobreak >nul",
-        "  goto esperar",
-        ")",
-        f'robocopy "{nueva}" "{app}" /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS /NP /XD {carpetas} /XF {archivos} > "{registro}" 2>&1',
+        f'{sistema}\\tasklist.exe /FI "PID eq {pid}" /NH 2>nul | {sistema}\\find.exe " {pid} " >nul',
+        "if errorlevel 1 goto copiar",
+        "set /a ESPERAS+=1",
+        "if %ESPERAS% GEQ 180 goto ocupado",
+        f"{sistema}\\ping.exe -n 2 127.0.0.1 >nul",
+        "goto esperar",
+        ":copiar",
+        "echo   Copiando la versión nueva...",
+        f'{sistema}\\robocopy.exe "%PYLORE_NUEVA%\\_internal" "%PYLORE_APP%\\_internal" /MIR /R:60 /W:2 /NFL /NDL /NJH /NJS /NP /LOG:"%PYLORE_LOG%"',
         "if errorlevel 8 goto fallo",
-        f'start "" "{app}\\PyLore.exe"',
-        f'rmdir /S /Q "{nueva}"',
+        f'{sistema}\\robocopy.exe "%PYLORE_NUEVA%" "%PYLORE_APP%" /XD "%PYLORE_NUEVA%\\_internal" /R:60 /W:2 /NFL /NDL /NJH /NJS /NP /LOG+:"%PYLORE_LOG%"',
+        "if errorlevel 8 goto fallo",
+        'rmdir /S /Q "%PYLORE_NUEVA%" >nul 2>&1',
+        "echo   Listo. Abriendo PyLore...",
+        'start "" "%PYLORE_APP%\\PyLore.exe"',
+        f"{sistema}\\ping.exe -n 3 127.0.0.1 >nul",
         "exit /b 0",
+        ":ocupado",
+        'echo PyLore no se cerró a tiempo: no se ha copiado nada. >> "%PYLORE_LOG%"',
+        "echo   PyLore no se ha cerrado: la actualización se ha cancelado sin tocar nada.",
+        f"{sistema}\\ping.exe -n 10 127.0.0.1 >nul",
+        "exit /b 1",
         ":fallo",
-        f'echo No se pudo actualizar PyLore. >> "{registro}"',
-        f'start "" "{app}\\PyLore.exe"',
+        'echo No se pudo actualizar PyLore. >> "%PYLORE_LOG%"',
+        "echo.",
+        "echo   No se pudo completar la actualización. PyLore se abrirá con la versión anterior.",
+        'echo   Detalles: "%PYLORE_LOG%"',
+        'start "" "%PYLORE_APP%\\PyLore.exe"',
+        f"{sistema}\\ping.exe -n 10 127.0.0.1 >nul",
         "exit /b 1",
         "",
     ])
 
 
-def preparar_windows(zip_ruta: Path, app: Path, trabajo: Path, pid: int) -> Path:
-    """Descomprime la versión nueva en `trabajo` y escribe el script que la instalará al cerrar."""
+def lanzar_windows(zip_ruta: Path, app: Path, trabajo: Path, pid: int, version: str) -> Path:
+    """Descomprime la versión nueva y abre (en una consola visible) el script que la instala en
+    cuanto el proceso `pid` se cierre. Devuelve la ruta del script."""
     if not se_puede_escribir(app):
         raise ErrorActualizacion(N_("No se puede escribir en la carpeta del programa: descarga la versión nueva desde su página."))
     nueva = extraer_zip(zip_ruta, trabajo / "new")
-    zip_ruta.unlink(missing_ok=True)
     script = trabajo / "install.cmd"
-    script.write_text(script_windows(nueva, app, pid, trabajo / "install.log"), encoding="utf-8")
+    # cmd lee el script en la página de códigos de la consola: chcp 65001 (UTF-8) va al principio.
+    script.write_text(script_windows(pid, version), encoding="utf-8")
+    entorno = entorno_limpio() | {
+        "PYLORE_NUEVA": str(nueva).rstrip("\\/"),  # «D:\» acabaría en «"D:\"», que robocopy lee mal
+        "PYLORE_APP": str(app).rstrip("\\/"),
+        "PYLORE_LOG": str(trabajo / "install.log"),
+    }
+    (trabajo / PENDIENTE).unlink(missing_ok=True)  # si algo falla, no se reintenta en cada arranque
+    zip_ruta.unlink(missing_ok=True)
+    consola_nueva, grupo_nuevo = 0x00000010, 0x00000200  # CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP
+    sistema = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    subprocess.Popen([str(sistema / "System32" / "cmd.exe"), "/c", str(script)],  # noqa: S603
+                     creationflags=consola_nueva | grupo_nuevo, close_fds=True, env=entorno, cwd=str(sistema))
+    log.info("Actualización a %s: script lanzado (%s).", version, script)
     return script
 
 
-def _sin_entorno_appimage() -> dict:
-    """Entorno para abrir otra AppImage desde esta, sin las variables de la que está en marcha."""
-    entorno = dict(os.environ)
-    for v in ("APPIMAGE", "APPDIR", "ARGV0", "OWD", "LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH", "QT_PLUGIN_PATH"):
-        entorno.pop(v, None)
-    return entorno
+def lanzar_appimage(nueva: Path, actual: Path, pid: int) -> Path:
+    """Sustituye la AppImage (Linux permite cambiar el archivo de un programa en marcha) y deja
+    preparado que la nueva se abra en cuanto se cierre el proceso `pid`."""
+    instalada = instalar_appimage(nueva, actual)
+    espera = 'i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 240 ]; do sleep 0.5; i=$((i+1)); done; exec "$2"'
+    subprocess.Popen(["/bin/sh", "-c", espera, "sh", str(pid), str(instalada)],  # noqa: S603
+                     start_new_session=True, env=entorno_limpio(), close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return instalada
 
 
-def reiniciar(tipo: str, instalada: Path | None, script: Path | None) -> None:
-    """Deja preparado que la versión nueva se abra en cuanto esta se cierre (lo cierra quien llama)."""
-    pid = os.getpid()
-    if tipo == "windows" and script is not None:
-        banderas = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-        subprocess.Popen(["cmd", "/c", str(script)], creationflags=banderas, close_fds=True)  # noqa: S603,S607
-    elif tipo == "appimage" and instalada is not None:
-        espera = 'i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 240 ]; do sleep 0.5; i=$((i+1)); done; exec "$2"'
-        subprocess.Popen(["/bin/sh", "-c", espera, "sh", str(pid), str(instalada)],  # noqa: S603
-                         start_new_session=True, env=_sin_entorno_appimage(), close_fds=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def aplicar_pendiente(tipo: str, carpeta: Path, pid: int | None = None) -> bool:
+    """Instala la actualización pendiente (si es más nueva que esta versión): deja lanzado lo que
+    abrirá la versión nueva en cuanto este proceso se cierre. True si quien llama debe cerrar PyLore."""
+    pendiente = leer_pendiente(carpeta)
+    if pendiente is None or not es_mas_nueva(pendiente["version"], __version__):
+        return False
+    pid = pid or os.getpid()
+    if tipo == "windows":
+        lanzar_windows(pendiente["archivo"], system.carpeta_app(), carpeta, pid, pendiente["version"])
+    elif tipo == "appimage" and os.environ.get("APPIMAGE"):
+        lanzar_appimage(pendiente["archivo"], Path(os.environ["APPIMAGE"]), pid)
+        (carpeta / PENDIENTE).unlink(missing_ok=True)
     else:
-        raise ErrorActualizacion(N_("No hay ninguna actualización lista para instalar."))
+        return False
+    return True
+
+
+def instalar_al_arrancar(carpeta: Path | None = None, tipo: str | None = None) -> bool:
+    """Al abrir PyLore: si quedó una actualización descargada («Más tarde»), se instala antes de abrir
+    la ventana. True si PyLore debe cerrarse ya (la versión nueva se abrirá sola)."""
+    tipo = tipo or tipo_instalacion()
+    carpeta = carpeta or (system.carpeta_datos() / "update")
+    if tipo == "fuente" or not (carpeta / PENDIENTE).is_file():
+        return False
+    try:
+        return aplicar_pendiente(tipo, carpeta)
+    except Exception:  # noqa: BLE001 - una actualización rota no debe impedir abrir PyLore
+        log.exception("No se pudo instalar la actualización pendiente; se abre la versión actual.")
+        (carpeta / PENDIENTE).unlink(missing_ok=True)
+        return False
 
 
 # ─── Estado para la interfaz ──────────────────────────────────────────────────────────────────
 @dataclass
 class EstadoActualizacion:
-    """Lo que ve la interfaz. `fase`: «nada», «comprobando», «disponible», «descargando», «lista»
-    (instalada, falta reiniciar) o «error»."""
+    """Lo que ve la interfaz. `fase`: «nada», «comprobando», «disponible», «descargando», «descargada»
+    (lista para instalar: se pregunta «¿Deseas actualizar ahora?») o «error»."""
 
     fase: str = "nada"
     novedad: dict | None = None
@@ -369,28 +485,35 @@ class EstadoActualizacion:
 
 
 class Actualizador:
-    """Comprobación, descarga e instalación en segundo plano (una cosa a la vez)."""
+    """Comprobación y descarga en segundo plano (una cosa a la vez) e instalación al pedirlo."""
 
     def __init__(self, tipo: str | None = None, carpeta_trabajo: Path | None = None) -> None:
         self.estado = EstadoActualizacion(tipo=tipo or tipo_instalacion())
         self._lock = threading.Lock()
         self._hilo: threading.Thread | None = None
         self._novedad: Novedad | None = None
-        self._instalada: Path | None = None
-        self._script: Path | None = None
         self._carpeta = carpeta_trabajo
+        pendiente = leer_pendiente(self.carpeta()) if self.estado.tipo != "fuente" else None
+        if pendiente and es_mas_nueva(pendiente["version"], __version__):
+            v = pendiente["version"]
+            self.estado.fase, self.estado.progreso = "descargada", 1.0
+            self.estado.novedad = Novedad(version=v, pagina=f"{PAGINA_VERSIONES}tag/v{v}", beta=es_beta(v),
+                                          archivo=pendiente["archivo"].name).publico()
 
     def carpeta(self) -> Path:
         return self._carpeta or (system.carpeta_datos() / "update")
 
     def limpiar_restos(self) -> None:
-        """Al arrancar: borra lo que quedó de una actualización anterior (script, registro, descargas)."""
+        """Al arrancar: borra lo que quedó de una actualización anterior (salvo una descarga pendiente
+        de una versión más nueva) y apunta en el registro si la última instalación falló."""
         with self._lock:
-            if self.estado.fase in ("descargando", "lista"):
+            if self.estado.fase in ("descargando", "descargada"):
                 return
         registro = self.carpeta() / "install.log"
-        if registro.is_file() and "No se pudo" in registro.read_text(encoding="utf-8", errors="replace"):
-            log.warning("La última actualización falló; registro de robocopy:\n%s", registro.read_text(encoding="utf-8", errors="replace")[-4000:])
+        if registro.is_file():
+            texto = registro.read_text(encoding="utf-8", errors="replace")
+            if "No se pudo" in texto or "no se cerró" in texto:
+                log.warning("La última actualización falló; registro de robocopy:\n%s", texto[-4000:])
         shutil.rmtree(self.carpeta(), ignore_errors=True)
 
     def publico(self) -> dict:
@@ -403,7 +526,7 @@ class Actualizador:
     def comprobar(self, forzar: bool = False, esperar: bool = False) -> dict:
         with self._lock:
             reciente = time.time() - self.estado.comprobado < CADA_CUANTO
-            if self._ocupado() or self.estado.fase in ("descargando", "lista") or (reciente and not forzar):
+            if self._ocupado() or self.estado.fase in ("descargando", "descargada") or (reciente and not forzar):
                 return self.publico_sin_lock()
             self.estado.fase, self.estado.mensaje = "comprobando", ""
             self._hilo = threading.Thread(target=self._comprobar, name="comprobar-actualizacion", daemon=True)
@@ -431,7 +554,8 @@ class Actualizador:
                 self.estado.fase, self.estado.mensaje = "error", str(exc)
                 self.estado.comprobado = time.time()
 
-    def instalar(self) -> dict:
+    def descargar(self) -> dict:
+        """Empieza a descargar la versión nueva (en segundo plano; el progreso va en `publico()`)."""
         with self._lock:
             if self._ocupado():
                 return self.publico_sin_lock()
@@ -440,7 +564,7 @@ class Actualizador:
             if self.estado.tipo == "fuente":
                 raise ErrorActualizacion(N_("Desde el código fuente, actualiza con git o descarga la versión nueva desde su página."))
             self.estado.fase, self.estado.progreso, self.estado.mensaje = "descargando", 0.0, ""
-            self._hilo = threading.Thread(target=self._instalar, name="instalar-actualizacion", daemon=True)
+            self._hilo = threading.Thread(target=self._descargar, name="descargar-actualizacion", daemon=True)
             self._hilo.start()
         return self.publico()
 
@@ -448,27 +572,34 @@ class Actualizador:
         with self._lock:
             self.estado.progreso = hecho / total if total else 0.0
 
-    def _instalar(self) -> None:
+    def _descargar(self) -> None:
         try:
             trabajo = self.carpeta()
             shutil.rmtree(trabajo, ignore_errors=True)
             descargado = descargar(self._novedad, trabajo, self._avance)
-            if self.estado.tipo == "appimage":
-                self._instalada = instalar_appimage(descargado, Path(os.environ["APPIMAGE"]))
-            else:
-                self._script = preparar_windows(descargado, system.carpeta_app(), trabajo, os.getpid())
+            guardar_pendiente(trabajo, self._novedad.version, descargado)
             with self._lock:
-                self.estado.fase, self.estado.progreso = "lista", 1.0
+                self.estado.fase, self.estado.progreso = "descargada", 1.0
+            log.info("Actualización %s descargada y comprobada.", self._novedad.version)
         except ErrorActualizacion as exc:
             with self._lock:
                 self.estado.fase, self.estado.mensaje = "error", str(exc)
         except Exception:  # noqa: BLE001
-            log.exception("Error instalando la actualización")
+            log.exception("Error descargando la actualización")
             with self._lock:
-                self.estado.fase, self.estado.mensaje = "error", N_("No se pudo instalar la actualización. Los detalles están en el registro.")
+                self.estado.fase, self.estado.mensaje = "error", N_("No se pudo descargar la actualización. Los detalles están en el registro.")
 
-    def reiniciar(self) -> None:
+    def aplicar(self) -> None:
+        """«Sí, actualizar ahora»: deja lanzado el instalador; quien llama cierra PyLore a continuación."""
         with self._lock:
-            if self.estado.fase != "lista":
+            if self.estado.fase != "descargada":
                 raise ErrorActualizacion(N_("No hay ninguna actualización lista para instalar."))
-        reiniciar(self.estado.tipo, self._instalada, self._script)
+        try:
+            lanzado = aplicar_pendiente(self.estado.tipo, self.carpeta())
+        except ErrorActualizacion:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.exception("No se pudo lanzar la actualización")
+            raise ErrorActualizacion(N_("No se pudo instalar la actualización. Los detalles están en el registro.")) from exc
+        if not lanzado:
+            raise ErrorActualizacion(N_("No hay ninguna actualización lista para instalar."))

@@ -9,18 +9,28 @@ pylore/
 │   └── static/           Interfaz HTML/CSS/JS sin dependencias
 ├── jobs.py               Cola: estados, pausa, reintentos, espera de cuota, historial
 ├── engine/
-│   ├── pipeline.py       Orquesta BabelDOC por tramos, OCR, resultado final y verificación
+│   ├── pipeline.py       Orquesta BabelDOC por tramos, los pasos de PyLore, resultado final y verificación
 │   ├── llm.py            Adaptador BabelDOC → proveedores (freno común, reintentos, respaldo,
 │   │                     cancelación) y agrupador de lotes en una sola petición
 │   ├── layout.py         Texto del PDF, palabras partidas y composición del PDF parcial/final
 │   ├── dropcaps.py       Capitales decoradas
-│   └── tables.py         Tablas: detección, celdas y restauración
+│   ├── tables.py         Tablas: detección, celdas y restauración
+│   ├── figures.py        Mapas, portadas e ilustraciones: su texto se deja como en el original
+│   ├── lists.py          Listas numeradas que BabelDOC funde en un párrafo: una por línea otra vez
+│   ├── rescue.py         Párrafos que BabelDOC dejó sin traducir: se traducen aparte y se escriben en su sitio
+│   ├── scanned.py        Páginas escaneadas: OCR propio, traducción y página rehecha con su fondo (inpainting)
+│   └── fonts.py          Fuentes del original (o equivalentes del sistema) y negritas de arranque en la traducción
 ├── providers/            Gemini, OpenAI y Anthropic (API key) con errores normalizados
 ├── credentials.py        Claves en el llavero del sistema (keyring) con reserva .env
 ├── config.py             Ajustes
 ├── system.py             Carpetas (portables o de usuario), migración de nombres antiguos y
 │                         apertura de programas del sistema con el entorno limpio
-├── pdftools.py           Utilidades de PDF, OCR local (RapidOCR) y verificación de la traducción
+├── pdftools.py           Utilidades de PDF, motor de OCR local (RapidOCR) y verificación de la traducción
+├── corrections.py        Corregir a mano un párrafo desde la vista previa (sin gastar cuota) y rehacer
+│                         su página del PDF bilingüe
+├── updater.py            Actualizar desde la app: comprueba GitHub, descarga y verifica el SHA-256
+│                         (queda pendiente en data/update/), e instala al aceptar o al arrancar (AppImage en
+│                         Linux; en Windows, consola con un script que espera, copia con robocopy y reabre)
 ├── glossary.py, prompt.py  Glosario (por idioma de destino), términos del manual y reglas de traducción
 ├── i18n.py               Idiomas de destino y de la interfaz: tr() / N_() sobre resources/i18n/en.json
 ├── usage.py              Consumo por día y modelo, límite diario aprendido y previsión
@@ -35,9 +45,10 @@ pylore.sh, pylore.bat     Lanzadores: abrir (sin argumentos), build y clean
 ```
 
 Datos del usuario (`data/`): `settings.json`, `queue.json`, `history.json`, `usage.json` y
-`jobs/<id>/` con los tramos (`chunk0000-mono.pdf`…), `partial.pdf` y la caché de capitales y
-tablas. Las carpetas y archivos con los nombres en español de las versiones anteriores
-(`datos/`, `trabajos/`, `ajustes.json`…) se renombran solos al arrancar.
+`jobs/<id>/` con los tramos (`chunk0000-mono.pdf`…), `partial.pdf` y la caché de capitales,
+tablas y figuras (`dropcaps.*`, `tables.*`, `figures.*`). Las carpetas y archivos con los nombres
+en español de las versiones anteriores (`datos/`, `trabajos/`, `ajustes.json`…) se renombran solos
+al arrancar.
 
 ## Flujo de un trabajo
 
@@ -46,7 +57,12 @@ tablas. Las carpetas y archivos con los nombres en español de las versiones ant
    (`data/jobs/<id>`).
 3. Las páginas se dividen en **tramos**. Cada tramo es una ejecución de BabelDOC con
    `only_include_translated_page=True`; su PDF se guarda y se recompone `partial.pdf`
-   (vista previa). Al reanudar se saltan los tramos ya hechos.
+   (vista previa). Al reanudar se saltan los tramos ya hechos. Antes de traducir se apartan las
+   capitales, las tablas y el texto de mapas y portadas, y se analizan las páginas escaneadas (OCR
+   propio: BabelDOC nunca usa su modo OCR, que quitaba las negritas y ponía recuadros blancos). Tras
+   cada tramo se restauran, se separan las listas numeradas fundidas, se rescatan los párrafos que
+   BabelDOC dejó sin traducir, se rehacen las páginas escaneadas y se aplican las fuentes del
+   original.
 4. `TraductorRolLLM` recibe los lotes de párrafos que prepara BabelDOC (en JSON) y los envía al
    modelo activo de la **cadena** (principal + respaldo):
    - Límite por minuto adaptativo y reintentos con espera creciente.
@@ -57,6 +73,10 @@ tablas. Las carpetas y archivos con los nombres en español de las versiones ant
 
 ## Decisiones
 
+- **Fuentes**: el motor en Rust de BabelDOC solo acepta las fuentes que trae «perfiladas» (rechaza
+  otras por su SHA-3), así que escribe siempre en Noto. PyLore reescribe después cada párrafo con la
+  fuente que había en ese sitio del original (la del PDF si tiene todas las letras, la misma del
+  sistema o una equivalente de `fonts.SIMILARES`).
 - **BabelDOC 0.7.1 directo** (sin pdf2zh): traduce cursivas y tablas, permite un traductor propio
   y agrupa párrafos por petición (menos llamadas que pdf2zh 1.x).
 - **Servidor local + ventana web** en lugar de un toolkit nativo: una sola interfaz para Windows,

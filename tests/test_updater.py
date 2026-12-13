@@ -211,39 +211,112 @@ def test_extraer_zip(tmp_path):
 
 
 def test_script_de_windows():
-    texto = A.script_windows(Path(r"C:\Users\Ana\AppData\Local\PyLore\data\update\nueva\PyLore"), Path(r"D:\Programas\PyLore"), 4321,
-                             Path(r"C:\x\instalar.log"))
-    assert texto.startswith("@echo off\r\n") and "\r\n" in texto
-    assert 'tasklist /FI "PID eq 4321"' in texto
-    assert r'robocopy "C:\Users\Ana\AppData\Local\PyLore\data\update\nueva\PyLore" "D:\Programas\PyLore" /MIR' in texto
-    for protegido in ("data", "window", "manuales", "portable.txt", ".env", "glossary.csv", "pylore.log"):
-        assert f'"{protegido}"' in texto  # los datos del modo portátil nunca se borran
-    assert "if errorlevel 8 goto fallo" in texto
-    assert texto.count(r'start "" "D:\Programas\PyLore\PyLore.exe"') == 2  # se abre también si falla
+    texto = A.script_windows(4321, "0.5.0")
+    assert texto.startswith("@echo off\r\nsetlocal DisableDelayedExpansion") and "chcp.com 65001" in texto
+    assert "PyLore se está actualizando a la versión 0.5.0" in texto and "Se abrirá en cuanto acabe la actualización" in texto
+    assert 'tasklist.exe /FI "PID eq 4321" /NH' in texto and 'find.exe " 4321 "' in texto
+    # La espera no usa `timeout` (falla sin consola y la espera se saltaba): usa ping.
+    assert "timeout" not in texto and "ping.exe -n 2 127.0.0.1" in texto
+    assert "set PYINSTALLER_RESET_ENVIRONMENT=1" in texto
+    # Las rutas van por variables de entorno: un «%» en el nombre de una carpeta no puede cambiarlas.
+    assert ":\\" not in texto.replace("%SystemRoot%\\", "")
+    # Solo `_internal` (la carpeta propia del programa) se sincroniza borrando; lo demás se copia sin borrar.
+    assert texto.count("/MIR") == 1
+    assert 'robocopy.exe "%PYLORE_NUEVA%\\_internal" "%PYLORE_APP%\\_internal" /MIR' in texto
+    assert 'robocopy.exe "%PYLORE_NUEVA%" "%PYLORE_APP%" /XD "%PYLORE_NUEVA%\\_internal"' in texto
+    assert texto.count("if errorlevel 8 goto fallo") == 2
+    assert texto.count('start "" "%PYLORE_APP%\\PyLore.exe"') == 2  # se abre también si falla
+    # Si PyLore no se cierra a tiempo no se copia nada (una copia a medias rompería el programa).
+    assert "goto ocupado" in texto and texto.index(":ocupado") < texto.index(":fallo")
+    assert texto.index(":esperar") < texto.index("robocopy") < texto.index('start ""')
+    # Todos los programas con su ruta completa (nada de un «ping.exe» plantado en la carpeta).
+    for programa in ("tasklist.exe", "find.exe", "ping.exe", "robocopy.exe", "chcp.com"):
+        assert f"%SystemRoot%\\System32\\{programa}" in texto
 
 
-def test_preparar_windows(tmp_path):
-    app = tmp_path / "PyLore"
-    app.mkdir()
-    zip_ruta = _zip(tmp_path, {"PyLore/PyLore.exe": b"exe"})
-    script = A.preparar_windows(zip_ruta, app, tmp_path / "update", 99)
+def _zip_valido(tmp_path):
+    return _zip(tmp_path, {"PyLore/PyLore.exe": b"exe", "PyLore/_internal/a.dll": b"dll"})
+
+
+def test_pendiente_se_guarda_y_se_comprueba(tmp_path):
+    zip_ruta = _zip_valido(tmp_path)
+    A.guardar_pendiente(tmp_path, "9.0.0", zip_ruta)
+    p = A.leer_pendiente(tmp_path)
+    assert p == {"version": "9.0.0", "archivo": zip_ruta}
+    zip_ruta.write_bytes(b"danado")  # un archivo dañado (o cambiado) nunca se instala
+    assert A.leer_pendiente(tmp_path) is None
+    (tmp_path / A.PENDIENTE).write_text("{roto", encoding="utf-8")
+    assert A.leer_pendiente(tmp_path) is None
+    assert A.leer_pendiente(tmp_path / "nada") is None
+
+
+def test_lanzar_windows(tmp_path, monkeypatch):
+    app = tmp_path / "50% dto" / "PyLore"  # un «%» en la ruta no debe llegar al script
+    app.mkdir(parents=True)
+    trabajo = tmp_path / "update"
+    trabajo.mkdir()
+    zip_ruta = _zip(trabajo, {"PyLore/PyLore.exe": b"exe", "PyLore/_internal/a.dll": b"dll"})
+    A.guardar_pendiente(trabajo, "9.0.0", zip_ruta)
+    lanzados = []
+    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **k: lanzados.append((args, k)))
+    monkeypatch.setenv("_PYI_APPLICATION_HOME_DIR", r"C:\viejo")
+    monkeypatch.setenv("_MEIPASS2", r"C:\viejo")
+    script = A.lanzar_windows(zip_ruta, app, trabajo, 99, "9.0.0")
     assert script.name == "install.cmd" and "PID eq 99" in script.read_text(encoding="utf-8")
-    assert (tmp_path / "update" / "new" / "PyLore" / "PyLore.exe").is_file() and not zip_ruta.exists()
+    assert (trabajo / "new" / "PyLore" / "PyLore.exe").is_file() and not zip_ruta.exists()
+    assert not (trabajo / A.PENDIENTE).exists()  # si algo falla después, no se reintenta en cada arranque
+    (args, k), = lanzados
+    assert args[0].endswith("cmd.exe") and args[1:] == ["/c", str(script)]
+    assert k["creationflags"] & 0x10  # consola visible (CREATE_NEW_CONSOLE)
+    assert "50% dto" not in script.read_text(encoding="utf-8")
+    entorno = k["env"]
+    assert entorno["PYLORE_APP"] == str(app) and entorno["PYLORE_NUEVA"].endswith("PyLore")
+    assert entorno["PYINSTALLER_RESET_ENVIRONMENT"] == "1" and "_PYI_APPLICATION_HOME_DIR" not in entorno and "_MEIPASS2" not in entorno
 
 
-def test_reiniciar_sin_nada_preparado():
-    with pytest.raises(A.ErrorActualizacion):
-        A.reiniciar("fuente", None, None)
-    with pytest.raises(A.ErrorActualizacion):
-        A.reiniciar("appimage", None, None)
+def test_lanzar_appimage(tmp_path, monkeypatch):
+    actual = tmp_path / "PyLore.AppImage"
+    actual.write_bytes(b"vieja")
+    nueva = tmp_path / "update" / "PyLore-9.0.0-x86_64.AppImage"
+    nueva.parent.mkdir()
+    nueva.write_bytes(b"nueva")
+    lanzados = []
+    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **k: lanzados.append((args, k)))
+    assert A.lanzar_appimage(nueva, actual, 77) == actual
+    assert actual.read_bytes() == b"nueva"
+    (args, k), = lanzados
+    assert args[:2] == ["/bin/sh", "-c"] and args[-2:] == ["77", str(actual)] and k["start_new_session"]
+    assert "APPIMAGE" not in k["env"] and k["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
 
 
-def test_entorno_limpio_para_la_appimage_nueva(monkeypatch):
-    for v in ("APPIMAGE", "APPDIR", "LD_LIBRARY_PATH", "PYTHONHOME"):
+def test_instalar_al_arrancar(tmp_path, monkeypatch):
+    """«Más tarde»: la descarga queda pendiente y se instala al abrir PyLore la siguiente vez."""
+    trabajo = tmp_path / "update"
+    trabajo.mkdir()
+    monkeypatch.setattr(A.system, "carpeta_app", lambda: tmp_path / "app")
+    (tmp_path / "app").mkdir()
+    lanzados = []
+    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **k: lanzados.append(args))
+    assert not A.instalar_al_arrancar(trabajo, "windows")  # nada pendiente
+    zip_ruta = _zip(trabajo, {"PyLore/PyLore.exe": b"exe", "PyLore/_internal/a.dll": b"dll"})
+    A.guardar_pendiente(trabajo, "0.0.1", zip_ruta)  # más vieja que esta versión: no se instala
+    assert not A.instalar_al_arrancar(trabajo, "windows") and lanzados == []
+    A.guardar_pendiente(trabajo, "99.0.0", zip_ruta)
+    assert not A.instalar_al_arrancar(trabajo, "fuente")  # desde el código fuente, nunca
+    assert A.instalar_al_arrancar(trabajo, "windows") and len(lanzados) == 1
+    # Si la instalación falla, PyLore se abre igual con su versión y no lo reintenta cada vez.
+    zip2 = _zip(trabajo, {"../fuera.txt": b"x", "PyLore/PyLore.exe": b"e"})
+    A.guardar_pendiente(trabajo, "99.0.0", zip2)
+    assert not A.instalar_al_arrancar(trabajo, "windows") and not (trabajo / A.PENDIENTE).exists()
+
+
+def test_entorno_limpio(monkeypatch):
+    for v in ("APPIMAGE", "APPDIR", "LD_LIBRARY_PATH", "PYTHONHOME", "_PYI_PARENT_PROCESS_LEVEL", "_MEIPASS2"):
         monkeypatch.setenv(v, "x")
     monkeypatch.setenv("HOME", "/home/ana")
-    entorno = A._sin_entorno_appimage()
-    assert entorno["HOME"] == "/home/ana" and not {"APPIMAGE", "APPDIR", "LD_LIBRARY_PATH", "PYTHONHOME"} & set(entorno)
+    entorno = A.entorno_limpio()
+    assert entorno["HOME"] == "/home/ana" and entorno["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+    assert not {"APPIMAGE", "APPDIR", "LD_LIBRARY_PATH", "PYTHONHOME", "_PYI_PARENT_PROCESS_LEVEL", "_MEIPASS2"} & set(entorno)
 
 
 # ─── Actualizador completo (en segundo plano) ─────────────────────────────────────────────────
@@ -256,27 +329,34 @@ def _esperar(act, fases, limite=5.0):
     raise AssertionError(act.publico())
 
 
-def test_actualizador_appimage_de_principio_a_fin(monkeypatch, tmp_path):
+def test_actualizador_de_principio_a_fin(monkeypatch, tmp_path):
+    """Disponible → Descargar ahora → descargada (pendiente) → Sí: se lanza el instalador. Al abrir de
+    nuevo con la descarga pendiente, el actualizador la ofrece en vez de volver a descargarla."""
     datos = b"AppImage nueva"
     nov, rutas = _novedad(datos)
+    nov.version = "99.0.0"
     monkeypatch.setattr(A, "comprobar", lambda tipo=None: nov)
     _red(monkeypatch, rutas)
     actual = tmp_path / "PyLore.AppImage"
     actual.write_bytes(b"vieja")
     monkeypatch.setenv("APPIMAGE", str(actual))
     lanzados = []
-    monkeypatch.setattr(A, "reiniciar", lambda tipo, instalada, script: lanzados.append((tipo, instalada, script)))
+    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **k: lanzados.append(args))
     act = A.Actualizador(tipo="appimage", carpeta_trabajo=tmp_path / "update")
     with pytest.raises(A.ErrorActualizacion):
-        act.instalar()  # aún no se ha comprobado
+        act.descargar()  # aún no se ha comprobado
     assert act.comprobar(esperar=True)["fase"] == "disponible"
-    assert act.publico()["novedad"]["version"] == "1.0.0"
-    assert act.comprobar()["fase"] == "disponible"  # comprobado hace nada: no vuelve a preguntar
-    act.instalar()
-    assert _esperar(act, {"lista", "error"})["fase"] == "lista"
-    assert actual.read_bytes() == datos
-    act.reiniciar()
-    assert lanzados == [("appimage", actual, None)]
+    assert act.publico()["novedad"]["version"] == "99.0.0"
+    act.descargar()
+    assert _esperar(act, {"descargada", "error"})["fase"] == "descargada"
+    assert actual.read_bytes() == b"vieja"  # descargar no instala nada todavía
+    assert act.comprobar(forzar=True)["fase"] == "descargada"  # no vuelve a preguntar ni a descargar
+    otra = A.Actualizador(tipo="appimage", carpeta_trabajo=tmp_path / "update")  # «Más tarde» y volver a abrir
+    assert otra.publico()["fase"] == "descargada" and otra.publico()["novedad"]["version"] == "99.0.0"
+    otra.limpiar_restos()
+    assert (tmp_path / "update" / A.PENDIENTE).exists()  # la descarga pendiente no se borra al arrancar
+    act.aplicar()
+    assert actual.read_bytes() == datos and len(lanzados) == 1
 
 
 def test_actualizador_errores(monkeypatch, tmp_path):
@@ -288,13 +368,12 @@ def test_actualizador_errores(monkeypatch, tmp_path):
     estado = act.comprobar(esperar=True)
     assert estado["fase"] == "error" and "conexión" in estado["mensaje"]
     with pytest.raises(A.ErrorActualizacion):
-        act.reiniciar()
-    # Desde el código fuente nunca se instala.
+        act.aplicar()
     monkeypatch.setattr(A, "comprobar", lambda tipo=None: A.Novedad(version="9.9.9", pagina="p", beta=False))
     fuente = A.Actualizador(tipo="fuente", carpeta_trabajo=tmp_path / "f")
     assert fuente.comprobar(esperar=True)["fase"] == "disponible"
     with pytest.raises(A.ErrorActualizacion):
-        fuente.instalar()
+        fuente.descargar()
 
 
 def test_limpiar_restos(tmp_path, caplog):
@@ -304,3 +383,22 @@ def test_limpiar_restos(tmp_path, caplog):
     act = A.Actualizador(tipo="windows", carpeta_trabajo=carpeta)
     act.limpiar_restos()
     assert not carpeta.exists() and "falló" in caplog.text
+
+
+def test_redirecciones_solo_dentro_de_github():
+    """GitHub redirige las descargas a su almacenamiento: cada salto se comprueba, y github.com solo vale
+    para las descargas de este repositorio."""
+    manejador = A._SoloGitHub()
+    peticion = A.urllib.request.Request("https://github.com/jorgegutisego95/PyLore/releases/download/v1/a.zip")
+    for destino in ("http://objects.githubusercontent.com/x", "https://evil.example.com/a.zip",
+                    "https://github.com/otro/repo/releases/download/v1/a.zip"):
+        with pytest.raises(A.ErrorActualizacion):
+            manejador.redirect_request(peticion, None, 302, "Found", {}, destino)
+    assert manejador.redirect_request(peticion, None, 302, "Found", {}, "https://release-assets.githubusercontent.com/x") is not None
+    with pytest.raises(A.ErrorActualizacion):
+        A._abrir("https://github.com/otro/repo/releases/download/v1/a.zip")
+
+
+def test_zip_sin_internal_no_vale(tmp_path):
+    with pytest.raises(A.ErrorActualizacion):
+        A.extraer_zip(_zip(tmp_path, {"PyLore/PyLore.exe": b"exe"}), tmp_path / "n")

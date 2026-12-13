@@ -38,9 +38,8 @@
   <div class="barra oculto" id="actualizacion-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Descarga de la versión nueva"><div class="barra-relleno"></div></div>
   <div class="botonera compacta">
     <button id="actualizacion-notas" class="boton enlace" type="button">Ver novedades</button>
-    <button id="actualizacion-instalar" class="boton" type="button">Actualizar ahora</button>
-    <button id="actualizacion-reiniciar" class="boton oculto" type="button">Reiniciar PyLore</button>
-    <button id="actualizacion-cerrar" class="boton-icono" type="button" title="Ocultar hasta la próxima vez" aria-label="Ocultar el aviso de actualización">✕</button>
+    <button id="actualizacion-descargar" class="boton" type="button">Descargar ahora</button>
+    <button id="actualizacion-luego" class="boton secundario" type="button">Más adelante</button>
   </div>
 </div>
 <div id="aviso-global" class="aviso oculto" role="alert"></div>
@@ -280,6 +279,19 @@
       <button value="cancelar" class="boton enlace">Cerrar</button>
     </div>
   </form>
+</dialog>
+
+<!-- Actualización descargada -->
+<dialog id="dialogo-actualizar" class="dialogo" aria-labelledby="actualizar-titulo" aria-describedby="actualizar-texto">
+  <div class="dialogo-contenido">
+    <h2 id="actualizar-titulo">Actualización descargada</h2>
+    <p id="actualizar-texto"></p>
+    <p class="tenue pequeno">PyLore se cerrará, se instalará la versión nueva y se volverá a abrir solo. Tus ajustes, glosario y traducciones se conservan.</p>
+    <div class="acciones">
+      <button id="actualizar-si" class="boton" type="button">Sí</button>
+      <button id="actualizar-luego" class="boton secundario" type="button">Más tarde</button>
+    </div>
+  </div>
 </dialog>
 
 <!-- Asistente de clave de API -->

@@ -51,7 +51,8 @@
   - Progreso por páginas, tiempo restante, pausar, reordenar, cancelar al instante y reintentar.
   - Estimación de peticiones antes de empezar.
 - **Glosario editable** desde la interfaz, con términos por idioma de destino.
-- **OCR local** (RapidOCR) para PDF escaneados, sin enviar imágenes a internet.
+- **PDF escaneados:** OCR local (RapidOCR), sin enviar imágenes a internet. Solo se traducen las páginas de texto; el texto original se borra respetando el fondo de la página y la traducción se escribe encima, del mismo color. Portadas, mapas e ilustraciones se dejan como están.
+- **Respeta la tipografía:** la traducción usa la fuente del original (o la más parecida instalada en el equipo) y conserva las negritas.
 - **Claves en el llavero del sistema** (Credential Manager en Windows, GNOME Keyring o KWallet en Linux). Nunca se muestran ni se escriben en el registro.
 - **Interfaz en español o en inglés**, con un selector arriba a la derecha (por defecto, el idioma del sistema).
 - **Consumo bajo:** los párrafos se agrupan en el menor número de peticiones posible y el razonamiento es bajo, así los planes gratuitos dan para mucho más (10 páginas: de 71 a 18 peticiones).
@@ -99,10 +100,10 @@
 > La primera vez, PyLore descarga sus modelos de maquetación y fuentes (~300 MB). Las siguientes veces arranca en unos segundos.
 
 ### Actualizar
-PyLore avisa al abrirse cuando hay una versión nueva (puedes desactivarlo en **Ajustes** o buscarla tú en **Ayuda → Buscar actualizaciones**). Pulsa **Actualizar ahora**: descarga la versión nueva, comprueba su suma SHA-256 con la publicada en GitHub y la instala; luego **Reiniciar PyLore**. No hay que borrar nada ni volver a configurar: tus ajustes, claves, glosario, historial y traducciones se conservan.
+Cada vez que abres PyLore y hay una versión nueva, aparece un aviso arriba con **Descargar ahora** y **Más adelante** (que lo oculta hasta la próxima vez; puedes desactivar el aviso en **Ajustes** o buscar tú en **Ayuda → Buscar actualizaciones**). La descarga muestra su progreso en esa misma banda y se comprueba con la suma SHA-256 publicada en GitHub. Al terminar, PyLore pregunta **¿Deseas actualizar ahora?**: con **Sí** se cierra, se instala y se vuelve a abrir; con **Más tarde**, se instala sola la próxima vez que abras PyLore. No hay que borrar nada ni volver a configurar: tus ajustes, claves, glosario, historial y traducciones se conservan.
 
 - **Linux:** la AppImage nueva sustituye a la anterior con el mismo nombre (los accesos directos siguen valiendo). La carpeta de la AppImage tiene que permitir escribir.
-- **Windows:** al reiniciar, un pequeño script espera a que PyLore se cierre, copia la versión nueva encima de la carpeta del programa (sin tocar los datos del modo portátil) y vuelve a abrirlo. Si la carpeta no permite escribir (por ejemplo, dentro de *Archivos de programa*), PyLore te lleva a la página de descarga.
+- **Windows:** se abre una ventana de consola («PyLore se está actualizando, se abrirá en cuanto acabe la actualización») que espera a que PyLore se cierre, copia la versión nueva encima de la carpeta del programa (sin tocar los datos del modo portátil) y vuelve a abrirlo. Si la carpeta no permite escribir (por ejemplo, dentro de *Archivos de programa*), PyLore te lleva a la página de descarga.
 - **Desde el código fuente:** avisa, pero se actualiza con `git pull`.
 
 ### Desde el código fuente

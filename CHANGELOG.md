@@ -5,6 +5,46 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+## [0.5.0] — 2026-12-14
+Arreglos del tercer informe del tester.
+
+### Actualizaciones
+- **El actualizador de Windows no hacía nada** (se abría una consola, se cerraba PyLore y no se
+  instalaba): la espera usaba `timeout`, que falla sin consola, así que el script no esperaba a que
+  PyLore se cerrase y abría la versión vieja; además, el `PyLore.exe` nuevo heredaba las variables
+  internas de PyInstaller del viejo. Ahora la consola es visible («PyLore se está actualizando, se
+  abrirá en cuanto acabe la actualización»), espera de verdad, copia con reintentos y abre la versión
+  nueva con el entorno limpio.
+- **Flujo nuevo:** aviso con «Descargar ahora» o «Más adelante» (que lo oculta hasta el próximo
+  arranque) → descarga con su progreso en la banda superior → «¿Deseas actualizar ahora?» con «Sí» o
+  «Más tarde». Con «Más tarde» la descarga queda guardada y se instala sola al abrir PyLore la próxima
+  vez, antes de que se abra la ventana.
+- **Más seguro** (revisión de seguridad independiente): solo se sincroniza borrando la carpeta
+  `_internal` del programa; lo demás se copia sin borrar nada, así que los PDF o traducciones que
+  alguien guarde junto a `PyLore.exe` ya no se pueden perder. Las rutas ya no se escriben dentro del
+  script (un «%» en el nombre de una carpeta las cambiaba), los programas del sistema se llaman con
+  su ruta completa, las redirecciones de la descarga solo pueden ir a GitHub y, si PyLore no se cierra
+  a tiempo, no se copia nada.
+
+### PDF escaneados (OCR)
+- **Las negritas y cursivas desaparecían de todo el documento** y la traducción salía en **recuadros
+  blancos** cuando el trabajo usaba OCR: PyLore activaba para todo el PDF el modo OCR de BabelDOC, que
+  hace las dos cosas. Ahora BabelDOC nunca usa ese modo; PyLore hace su propio OCR solo en las páginas
+  escaneadas de verdad, borra el texto original de la imagen rellenando con el fondo que lo rodea y
+  escribe la traducción encima, del color del texto original.
+- **Portadas, mapas e ilustraciones ya no se traducen** con OCR (salían rótulos inventados y rotos,
+  también en los mapas girados): solo se traducen las páginas que el OCR reconoce como texto corrido.
+
+### Tipografía
+- **La traducción usa la fuente del original:** para cada párrafo, la que había en ese sitio del
+  original (la propia del PDF si tiene todas las letras; si no, la misma instalada en el equipo o una
+  equivalente: Book Antiqua → Palatino Linotype o P052, Times → Times New Roman o Liberation Serif…).
+  Si no hay ninguna parecida, se queda en Noto.
+- **Negritas:** se detectan también las letras gruesas que el PDF no marca como negrita (la Cooper
+  Black de *Crypt of the Devil Lich*, por el grosor de su trazo) y, si la traducción perdió el
+  arranque en negrita de un párrafo («Lobo monstruoso:», «Área 1-1d – …:»), se le devuelve.
+- Ya no se pegan palabras al cambiar de estilo entre líneas («fromholy smite»).
+
 ## [0.4.2] — 2026-12-13
 Arreglos del segundo informe del tester.
 

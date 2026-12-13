@@ -225,8 +225,18 @@ def _parrafos_del_bloque(bloque: list[dict]) -> list[list[dict]]:
 
 def _html_linea(ln: dict) -> str:
     partes = []
+    previo = None
     for sp in ln["spans"]:
-        texto = html.escape("".join(c["c"] for c in sp["chars"]))
+        crudo = "".join(c["c"] for c in sp["chars"])
+        # BabelDOC deja a veces el espacio entre dos tramos (normal y cursiva) como un hueco, sin
+        # carácter: al recomponer salía «fromholy smite». Un hueco visible entre tramos es un espacio.
+        if previo is not None and crudo and sp["chars"] and previo["chars"]:
+            hueco = sp["chars"][0]["bbox"][0] - previo["chars"][-1]["bbox"][2]
+            if hueco > sp["size"] * 0.15 and not previo["chars"][-1]["c"].isspace() and not crudo[0].isspace():
+                partes.append(" ")
+        if sp["chars"]:
+            previo = sp
+        texto = html.escape(crudo)
         cursiva, negrita = estilo(sp)
         if cursiva and texto.strip():
             texto = f"<i>{texto}</i>"

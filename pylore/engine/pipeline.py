@@ -26,7 +26,7 @@ import pymupdf
 from .. import config, glossary, i18n, pdftools, prompt, system
 from ..i18n import N_, tr
 from ..providers import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, modelo_ligero, obtener_proveedor
-from . import dropcaps, figures, layout, lists, rescue, tables
+from . import dropcaps, figures, fonts, layout, lists, rescue, scanned, tables
 from .llm import ErrorSaturacion, TraduccionCancelada, TraductorRolLLM
 
 log = logging.getLogger(__name__)
@@ -294,35 +294,37 @@ class MotorBabelDOC:
                             "lang": lang_in, "destino": opciones.lang_out, "glosario": opciones.usar_glosario, "ocr": opciones.ocr}, sort_keys=True)
         firma_ruta = cw / "signature.json"
         if firma_ruta.exists() and firma_ruta.read_text(encoding="utf-8") != firma:
-            for f in [*cw.glob("chunk*.pdf"), *cw.glob("dropcaps*"), *cw.glob("tables*"), *cw.glob("figures*")]:
+            for f in [*cw.glob("chunk*.pdf"), *cw.glob("dropcaps*"), *cw.glob("tables*"), *cw.glob("figures*"), *cw.glob("scanned*"),
+                      *cw.glob("fonts_done*")]:
                 f.unlink(missing_ok=True)
         firma_ruta.write_text(firma, encoding="utf-8")
 
         exito = False
         try:
-            # --- OCR (una vez; se reutiliza al reanudar) ---
+            # --- Páginas escaneadas: OCR propio, una vez (se reutiliza al reanudar). BabelDOC nunca
+            # trabaja en su modo OCR: quitaba las negritas de todo el documento y ponía recuadros blancos.
             pdf_a_traducir = pdf
-            usar_ocr = False
-            analisis = pdftools.analizar_escaneo(pdf, paginas)
-            if opciones.ocr == "si" or (analisis.escaneado and opciones.ocr == "auto"):
-                pdf_ocr = cw / "preocr.pdf"
-                if not pdftools.es_pdf_valido(pdf_ocr):
-                    aviso(Progreso(N_("Reconociendo texto (OCR)"), 2, mensaje=N_("La primera vez puede tardar unos minutos.")))
-                    try:
-                        procesadas = pdftools.aplicar_ocr(pdf, pdf_ocr, paginas, parar)
-                    except InterruptedError as exc:
-                        raise Cancelado() from exc
-                    except Exception as exc:  # noqa: BLE001 - modelos sin descargar, memoria, imagen rara…
-                        log.exception("Falló el OCR de %s", pdf.name)
-                        raise ErrorTraduccion(N_("No se pudo reconocer el texto de las páginas escaneadas (OCR). La primera "
-                                                 "vez necesita conexión para descargar sus modelos; los detalles están en el "
-                                                 "registro técnico.")) from exc
-                    if not procesadas and analisis.escaneado:
-                        raise ErrorTraduccion(N_("El PDF parece escaneado y el OCR no ha encontrado texto legible."))
-                pdf_a_traducir, usar_ocr = pdf_ocr, True
-            elif analisis.escaneado:
-                log.warning("PDF escaneado y OCR desactivado: es probable que no se traduzca casi nada.")
-            resultado.ocr_aplicado = usar_ocr
+            escaneadas: list = []
+            info_escaneadas = cw / "scanned.json"
+            if opciones.ocr != "no":
+                cargadas = scanned.cargar(info_escaneadas) if info_escaneadas.exists() else None
+                if cargadas is not None:
+                    escaneadas = cargadas
+                else:
+                    candidatas = scanned.candidatas(pdf, paginas)
+                    if candidatas:
+                        aviso(Progreso(N_("Reconociendo texto (OCR)"), 2, mensaje=N_("La primera vez puede tardar unos minutos.")))
+                        try:
+                            escaneadas = scanned.analizar(pdf, candidatas, pdftools._obtener_motor_ocr(), parar=parar)
+                        except InterruptedError as exc:
+                            raise Cancelado() from exc
+                        except Exception as exc:  # noqa: BLE001 - modelos sin descargar, memoria, imagen rara…
+                            log.exception("Falló el OCR de %s", pdf.name)
+                            raise ErrorTraduccion(N_("No se pudo reconocer el texto de las páginas escaneadas (OCR). La primera "
+                                                     "vez necesita conexión para descargar sus modelos; los detalles están en el "
+                                                     "registro técnico.")) from exc
+                    scanned.guardar(escaneadas, info_escaneadas)
+            resultado.ocr_aplicado = bool(escaneadas)
 
             # --- Capitales decorativas: párrafo normal para BabelDOC; se restauran tras cada tramo ---
             lista_capitales: list[dropcaps.Capital] = []
@@ -357,16 +359,15 @@ class MotorBabelDOC:
             # --- Mapas, portadas e ilustraciones: su texto se queda como en el original ---
             protegidas: dict[int, list] = {}
             pdf_figuras, info_figuras = cw / "figures.pdf", cw / "figures.json"
-            if not usar_ocr:  # con OCR todas las páginas son una imagen: no se protege nada
-                if info_figuras.exists():
-                    protegidas = figures.cargar(info_figuras)
-                else:
-                    try:
-                        protegidas = figures.preparar(pdf_a_traducir, pdf_figuras, paginas)
-                    except Exception:  # noqa: BLE001 - sin este paso se traduce todo, como antes
-                        log.exception("No se pudo preparar el texto de mapas y portadas; se traduce todo.")
-                        protegidas = {}
-                    figures.guardar(protegidas, info_figuras)
+            if info_figuras.exists():
+                protegidas = figures.cargar(info_figuras)
+            else:
+                try:
+                    protegidas = figures.preparar(pdf_a_traducir, pdf_figuras, paginas)
+                except Exception:  # noqa: BLE001 - sin este paso se traduce todo, como antes
+                    log.exception("No se pudo preparar el texto de mapas y portadas; se traduce todo.")
+                    protegidas = {}
+                figures.guardar(protegidas, info_figuras)
             if protegidas and pdftools.es_pdf_valido(pdf_figuras):
                 pdf_a_traducir = pdf_figuras
             else:
@@ -431,7 +432,7 @@ class MotorBabelDOC:
 
                     self._ejecutar_babeldoc(
                         pdf_a_traducir, cw, k, tramo, lang_in, opciones, ajustes, traductor, objeto_glosario,
-                        usar_ocr, analisis.escaneado, aviso_tramo, parar,
+                        aviso_tramo, parar,
                     )
                 hechas_figuras = cw / "figures_done.json"
                 ya_figuras = set(json.loads(hechas_figuras.read_text(encoding="utf-8"))) if hechas_figuras.exists() else set()
@@ -452,12 +453,23 @@ class MotorBabelDOC:
                     lists.separar(mono_k, pdf, tramo)  # «1: … 2: … 3: …» en un párrafo → una por línea
                 except Exception:  # noqa: BLE001
                     log.exception("No se pudieron separar las listas numeradas.")
+                hechas_fuentes = cw / "fonts_done.json"
+                ya_fuentes = set(json.loads(hechas_fuentes.read_text(encoding="utf-8"))) if hechas_fuentes.exists() else set()
+                if k not in ya_fuentes:
+                    try:
+                        # La fuente del original (o la más parecida del equipo) y las negritas de arranque.
+                        fonts.respetar(mono_k, pdf, tramo, cw / "fonts")
+                    except Exception:  # noqa: BLE001 - sin este paso el texto se queda en Noto, como antes
+                        log.exception("No se pudieron aplicar las fuentes del original.")
+                    hechas_fuentes.write_text(json.dumps(sorted(ya_fuentes | {k})), encoding="utf-8")
                 if lista_capitales:
                     self._componer_capitales(mono_k, tramo, lista_capitales, cw, traductor, opciones)
                 if lista_tablas:
                     self._componer_tablas(mono_k, tramo, lista_tablas, cw, traductor, opciones)
                 if not i18n.mismo_idioma(lang_in, opciones.lang_out):
                     self._rescatar(mono_k, pdf, tramo, traductor, opciones, protegidas)
+                if escaneadas:
+                    self._traducir_escaneadas(mono_k, pdf, tramo, escaneadas, cw, traductor, opciones)
                 with pymupdf.open(mono_k) as d:
                     n_mono = d.page_count
                 for i, p in enumerate(tramo[:n_mono]):
@@ -581,6 +593,31 @@ class MotorBabelDOC:
         tables.restaurar(mono_k, por_indice, traducciones)
         hechas_ruta.write_text(json.dumps(sorted(hechas | {t.clave for t in pendientes})), encoding="utf-8")
 
+    def _traducir_escaneadas(self, mono_k: Path, original: Path, tramo: list[int], escaneadas: list, cw: Path,
+                             traductor, opciones) -> None:
+        """Traduce (una petición por tramo) las páginas escaneadas del tramo y las rehace con su fondo.
+        Lo traducido se guarda: al reanudar no se vuelve a pedir."""
+        del_tramo = [p for p in escaneadas if p.numero in tramo]
+        if not del_tramo:
+            return
+        ruta = cw / "scanned_translated.json"
+        traducciones = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
+        faltan = [p for p in del_tramo if not any(p.clave(i) in traducciones for i in range(len(p.parrafos)))]
+        if faltan:
+            respuesta = traductor.traducir_aparte(scanned.prompt_traduccion(faltan, i18n.destino(opciones.lang_out).nombre_en))
+            traducciones |= scanned.leer_traducciones(respuesta, faltan)
+            ruta.write_text(json.dumps(traducciones, ensure_ascii=False), encoding="utf-8")
+        hechas = cw / "scanned_done.json"
+        ya = set(json.loads(hechas.read_text(encoding="utf-8"))) if hechas.exists() else set()
+        pendientes = [p for p in del_tramo if p.numero not in ya]
+        if not pendientes:
+            return
+        try:
+            scanned.sustituir(mono_k, original, {n: i for i, n in enumerate(tramo)}, pendientes, traducciones)
+        except Exception:  # noqa: BLE001 - la página se queda como estaba (la imagen original)
+            log.exception("No se pudieron rehacer las páginas escaneadas.")
+        hechas.write_text(json.dumps(sorted(ya | {p.numero for p in pendientes})), encoding="utf-8")
+
     def _rescatar(self, mono_k: Path, original: Path, tramo: list[int], traductor, opciones,
                   protegidas: dict[int, list] | None = None) -> None:
         """Traduce aparte (una petición) los párrafos que el motor dejó en el idioma original (salvo el
@@ -611,8 +648,6 @@ class MotorBabelDOC:
         ajustes: config.Ajustes,
         traductor: TraductorRolLLM,
         objeto_glosario,
-        usar_ocr: bool,
-        escaneado: bool,
         aviso_tramo: Callable[[str, float, int, int], None],
         parar: threading.Event,
     ) -> None:
@@ -650,8 +685,10 @@ class MotorBabelDOC:
                 auto_extract_glossary=ajustes.extraer_terminologia,
                 save_auto_extracted_glossary=ajustes.extraer_terminologia,
                 term_extraction_translator=traductor,
-                ocr_workaround=usar_ocr,
-                skip_scanned_detection=usar_ocr or escaneado,
+                # Las páginas escaneadas las traduce PyLore aparte (engine/scanned.py): BabelDOC no debe
+                # rendirse ante ellas ni usar su modo OCR (sin negritas y con recuadros blancos).
+                ocr_workaround=False,
+                skip_scanned_detection=True,
             )
 
             error_evento: list[str] = []
@@ -703,6 +740,15 @@ class MotorBabelDOC:
                 raise Cancelado()
             if error_evento:
                 texto = error_evento[0]
+                if "contains no paragraphs" in texto:
+                    # Tramo sin texto (páginas escaneadas o solo ilustraciones): el «traducido» empieza
+                    # siendo una copia de esas páginas; las escaneadas las rehace luego engine/scanned.py.
+                    log.info("Tramo %d sin texto para el motor: se copian sus páginas.", k + 1)
+                    with pymupdf.open(pdf) as original, pymupdf.open() as copia:
+                        for n in paginas:
+                            copia.insert_pdf(original, from_page=n - 1, to_page=n - 1)
+                        copia.save(cw / f"chunk{k:04d}-mono.pdf", garbage=4, deflate=True)
+                    return
                 if "Scanned" in texto:
                     raise ErrorTraduccion(N_("El PDF parece escaneado. Activa el modo OCR y vuelve a intentarlo."), texto)
                 raise ErrorTraduccion(N_("El motor de traducción ha encontrado un error. Los detalles están en el registro."), texto)

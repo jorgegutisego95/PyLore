@@ -1603,35 +1603,43 @@ $("#boton-registro").addEventListener("click", () => api("POST", "/api/abrir-reg
 $("#boton-github").addEventListener("click", () => abrirExterno("https://github.com/jorgegutisego95/PyLore"));
 
 // ---------------------------------------------------------------- actualizaciones
-// Una banda bajo la cabecera cuando hay versión nueva: «Actualizar ahora» la descarga, comprueba su
-// suma y la instala; «Reiniciar PyLore» abre la nueva. Nada de borrar ni de volver a configurar.
-const CLAVE_OCULTA = "pylore-actualizacion-oculta";
+// Flujo: banda «Hay una versión nueva» (Descargar ahora / Más adelante, que la oculta hasta el próximo
+// arranque) → descarga con su progreso en la misma banda → ventana «¿Deseas actualizar ahora?» (Sí /
+// Más tarde). Con «Más tarde» queda descargada y se instala sola al abrir PyLore la próxima vez.
 let sondeoActualizacion = null;
+let actualizacionOculta = false;  // «Más adelante»: solo durante esta sesión
+let preguntadaActualizacion = false;
+const dialogoActualizar = $("#dialogo-actualizar");
 
 function pintarActualizacion(a, manual = false) {
   const banda = $("#banda-actualizacion");
   const nov = a.novedad;
-  const oculta = nov && localStorage.getItem(CLAVE_OCULTA) === nov.version && !manual;
-  const visible = (a.fase === "disponible" && nov && !oculta) || ["descargando", "lista"].includes(a.fase) || (a.fase === "error" && nov && manual);
+  const v = nov ? nov.version : "";
+  const pctDescarga = Math.round((a.progreso || 0) * 100);
+  const visible = (a.fase === "disponible" && nov && (!actualizacionOculta || manual)) || a.fase === "descargando"
+    || (a.fase === "error" && nov && manual);
+  if (manual) actualizacionOculta = false;
   banda.classList.toggle("oculto", !visible);
   $("#actualizacion-barra").classList.toggle("oculto", a.fase !== "descargando");
-  $("#actualizacion-instalar").classList.toggle("oculto", !(["disponible", "error"].includes(a.fase) && nov && nov.instalable && a.tipo !== "fuente"));
-  $("#actualizacion-reiniciar").classList.toggle("oculto", a.fase !== "lista");
+  $("#actualizacion-descargar").classList.toggle("oculto", !(["disponible", "error"].includes(a.fase) && nov && nov.instalable && a.tipo !== "fuente"));
+  $("#actualizacion-luego").classList.toggle("oculto", a.fase === "descargando");
   $("#actualizacion-notas").classList.toggle("oculto", !nov);
-  const pctDescarga = Math.round((a.progreso || 0) * 100);
   $("#actualizacion-barra .barra-relleno").style.width = `${pctDescarga}%`;
   $("#actualizacion-barra").setAttribute("aria-valuenow", pctDescarga);
-  const v = nov ? nov.version : "";
   $("#actualizacion-texto").textContent =
     a.fase === "descargando" ? tx("Descargando PyLore {v}… {p} %", { v, p: pctDescarga })
-      : a.fase === "lista" ? tx("PyLore {v} está instalada. Reinicia para usarla: tus ajustes, glosario y traducciones se conservan.", { v })
-        : a.fase === "error" ? tx(a.mensaje || "")
-          : a.tipo === "fuente" ? tx("Hay una versión nueva de PyLore: {v} (tienes la {actual}). Desde el código fuente, actualiza con git.", { v, actual: a.version_actual })
-            : nov && !nov.instalable ? tx("Hay una versión nueva de PyLore: {v} (tienes la {actual}). Descárgala desde su página.", { v, actual: a.version_actual })
-              : tx("Hay una versión nueva de PyLore: {v} (tienes la {actual}). Se actualiza sin perder nada.", { v, actual: a.version_actual });
+      : a.fase === "error" ? tx(a.mensaje || "")
+        : a.tipo === "fuente" ? tx("Hay una versión nueva de PyLore: {v} (tienes la {actual}). Desde el código fuente, actualiza con git.", { v, actual: a.version_actual })
+          : nov && !nov.instalable ? tx("Hay una versión nueva de PyLore: {v} (tienes la {actual}). Descárgala desde su página.", { v, actual: a.version_actual })
+            : tx("Hay una versión nueva de PyLore: {v} (tienes la {actual}).", { v, actual: a.version_actual });
+  if (a.fase === "descargada" && nov && (!preguntadaActualizacion || manual) && !dialogoActualizar.open) {
+    preguntadaActualizacion = true;
+    $("#actualizar-texto").textContent = tx("La actualización a PyLore {v} se ha descargado. ¿Deseas actualizar ahora?", { v });
+    dialogoActualizar.showModal();
+  }
   clearTimeout(sondeoActualizacion);
   if (["comprobando", "descargando"].includes(a.fase)) {
-    sondeoActualizacion = setTimeout(async () => pintarActualizacion(await api("GET", "/api/actualizacion"), manual), 700);
+    sondeoActualizacion = setTimeout(async () => pintarActualizacion(await api("GET", "/api/actualizacion"), manual), 500);
   } else if (manual && a.fase === "nada") {
     tostada(tx("Tienes la última versión de PyLore ({v}).", { v: a.version_actual }));
   } else if (manual && a.fase === "error" && !nov) {
@@ -1649,20 +1657,30 @@ $("#actualizacion-notas").addEventListener("click", async () => {
   const a = await api("GET", "/api/actualizacion");
   if (a.novedad) abrirExterno(a.novedad.pagina);
 });
-$("#actualizacion-instalar").addEventListener("click", async () => {
-  try { pintarActualizacion(await api("POST", "/api/actualizacion/instalar"), true); }
+$("#actualizacion-descargar").addEventListener("click", async () => {
+  try { pintarActualizacion(await api("POST", "/api/actualizacion/descargar")); }
   catch (e) { avisar(e.message, "error"); }
 });
-$("#actualizacion-reiniciar").addEventListener("click", async () => {
-  const activos = (estadoApp.instantanea.trabajos || []).filter((x) => [...ACTIVOS, "en_cola"].includes(x.estado)).length;
-  if (activos && !confirm(t("Hay traducciones en marcha. Se reanudarán donde se quedaron en la versión nueva. ¿Reiniciar ahora?"))) return;
-  try { await api("POST", "/api/actualizacion/reiniciar"); tostada(t("Reiniciando PyLore…"), "info"); }
-  catch (e) { avisar(e.message, "error"); }
-});
-$("#actualizacion-cerrar").addEventListener("click", async () => {
-  const a = await api("GET", "/api/actualizacion");
-  if (a.novedad) localStorage.setItem(CLAVE_OCULTA, a.novedad.version);
+$("#actualizacion-luego").addEventListener("click", () => {
+  actualizacionOculta = true;
   $("#banda-actualizacion").classList.add("oculto");
+});
+$("#actualizar-luego").addEventListener("click", () => {
+  dialogoActualizar.close();
+  tostada(t("La actualización se instalará la próxima vez que abras PyLore."), "info");
+});
+$("#actualizar-si").addEventListener("click", async () => {
+  const activos = (estadoApp.instantanea.trabajos || []).filter((x) => [...ACTIVOS, "en_cola"].includes(x.estado)).length;
+  if (activos && !confirm(t("Hay traducciones en marcha. Se reanudarán donde se quedaron en la versión nueva. ¿Actualizar ahora?"))) return;
+  $("#actualizar-si").disabled = true;
+  try {
+    await api("POST", "/api/actualizacion/aplicar");
+    $("#actualizar-texto").textContent = t("PyLore se está actualizando, se abrirá en cuanto acabe la actualización.");
+    $(".acciones", dialogoActualizar).classList.add("oculto");
+  } catch (e) {
+    $("#actualizar-si").disabled = false;
+    avisar(e.message, "error");
+  }
 });
 setTimeout(() => buscarActualizacion(false), 3000);  // sin estorbar el arranque
 $("#boton-apagar").addEventListener("click", async () => {
