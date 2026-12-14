@@ -7,7 +7,7 @@
   <a href="https://github.com/jorgegutisego95/PyLore/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/jorgegutisego95/PyLore?label=versi%C3%B3n"></a>
   <a href="LICENSE"><img alt="Licencia AGPL-3.0" src="https://img.shields.io/badge/licencia-AGPL--3.0-blue"></a>
   <img alt="Python 3.11–3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB">
-  <img alt="Windows y Linux" src="https://img.shields.io/badge/plataformas-Windows%20%7C%20Linux-555">
+  <img alt="Windows, Linux y macOS" src="https://img.shields.io/badge/plataformas-Windows%20%7C%20Linux%20%7C%20macOS-555">
 </p>
 
 <p align="center">
@@ -97,12 +97,18 @@
 2. Dale permiso de ejecución (*Propiedades → Permisos → Permitir ejecutar*, o `chmod +x PyLore-*.AppImage`).
 3. Haz doble clic.
 
+### macOS (Apple Silicon, macOS 14 o posterior)
+1. Descarga `PyLore-x.y.z-macOS-arm64.zip` de la [última versión](https://github.com/jorgegutisego95/PyLore/releases/latest) y ábrelo: aparece `PyLore.app`.
+2. Arrastra `PyLore.app` a *Aplicaciones*.
+3. La primera vez, macOS la bloquea porque no está firmada con una cuenta de desarrollador de pago de Apple: ábrela una vez y después ve a *Ajustes del Sistema → Privacidad y seguridad* y pulsa **Abrir igualmente**. A partir de ahí se abre con normalidad.
+
 > La primera vez, PyLore descarga sus modelos de maquetación y fuentes (~300 MB). Las siguientes veces arranca en unos segundos.
 
 ### Actualizar
 Cada vez que abres PyLore y hay una versión nueva, aparece un aviso arriba con **Descargar ahora** y **Más adelante** (que lo oculta hasta la próxima vez; puedes desactivar el aviso en **Ajustes** o buscar tú en **Ayuda → Buscar actualizaciones**). La descarga muestra su progreso en esa misma banda y se comprueba con la suma SHA-256 publicada en GitHub. Al terminar, PyLore pregunta **¿Deseas actualizar ahora?**: con **Sí** se cierra, se instala y se vuelve a abrir; con **Más tarde**, se instala sola la próxima vez que abras PyLore. No hay que borrar nada ni volver a configurar: tus ajustes, claves, glosario, historial y traducciones se conservan.
 
 - **Linux:** la AppImage nueva sustituye a la anterior con el mismo nombre (los accesos directos siguen valiendo). La carpeta de la AppImage tiene que permitir escribir.
+- **macOS:** al cerrarse PyLore, la `PyLore.app` nueva ocupa el lugar de la anterior y se abre. La carpeta donde está (normalmente *Aplicaciones*) tiene que permitir escribir a tu usuario.
 - **Windows:** se abre una ventana de consola («PyLore se está actualizando, se abrirá en cuanto acabe la actualización») que espera a que PyLore se cierre, copia la versión nueva encima de la carpeta del programa (sin tocar los datos del modo portátil) y vuelve a abrirlo. Si la carpeta no permite escribir (por ejemplo, dentro de *Archivos de programa*), PyLore te lleva a la página de descarga.
 - **Desde el código fuente:** avisa, pero se actualiza con `git pull`.
 

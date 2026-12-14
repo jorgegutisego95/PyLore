@@ -37,6 +37,23 @@ def test_zip_portatil(tmp_path):
 
 
 
+def test_zip_de_macos_se_firma_y_se_comprime_con_ditto(tmp_path, monkeypatch):
+    """PyLore.app se firma «ad hoc» (sin eso no abre en Apple Silicon) y se comprime con `ditto`, que
+    conserva los enlaces simbólicos de los frameworks de Qt. El nombre es el que busca el actualizador."""
+    from pylore import updater
+
+    compilar = _compilar()
+    ordenes = []
+    monkeypatch.setattr(compilar, "ejecutar", lambda orden, **k: ordenes.append(orden))
+    monkeypatch.setattr(compilar, "ES_MAC", True)
+    monkeypatch.setattr(compilar, "DIST", tmp_path)
+    final = compilar.empaquetar("0.6.0")
+    app = str(tmp_path / "PyLore.app")
+    assert ordenes == [["codesign", "--force", "--deep", "--sign", "-", app],
+                       ["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, str(final)]]
+    assert updater.patron_archivo("macos").match(final.name)
+
+
 # ─── limpiar ───────────────────────────────────────────────────────────────────────────────────
 
 RUTA = Path(__file__).resolve().parent.parent / "packaging" / "clean.py"

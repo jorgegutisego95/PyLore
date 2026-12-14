@@ -30,7 +30,8 @@ pylore/
 │                         su página del PDF bilingüe
 ├── updater.py            Actualizar desde la app: comprueba GitHub, descarga y verifica el SHA-256
 │                         (queda pendiente en data/update/), e instala al aceptar o al arrancar (AppImage en
-│                         Linux; en Windows, consola con un script que espera, copia con robocopy y reabre)
+│                         Linux; en Windows, consola con un script que espera, copia con robocopy y reabre;
+│                         en macOS, un script que cambia PyLore.app al cerrarse y la abre)
 ├── glossary.py, prompt.py  Glosario (por idioma de destino), términos del manual y reglas de traducción
 ├── i18n.py               Idiomas de destino y de la interfaz: tr() / N_() sobre resources/i18n/en.json
 ├── usage.py              Consumo por día y modelo, límite diario aprendido y previsión
@@ -38,7 +39,7 @@ pylore/
 ├── logs.py               Registro sin secretos
 └── resources/            Glosario de ejemplo, icono y catálogo de traducciones
 
-packaging/                Compilación (build.py, pylore.spec, appimage.sh), limpieza (clean.py),
+packaging/                Compilación (build.py, pylore.spec, appimage.sh; PyLore.app en macOS), limpieza (clean.py),
                           iconos (icons.py) y catálogo de textos (i18n_tool.py)
 tests/                    Pruebas (pytest) y regression/ con el PDF de regresión
 pylore.sh, pylore.bat     Lanzadores: abrir (sin argumentos), build y clean

@@ -5,6 +5,12 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+### macOS
+- **Versión para Mac con Apple Silicon** (macOS 14 o posterior): `PyLore-x.y.z-macOS-arm64.zip`
+  con `PyLore.app`. Se compila y se prueba en GitHub igual que las de Windows y Linux, y se actualiza
+  desde la propia aplicación. No está firmada con una cuenta de pago de Apple: la primera vez hay que
+  abrirla desde *Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente*.
+
 ### Maquetación
 - **Índices:** cuando los números de página no acababan exactamente en el mismo punto («…4»,
   «…11», «…102»), el índice se partía: la mitad de las entradas salía sin puntos guía, con letra más

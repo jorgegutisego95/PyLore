@@ -402,3 +402,112 @@ def test_redirecciones_solo_dentro_de_github():
 def test_zip_sin_internal_no_vale(tmp_path):
     with pytest.raises(A.ErrorActualizacion):
         A.extraer_zip(_zip(tmp_path, {"PyLore/PyLore.exe": b"exe"}), tmp_path / "n")
+
+
+# ─── macOS ────────────────────────────────────────────────────────────────────────────────────
+def test_tipo_de_instalacion_macos(monkeypatch, tmp_path):
+    """Dentro de «PyLore.app» es «macos»; un ejecutable suelto en macOS no se actualiza solo."""
+    monkeypatch.setattr(A.system, "esta_empaquetado", lambda: True)
+    monkeypatch.setattr(A.sys, "platform", "darwin")
+    ejecutable = tmp_path / "Aplicaciones" / "PyLore.app" / "Contents" / "MacOS" / "PyLore"
+    ejecutable.parent.mkdir(parents=True)
+    ejecutable.write_bytes(b"")
+    monkeypatch.setattr(A.sys, "executable", str(ejecutable))
+    assert A.tipo_instalacion() == "macos" and A.app_macos() == (tmp_path / "Aplicaciones" / "PyLore.app").resolve()
+    monkeypatch.setattr(A.sys, "executable", str(tmp_path / "PyLore"))
+    assert A.tipo_instalacion() == "fuente" and A.app_macos() is None
+    assert A.patron_archivo("macos").match("PyLore-0.6.0-macOS-arm64.zip")
+    assert not A.patron_archivo("macos").match("PyLore-0.6.0-Windows-x64.zip")
+
+
+def _ditto_falso(monkeypatch):
+    """`ditto` solo existe en macOS: aquí descomprime zipfile (lo que se comprueba es lo de alrededor)."""
+    def run(args, **_k):
+        assert args[:3] == ["/usr/bin/ditto", "-x", "-k"]
+        with zipfile.ZipFile(args[3]) as z:
+            z.extractall(args[4])
+    monkeypatch.setattr(A.subprocess, "run", run)
+
+
+def test_extraer_app(tmp_path, monkeypatch):
+    _ditto_falso(monkeypatch)
+    buena = _zip(tmp_path, {"PyLore.app/Contents/MacOS/PyLore": b"exe", "PyLore.app/Contents/Info.plist": b"plist"})
+    assert A.extraer_app(buena, tmp_path / "new") == tmp_path / "new" / "PyLore.app"
+    for miembros in ({"../fuera/PyLore.app/Contents/MacOS/PyLore": b"x"}, {"Otra.app/Contents/MacOS/Otra": b"x"}):
+        (tmp_path / "PyLore-1.0.0-Windows-x64.zip").unlink()
+        with pytest.raises(A.ErrorActualizacion):
+            A.extraer_app(_zip(tmp_path, miembros), tmp_path / "new")
+
+
+def test_lanzar_macos(tmp_path, monkeypatch):
+    _ditto_falso(monkeypatch)
+    app = tmp_path / "Aplicaciones" / "PyLore.app"
+    app.mkdir(parents=True)
+    trabajo = tmp_path / "update"
+    trabajo.mkdir()
+    zip_ruta = _zip(trabajo, {"PyLore.app/Contents/MacOS/PyLore": b"exe"})
+    A.guardar_pendiente(trabajo, "9.0.0", zip_ruta)
+    lanzados = []
+    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **k: lanzados.append((args, k)))
+    monkeypatch.setenv("_PYI_APPLICATION_HOME_DIR", "/viejo")
+    script = A.lanzar_macos(zip_ruta, app, trabajo, 99, "9.0.0")
+    assert script.read_text(encoding="utf-8") == A.SCRIPT_MACOS
+    assert not zip_ruta.exists() and not (trabajo / A.PENDIENTE).exists()
+    (args, k), = lanzados
+    assert args == ["/bin/sh", str(script), "99", str(trabajo / "new" / "PyLore.app"), str(app), str(trabajo / "install.log")]
+    assert k["start_new_session"] and "_PYI_APPLICATION_HOME_DIR" not in k["env"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="el script de macOS es de sh")
+@pytest.mark.parametrize("nueva_existe", [True, False])
+def test_script_macos_cambia_la_app_o_deja_la_vieja(tmp_path, nueva_existe):
+    """El script de verdad (con sh): espera a que se cierre PyLore, pone la app nueva en su sitio y, si
+    no puede, deja la vieja tal cual. `open` y `xattr` solo existen en macOS: aquí fallan sin más."""
+    import subprocess
+
+    proceso = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+    proceso.wait()  # un PID que ya ha terminado
+    app = tmp_path / "PyLore.app"
+    (app / "Contents").mkdir(parents=True)
+    (app / "Contents" / "version").write_text("vieja")
+    nueva = tmp_path / "new" / "PyLore.app"
+    if nueva_existe:
+        (nueva / "Contents").mkdir(parents=True)
+        (nueva / "Contents" / "version").write_text("nueva")
+    script = tmp_path / "install.sh"
+    script.write_text(A.SCRIPT_MACOS, encoding="utf-8")
+    registro = tmp_path / "install.log"
+    subprocess.run(["/bin/sh", str(script), str(proceso.pid), str(nueva), str(app), str(registro)], timeout=30, check=False)
+    texto = registro.read_text(encoding="utf-8")
+    assert (app / "Contents" / "version").read_text() == ("nueva" if nueva_existe else "vieja")
+    assert not (tmp_path / "PyLore.app.anterior").exists()
+    assert ("Actualización instalada." in texto) == nueva_existe and ("No se pudo" in texto) != nueva_existe
+
+
+def _zip_con_enlace(tmp_path, nombre: str, objetivo: str, extra: dict[str, bytes] | None = None) -> Path:
+    import stat
+
+    ruta = tmp_path / "PyLore-9.0.0-macOS-arm64.zip"
+    ruta.unlink(missing_ok=True)
+    with zipfile.ZipFile(ruta, "w") as z:
+        z.writestr("PyLore.app/Contents/MacOS/PyLore", b"exe")
+        info = zipfile.ZipInfo(nombre)
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        z.writestr(info, objetivo)
+        for n, datos in (extra or {}).items():
+            z.writestr(n, datos)
+    return ruta
+
+
+def test_extraer_app_rechaza_enlaces_que_salen_de_la_app(tmp_path, monkeypatch):
+    """Revisión de seguridad: un enlace simbólico del zip no puede apuntar fuera de PyLore.app ni llevar
+    archivos «dentro» (ditto podría escribir a través de él). Los de Qt («Versions/Current → A») sí valen."""
+    _ditto_falso(monkeypatch)
+    qt = "PyLore.app/Contents/Frameworks/QtCore.framework/Versions/Current"
+    assert A.extraer_app(_zip_con_enlace(tmp_path, qt, "A"), tmp_path / "new").name == "PyLore.app"
+    malos = [("PyLore.app/Contents/Resources/x", "/Users/alguien", None),
+             ("PyLore.app/Contents/Resources/x", "../../../../fuera", None),
+             ("PyLore.app/Contents/Resources/x", "../MacOS", {"PyLore.app/Contents/Resources/x/.zshrc": b"x"})]
+    for nombre, objetivo, extra in malos:
+        with pytest.raises(A.ErrorActualizacion):
+            A.extraer_app(_zip_con_enlace(tmp_path, nombre, objetivo, extra), tmp_path / "new")

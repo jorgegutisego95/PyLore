@@ -6,8 +6,8 @@ portátil, en carpetas que el actualizador no toca), así que actualizar es solo
 1. **Comprobar** (`comprobar`): pregunta a GitHub por la última versión publicada. A quien usa
    una versión estable solo se le ofrecen versiones estables; a quien usa una beta, también betas. No se
    envía ningún dato personal: solo la petición pública a la API de GitHub.
-2. **Descargar** (`descargar`): el archivo de este sistema (`…-Windows-x64.zip` o `…-x86_64.AppImage`)
-   y `SHA256SUMS.txt`, de la misma versión. Si la suma no coincide, no se instala nada.
+2. **Descargar** (`descargar`): el archivo de este sistema (`…-Windows-x64.zip`, `…-x86_64.AppImage`
+   o `…-macOS-arm64.zip`) y `SHA256SUMS.txt`, de la misma versión. Si la suma no coincide, no se instala nada.
 3. **Instalar**:
    - Linux (`instalar_appimage`): la AppImage nueva sustituye a la que está abierta, con el mismo
      nombre (los accesos directos siguen valiendo). Linux permite cambiar el archivo de un programa
@@ -16,6 +16,8 @@ portátil, en carpetas que el actualizador no toca), así que actualizar es solo
      se descomprime la versión nueva aparte y un script, en una consola visible, espera a que PyLore
      se cierre, copia los archivos nuevos encima (sin borrar nada fuera de `_internal`, la carpeta
      propia del programa) y vuelve a abrirlo.
+   - macOS (`lanzar_macos`): se descomprime `PyLore.app` aparte (con `ditto`) y un script espera a
+     que PyLore se cierre, cambia la aplicación vieja por la nueva (si falla, deja la vieja) y la abre.
 4. La descarga queda **pendiente** hasta que se acepta («Sí») o, con «Más tarde», hasta el
    siguiente arranque (`instalar_al_arrancar`).
 
@@ -31,6 +33,7 @@ import os
 import re
 import shutil
 import ssl
+import stat
 import subprocess
 import sys
 import threading
@@ -82,12 +85,23 @@ def es_mas_nueva(candidata: str, actual: str) -> bool:
 
 
 # ─── Plataforma ───────────────────────────────────────────────────────────────────────────────
+def app_macos() -> Path | None:
+    """La aplicación «PyLore.app» en la que se está ejecutando (…/PyLore.app/Contents/MacOS/PyLore), o None."""
+    ejecutable = Path(sys.executable).resolve()
+    contenidos = ejecutable.parent.parent
+    if ejecutable.parent.name == "MacOS" and contenidos.name == "Contents" and contenidos.parent.suffix == ".app":
+        return contenidos.parent
+    return None
+
+
 def tipo_instalacion() -> str:
-    """«appimage» (Linux empaquetado), «windows» (zip portátil) o «fuente» (sin empaquetar)."""
+    """«appimage» (Linux empaquetado), «windows» (zip portátil), «macos» (PyLore.app) o «fuente» (sin empaquetar)."""
     if not system.esta_empaquetado():
         return "fuente"
     if sys.platform.startswith("win"):
         return "windows"
+    if sys.platform == "darwin":
+        return "macos" if app_macos() is not None else "fuente"
     if os.environ.get("APPIMAGE"):
         return "appimage"
     return "fuente"
@@ -95,7 +109,8 @@ def tipo_instalacion() -> str:
 
 def patron_archivo(tipo: str) -> re.Pattern | None:
     return {"windows": re.compile(r"^PyLore-.+-Windows-x64\.zip$"),
-            "appimage": re.compile(r"^PyLore-.+-x86_64\.AppImage$")}.get(tipo)
+            "appimage": re.compile(r"^PyLore-.+-x86_64\.AppImage$"),
+            "macos": re.compile(r"^PyLore-.+-macOS-arm64\.zip$")}.get(tipo)
 
 
 # ─── Red ──────────────────────────────────────────────────────────────────────────────────────
@@ -438,6 +453,88 @@ def lanzar_appimage(nueva: Path, actual: Path, pid: int) -> Path:
     return instalada
 
 
+def extraer_app(zip_ruta: Path, destino: Path) -> Path:
+    """Descomprime el zip de macOS (con «PyLore.app» dentro) y devuelve la aplicación. Se usa `ditto`,
+    la herramienta de Apple: conserva los enlaces simbólicos de los frameworks de Qt, que `zipfile`
+    convertiría en copias rotas. Rechaza rutas que salgan de `destino` y enlaces que apunten fuera de
+    la aplicación (o con algo dentro), que `ditto` podría seguir al descomprimir."""
+    shutil.rmtree(destino, ignore_errors=True)
+    destino.mkdir(parents=True)
+    base = destino.resolve()
+    app = base / "PyLore.app"
+
+    def dentro(ruta: Path, raiz: Path) -> bool:
+        return ruta == raiz or raiz in ruta.parents
+
+    with zipfile.ZipFile(zip_ruta) as z:
+        enlaces = []
+        for info in z.infolist():
+            if not dentro((base / info.filename).resolve(), base):
+                raise ErrorActualizacion(N_("El archivo descargado no es válido."))
+            if stat.S_ISLNK(info.external_attr >> 16):
+                objetivo = z.read(info).decode("utf-8", "replace")
+                final = Path(os.path.normpath(base / info.filename.rstrip("/") / ".." / objetivo))
+                if os.path.isabs(objetivo) or not dentro(final, app):
+                    raise ErrorActualizacion(N_("El archivo descargado no es válido."))
+                enlaces.append(info.filename.rstrip("/") + "/")
+        if any(info.filename.startswith(e) for e in enlaces for info in z.infolist()):
+            raise ErrorActualizacion(N_("El archivo descargado no es válido."))
+    subprocess.run(["/usr/bin/ditto", "-x", "-k", str(zip_ruta), str(destino)], check=True,  # noqa: S603
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ejecutable = app / "Contents" / "MacOS" / "PyLore"
+    if any(r.is_symlink() for r in (app, app / "Contents", ejecutable.parent, ejecutable)) or not ejecutable.is_file():
+        raise ErrorActualizacion(N_("El archivo descargado no es válido."))
+    return destino / "PyLore.app"
+
+
+# Argumentos: $1 PID de PyLore, $2 PyLore.app nueva, $3 PyLore.app instalada, $4 registro. Espera a que
+# PyLore se cierre (si no se cierra, no toca nada), cambia la aplicación vieja por la nueva (si falla,
+# deja la vieja como estaba) y abre la que quede.
+SCRIPT_MACOS = """#!/bin/sh
+exec >>"$4" 2>&1
+echo "PyLore se está actualizando; se abrirá en cuanto acabe la actualización."
+i=0
+while /bin/kill -0 "$1" 2>/dev/null; do
+  i=$((i+1))
+  if [ $i -gt 240 ]; then echo "PyLore no se cerró: no se instala la actualización."; exit 1; fi
+  /bin/sleep 0.5
+done
+viejo="$3.anterior"
+/bin/rm -rf "$viejo"
+if /bin/mv "$3" "$viejo"; then
+  if /bin/mv "$2" "$3"; then
+    /bin/rm -rf "$viejo"
+    /usr/bin/xattr -dr com.apple.quarantine "$3" 2>/dev/null
+    echo "Actualización instalada."
+  else
+    /bin/rm -rf "$3"
+    /bin/mv "$viejo" "$3"
+    echo "No se pudo copiar la versión nueva: se deja la anterior."
+  fi
+else
+  echo "No se pudo apartar la versión instalada: se deja como estaba."
+fi
+/usr/bin/open "$3"
+"""
+
+
+def lanzar_macos(zip_ruta: Path, app: Path, trabajo: Path, pid: int, version: str) -> Path:
+    """Descomprime la versión nueva y deja lanzado el script que la pone en lugar de `app` en cuanto el
+    proceso `pid` se cierre. Devuelve la ruta del script."""
+    if not se_puede_escribir(app.parent):
+        raise ErrorActualizacion(N_("No se puede escribir en la carpeta del programa: descarga la versión nueva desde su página."))
+    nueva = extraer_app(zip_ruta, trabajo / "new")
+    script = trabajo / "install.sh"
+    script.write_text(SCRIPT_MACOS, encoding="utf-8")
+    (trabajo / PENDIENTE).unlink(missing_ok=True)  # si algo falla, no se reintenta en cada arranque
+    zip_ruta.unlink(missing_ok=True)
+    subprocess.Popen(["/bin/sh", str(script), str(pid), str(nueva), str(app), str(trabajo / "install.log")],  # noqa: S603
+                     start_new_session=True, env=entorno_limpio(), close_fds=True, cwd="/",
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log.info("Actualización a %s: script lanzado (%s).", version, script)
+    return script
+
+
 def aplicar_pendiente(tipo: str, carpeta: Path, pid: int | None = None) -> bool:
     """Instala la actualización pendiente (si es más nueva que esta versión): deja lanzado lo que
     abrirá la versión nueva en cuanto este proceso se cierre. True si quien llama debe cerrar PyLore."""
@@ -447,6 +544,8 @@ def aplicar_pendiente(tipo: str, carpeta: Path, pid: int | None = None) -> bool:
     pid = pid or os.getpid()
     if tipo == "windows":
         lanzar_windows(pendiente["archivo"], system.carpeta_app(), carpeta, pid, pendiente["version"])
+    elif tipo == "macos" and app_macos() is not None:
+        lanzar_macos(pendiente["archivo"], app_macos(), carpeta, pid, pendiente["version"])
     elif tipo == "appimage" and os.environ.get("APPIMAGE"):
         lanzar_appimage(pendiente["archivo"], Path(os.environ["APPIMAGE"]), pid)
         (carpeta / PENDIENTE).unlink(missing_ok=True)

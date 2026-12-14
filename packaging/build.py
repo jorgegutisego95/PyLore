@@ -7,6 +7,7 @@
 
 Linux   → dist/PyLore-<versión>-x86_64.AppImage   (con packaging/appimage.sh)
 Windows → dist/PyLore-<versión>-Windows-x64.zip  (portátil: se descomprime y se abre PyLore.exe)
+macOS   → dist/PyLore-<versión>-macOS-arm64.zip   (PyLore.app, para Mac con Apple Silicon)
 
 Se borran build/, dist/ y las cachés de Python y de las herramientas de prueba. Se conservan las
 descargas que se reutilizan (packaging/herramientas y packaging/linux-lib). Lo usa también
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -28,6 +30,8 @@ RAIZ = Path(__file__).resolve().parents[1]
 DIST = RAIZ / "dist"
 BUILD = RAIZ / "build"
 ES_WINDOWS = sys.platform.startswith("win")
+ES_MAC = sys.platform == "darwin"
+ES_LINUX = sys.platform.startswith("linux")
 CACHES = (".pytest_cache", ".ruff_cache", ".mypy_cache")
 
 
@@ -108,7 +112,9 @@ def modelos_ocr() -> None:
 
 
 def pyinstaller() -> None:
-    if not ES_WINDOWS:
+    if ES_MAC and platform.machine() != "arm64":
+        raise SystemExit("ERROR: la versión de macOS se compila en un Mac con Apple Silicon (arm64).")
+    if ES_LINUX:
         obtener_libxcb_cursor()
     modelos_ocr()
     paso("Compilando con PyInstaller")
@@ -116,8 +122,10 @@ def pyinstaller() -> None:
               "--distpath", str(DIST), "--workpath", str(BUILD / "pyinstaller"), "packaging/pylore.spec"])
     if not list((DIST / "PyLore").rglob("rapidocr/models/*.onnx")):
         raise SystemExit("ERROR: los modelos del OCR no han entrado en el paquete: el OCR no funcionaría.")
-    if not ES_WINDOWS and not list((DIST / "PyLore").rglob("libxcb-cursor.so.0")):
+    if ES_LINUX and not list((DIST / "PyLore").rglob("libxcb-cursor.so.0")):
         raise SystemExit("ERROR: libxcb-cursor.so.0 no ha entrado en el paquete: la ventana no abriría.")
+    if ES_MAC and not (DIST / "PyLore.app" / "Contents" / "MacOS" / "PyLore").is_file():
+        raise SystemExit("ERROR: no se ha generado dist/PyLore.app.")
 
 
 def comprimir_portatil(carpeta: Path, destino: Path) -> Path:
@@ -128,7 +136,20 @@ def comprimir_portatil(carpeta: Path, destino: Path) -> Path:
     return Path(archivo)
 
 
+def comprimir_app(app: Path, destino: Path) -> Path:
+    """Zip con «PyLore.app» dentro. Con `ditto` (la herramienta de Apple), que conserva los enlaces
+    simbólicos y los permisos de los frameworks de Qt; antes se firma de forma local («ad hoc»), que
+    es lo mínimo para que un Mac con Apple Silicon la abra."""
+    destino.unlink(missing_ok=True)
+    ejecutar(["codesign", "--force", "--deep", "--sign", "-", str(app)])
+    ejecutar(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app), str(destino)])
+    return destino
+
+
 def empaquetar(v: str) -> Path:
+    if ES_MAC:
+        paso("Creando el zip de macOS (PyLore.app)")
+        return comprimir_app(DIST / "PyLore.app", DIST / f"PyLore-{v}-macOS-arm64.zip")
     if ES_WINDOWS:
         paso("Creando el zip portátil de Windows")
         return comprimir_portatil(DIST / "PyLore", DIST / f"PyLore-{v}-Windows-x64.zip")
@@ -167,6 +188,7 @@ def main() -> int:
     if not args.conservar:
         paso("Borrando archivos intermedios")
         borrar(DIST / "PyLore")
+        borrar(DIST / "PyLore.app")
         borrar(BUILD)
     minutos = (time.monotonic() - inicio) / 60
     print(f"\nListo en {minutos:.1f} min: {final} ({final.stat().st_size / 1024**2:,.0f} MB)".replace(",", "."))

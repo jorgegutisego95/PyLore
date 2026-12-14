@@ -12,3 +12,8 @@ No abras una incidencia pública. Usa el aviso privado de seguridad de GitHub:
   usuario si no hay llavero). Nunca se devuelven a la interfaz ni se escriben en el registro: el
   registro las sustituye por «clave oculta».
 - Los enlaces externos solo se abren si están en una lista cerrada (páginas oficiales de claves).
+- Actualizaciones: solo se descargan de las versiones publicadas en GitHub de este repositorio y solo
+  se instala el archivo cuya suma SHA-256 coincide con `SHA256SUMS.txt` de la misma versión. La
+  confianza descansa en esa publicación: la versión de macOS va firmada solo de forma local («ad
+  hoc»), que no acredita quién la compiló. Al descomprimirla se rechazan rutas y enlaces simbólicos
+  que salgan de `PyLore.app`.

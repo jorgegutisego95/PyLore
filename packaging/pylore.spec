@@ -1,11 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
-# Receta de PyInstaller para PyLore (Windows y Linux).
+# Receta de PyInstaller para PyLore (Windows, Linux y macOS).
 #
 #     pyinstaller --noconfirm --clean packaging/pylore.spec
 #
 # Genera dist/PyLore/ (modo carpeta: arranca más rápido que un único ejecutable y es más robusto
 # con las bibliotecas nativas de Qt WebEngine, ONNX y BabelDOC). PyInstaller no compila de forma
-# cruzada: el .exe se genera en Windows y el binario de Linux en Linux (ver .github/workflows).
+# cruzada: el .exe se genera en Windows, el binario de Linux en Linux y PyLore.app en un Mac con
+# Apple Silicon (ver .github/workflows).
+import re
 import sys
 from pathlib import Path
 
@@ -14,6 +16,8 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metada
 RAIZ = Path(SPECPATH).parent  # noqa: F821 - SPECPATH lo define PyInstaller
 EMPAQUETADO = RAIZ / "packaging"
 ES_WINDOWS = sys.platform.startswith("win")
+ES_MAC = sys.platform == "darwin"
+VERSION = re.search(r'__version__ = "([^"]+)"', (RAIZ / "pylore" / "__init__.py").read_text(encoding="utf-8")).group(1)
 
 datas = [
     (str(RAIZ / "pylore" / "web" / "static"), "pylore/web/static"),
@@ -34,7 +38,7 @@ for paquete in ("babeldoc", "rapidocr", "tiktoken", "tiktoken_ext", "onnxruntime
     binaries += b
     hiddenimports += h
 
-if not ES_WINDOWS:
+if sys.platform.startswith("linux"):
     # Qt 6 necesita libxcb-cursor, que muchas distribuciones no traen instalada.
     for lib in (EMPAQUETADO / "linux-lib").glob("*.so*"):
         binaries.append((str(lib), "PyQt6/Qt6/lib"))
@@ -56,7 +60,27 @@ exe = EXE(  # noqa: F821
     exclude_binaries=True,
     name="PyLore",
     console=False,  # sin ventana de terminal; los mensajes van a pylore.log
-    icon=str(EMPAQUETADO / "icon.ico"),
+    icon=str(EMPAQUETADO / ("icon.icns" if ES_MAC else "icon.ico")),
     version=str(EMPAQUETADO / "version_windows.txt") if ES_WINDOWS and (EMPAQUETADO / "version_windows.txt").exists() else None,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="PyLore")  # noqa: F821
+
+if ES_MAC:
+    # dist/PyLore.app: la aplicación de macOS (la carpeta dist/PyLore queda como paso intermedio).
+    app = BUNDLE(  # noqa: F821
+        coll,
+        name="PyLore.app",
+        icon=str(EMPAQUETADO / "icon.icns"),
+        bundle_identifier="io.github.jorgegutisego95.pylore",
+        version=VERSION,
+        info_plist={
+            "CFBundleName": "PyLore",
+            "CFBundleDisplayName": "PyLore",
+            "CFBundleShortVersionString": VERSION,
+            "CFBundleVersion": VERSION,
+            "LSMinimumSystemVersion": "14.0",  # Qt WebEngine (PyQt6) solo se publica para macOS 14 o posterior
+            "LSApplicationCategoryType": "public.app-category.productivity",
+            "NSHighResolutionCapable": True,
+            "NSRequiresAquaSystemAppearance": False,  # modo oscuro del sistema
+        },
+    )
