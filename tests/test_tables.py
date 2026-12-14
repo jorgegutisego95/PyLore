@@ -191,6 +191,68 @@ def test_indice_se_traduce_por_entradas_con_puntos_y_numero(tmp_path):
     assert all(t.startswith("Capítulo") and "..." in t and t.rstrip().endswith(n) for t, (_, n) in zip(textos, entradas, strict=True))
 
 
+def _indice_espaciado(ruta, desplazamientos):
+    """Índice como el de Crypt of the Devil Lich: puntos espaciados («. . .») y números que no acaban
+    exactamente en el mismo punto («…4», «…11», «…102»)."""
+    doc = pymupdf.open()
+    p = doc.new_page(width=360, height=420)
+    entradas = [(f"Chapter {i}: Level {i}", str(n)) for i, n in enumerate((4, 4, 11, 12, 37, 52, 70, 83, 97, 102), 1)]
+    for i, ((titulo, n), dx) in enumerate(zip(entradas, desplazamientos, strict=True)):
+        texto = titulo + " . . . ."
+        while pymupdf.get_text_length(f"{texto} . {n}", fontname="tiro", fontsize=10) < 280:
+            texto += " ."
+        x = 330 + dx - pymupdf.get_text_length(f"{texto}{n}", fontname="tiro", fontsize=10)
+        p.insert_text((x, 40 + i * 32), f"{texto}{n}", fontname="tiro", fontsize=10)
+    doc.save(ruta)
+    return entradas
+
+
+def test_indice_con_bordes_desiguales_no_se_parte(tmp_path):
+    """Crypt, pág. 4: los números acaban hasta 4 puntos más a un lado o a otro. Antes se ordenaban por
+    el borde derecho y el índice se partía: la mitad de las entradas se quedaba sin puntos guía, más
+    pequeña y con restos del original."""
+    entradas = _indice_espaciado(tmp_path / "i.pdf", [0, 0, 0.9, 0, 0.7, 0, -0.5, -0.1, -2.2, -3.0])
+    ts = tm.preparar(tmp_path / "i.pdf", tmp_path / "p.pdf", [1])
+    assert len(ts) == 1 and ts[0].tipo == "indice"
+    celdas = sorted(ts[0].celdas, key=lambda c: c.fila)
+    assert [c.numero for c in celdas] == [n for _, n in entradas]
+    assert all(c.guia == ". " and c.fuente == "Times-Roman" for c in celdas)
+    with pymupdf.open(tmp_path / "p.pdf") as d:
+        assert not d[0].get_text().strip()  # todo el índice sale de la copia que traduce BabelDOC
+    tm.restaurar(tmp_path / "p.pdf", {0: ts}, {tm._id(ts[0], c): f"Capítulo {c.numero}" for c in celdas})
+    with pymupdf.open(tmp_path / "p.pdf") as d:
+        textos = ["".join(s["text"] for s in ln["spans"]) for b in d[0].get_text("dict")["blocks"] for ln in b.get("lines", [])]
+    assert len(textos) == len(entradas)
+    assert all(". . ." in t and t.rstrip().endswith(n) for t, (_, n) in zip(textos, entradas, strict=True))
+
+
+def test_tabla_se_escribe_con_la_fuente_del_original(tmp_path, monkeypatch):
+    """Si la fuente del original (o una parecida) está en el equipo, la tabla se escribe con ella y no en
+    Noto; si no hay ninguna, en Noto como antes."""
+    from pylore.engine import fonts
+
+    _indice_espaciado(tmp_path / "i.pdf", [0] * 10)
+    ts = tm.preparar(tmp_path / "i.pdf", tmp_path / "p.pdf", [1])
+    archivo = tmp_path / "parecida.otf"
+    archivo.write_bytes(pymupdf.Font("tiro").buffer)  # «Nimbus Roman», una Times
+    monkeypatch.setattr(fonts, "indice_sistema", lambda *a: {"times": fonts.Familia("Nimbus Roman", {"regular": archivo})})
+    traducciones = {tm._id(ts[0], c): f"Capítulo {c.numero}" for c in ts[0].celdas}
+    tm.restaurar(tmp_path / "p.pdf", {0: ts}, traducciones, tmp_path / "i.pdf", tmp_path / "fuentes")
+    with pymupdf.open(tmp_path / "p.pdf") as d:
+        letras = {s["font"] for b in d[0].get_text("dict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"]}
+    assert letras and all("Nimbus" in f or "Times" in f for f in letras)
+
+
+def test_rescate_no_toca_tablas_ni_mapas():
+    """El rescate de párrafos sin traducir no reescribe lo que ya compuso PyLore (tablas e índices) ni
+    los mapas y portadas (con una traducción que conserva nombres, tapaba las entradas del índice)."""
+    from pylore.engine.pipeline import zonas_sin_rescate
+
+    tabla = tm.Tabla(pagina=4, caja=(120, 260, 490, 580))
+    zonas = zonas_sin_rescate({2: [[0, 0, 100, 100]]}, [tabla])
+    assert zonas == {2: [[0, 0, 100, 100]], 4: [[120, 260, 490, 580]]}
+
+
 def test_lista_de_lineas_cortas_se_traduce_por_elementos(tmp_path):
     """Pág. 4 de Lankhmar: un párrafo y debajo una lista de títulos (otro interlineado). El párrafo no
     entra en la lista; cada título es un elemento y una línea que sigue a la anterior se une a ella."""

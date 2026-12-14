@@ -43,6 +43,8 @@ class Celda:
     color: int
     elemento: int = 0  # varios elementos en una celda (lista de nombres, «Law» + sus dioses…)
     numero: str = ""  # entrada de un índice: número de página, al que se llega con puntos guía
+    fuente: str = ""  # fuente del original («BookAntiqua»): se escribe con ella o con la más parecida
+    guia: str = "."  # puntos guía del índice: «.» seguidos o «. » espaciados, como en el original
 
 
 @dataclass
@@ -347,13 +349,18 @@ def detectar_indice(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[
     """Índices con puntos guía: al menos tres entradas seguidas con el borde derecho alineado. Cada
     entrada es una fila (el título se traduce; los puntos y el número se vuelven a poner)."""
     frs = [f for f in _fragmentos(layout.lineas(pagina)) if not any(pymupdf.Rect(f["bbox"]).intersects(o) for o in ocupadas)]
-    entradas = sorted((f for f in frs if _RE_INDICE.match(_texto(f))), key=lambda f: (round(f["bbox"][2]), f["bbox"][1]))
+    # De arriba abajo: cada entrada se une al grupo con el mismo borde derecho cuya última entrada está
+    # justo encima. (Ordenar por el borde derecho partía el índice cuando los números no acaban
+    # exactamente en el mismo punto: «…4», «…11», «…102».)
+    entradas = sorted((f for f in frs if _RE_INDICE.match(_texto(f))), key=lambda f: f["bbox"][1])
     grupos: list[list[dict]] = []
     for f in entradas:
-        if grupos and abs(grupos[-1][-1]["bbox"][2] - f["bbox"][2]) <= TOLERANCIA and f["bbox"][1] - grupos[-1][-1]["bbox"][3] < 40:
-            grupos[-1].append(f)
-        else:
+        grupo = next((g for g in reversed(grupos) if abs(g[-1]["bbox"][2] - f["bbox"][2]) <= TOLERANCIA
+                      and -2 < f["bbox"][1] - g[-1]["bbox"][3] < 40), None)
+        if grupo is None:
             grupos.append([f])
+        else:
+            grupo.append(f)
     salida = []
     for g in grupos:
         if len(g) < 3:
@@ -362,15 +369,16 @@ def detectar_indice(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[
         alto = statistics.median(f["bbox"][3] - f["bbox"][1] for f in g)
         derecha = max(f["bbox"][2] for f in g)
         limites = [f["bbox"][1] - 1 for f in g] + [g[-1]["bbox"][3] + alto * 0.5]
-        celdas, numeros = {}, {}
+        celdas, numeros, guias = {}, {}, {}
         for i, f in enumerate(g):
             m = _RE_INDICE.match(_texto(f))
             titulo = m.group(1)
             celdas[(i, 0)] = [_recortar(f, len(_texto(f)) - len(_texto(f).lstrip()) + len(titulo))]
             numeros[i] = m.group(2)
+            guias[i] = ". " if re.search(r"\. \.", _texto(f)) else "."
         x0 = min(f["bbox"][0] for f in g)
         salida.append({"caja": (x0, limites[0], derecha, limites[-1]), "limites": limites, "columnas": [x0],
-                       "borde_derecho": derecha, "celdas": celdas, "lineas": g, "numeros": numeros,
+                       "borde_derecho": derecha, "celdas": celdas, "lineas": g, "numeros": numeros, "guias": guias,
                        "sangrias": {i: f["bbox"][0] for i, f in enumerate(g)}})
     return salida
 
@@ -475,6 +483,15 @@ def detectar(pagina: pymupdf.Page) -> list[dict]:
 
 
 # --- Antes de traducir ---------------------------------------------------------------------
+def _fuente_dominante(spans: list[dict]) -> str:
+    """La fuente de la mayor parte del texto, sin el prefijo de subconjunto («ABCDEF+BookAntiqua»)."""
+    pesos: dict[str, int] = {}
+    for sp in spans:
+        nombre = re.sub(r"^[A-Z]{6}\+", "", sp.get("font", ""))
+        pesos[nombre] = pesos.get(nombre, 0) + len(sp["text"].strip())
+    return max(pesos, key=pesos.get) if pesos else ""
+
+
 def tablas_de_pagina(pagina: pymupdf.Page, n: int) -> tuple[list[Tabla], list[dict]]:
     """Tablas, índices y listas de una página con la caja de cada celda (donde PyLore escribe su
     traducción). Devuelve también lo detectado en bruto, con las líneas de texto que ocupan."""
@@ -510,7 +527,8 @@ def tablas_de_pagina(pagina: pymupdf.Page, n: int) -> tuple[list[Tabla], list[di
                 x0 = h.get("sangrias", {}).get(fila, cols[col])
                 t.celdas.append(Celda(
                     fila=fila, columna=col, caja=(x0, arriba, der, max(abajo, arriba + 4)),
-                    numero=h.get("numeros", {}).get(fila, ""),
+                    numero=h.get("numeros", {}).get(fila, ""), guia=h.get("guias", {}).get(fila, "."),
+                    fuente=_fuente_dominante(spans),
                     original=layout.a_html(grupo), tamano=round(layout.tamano_dominante(spans), 1),
                     color=statistics.mode(sp["color"] for sp in spans), elemento=e,
                 ))
@@ -582,39 +600,97 @@ def leer_traducciones(respuesta: str, tablas: list[Tabla]) -> dict[str, str]:
 
 
 # --- Después de traducir --------------------------------------------------------------------
-def _ancho_texto(html_texto: str, tamano: float, carpeta: Path | None) -> float:
+@dataclass
+class _Letra:
+    """Con qué se escribe una tabla: carpeta de las fuentes, su @font-face y el archivo de cada estilo
+    (para medir el ancho de una entrada de índice)."""
+    carpeta: Path | None
+    css: str
+    archivos: dict[str, Path] = field(default_factory=dict)
+
+
+def _letra_noto() -> _Letra:
+    carpeta, css = layout.fuentes_serif()
+    archivos = {e: carpeta / f"NotoSerif-{n}.ttf" for e, n in (("regular", "Regular"), ("bold", "Bold"))} if carpeta else {}
+    return _Letra(carpeta, css, archivos)
+
+
+def _ancho_texto(html_texto: str, tamano: float, letra: _Letra | None) -> float:
     """Ancho aproximado del texto en una línea (con la negrita si la lleva)."""
     plano = html.unescape(re.sub(r"<[^>]+>", "", html_texto))
     negrita = "<b>" in html_texto
-    archivo = carpeta / f"NotoSerif-{'Bold' if negrita else 'Regular'}.ttf" if carpeta else None
-    fuente = pymupdf.Font(fontfile=str(archivo)) if archivo and archivo.is_file() else pymupdf.Font("tibo" if negrita else "tiro")
+    archivos = letra.archivos if letra else {}
+    archivo = archivos.get("bold" if negrita else "regular") or archivos.get("regular")
+    fuente = None
+    if archivo and archivo.is_file():
+        try:
+            fuente = pymupdf.Font(fontfile=str(archivo))
+        except Exception:  # noqa: BLE001 - archivo de fuente ilegible: se mide con la de serie
+            fuente = None
+    fuente = fuente or pymupdf.Font("tibo" if negrita else "tiro")
     return fuente.text_length(plano, fontsize=tamano)
 
 
-def _contenido(c: Celda, texto: str, tamano: float, carpeta: Path | None) -> str:
+def _contenido(c: Celda, texto: str, tamano: float, letra: _Letra | None) -> str:
     """Lo que se escribe en la celda: el texto y, en un índice, los puntos guía y el número de página."""
     if not c.numero:
         return texto
     ancho = c.caja[2] - c.caja[0]
-    punto = _ancho_texto(".", tamano, carpeta)
-    libre = ancho - _ancho_texto(texto, tamano, carpeta) - _ancho_texto(f" {c.numero}", tamano, carpeta) - punto * 2
-    return f"{texto} {'.' * max(3, int(libre / punto))} {c.numero}"
+    guia = c.guia or "."
+    paso = _ancho_texto(guia, tamano, letra)
+    libre = ancho - _ancho_texto(texto, tamano, letra) - _ancho_texto(f" {c.numero}", tamano, letra) - paso * 2
+    return f"{texto} {(guia * max(3, int(libre / paso))).strip()} {c.numero}"
 
 
-def _cabe_celda(c: Celda, texto: str, tamano: float, css: str, carpeta: Path | None) -> bool:
+def _cabe_celda(c: Celda, texto: str, tamano: float, letra: _Letra) -> bool:
     if c.numero:  # una entrada de índice va en una sola línea, con sitio para tres puntos y el número
         ancho = c.caja[2] - c.caja[0]
-        return _ancho_texto(f"{texto} ... {c.numero}", tamano, carpeta) <= ancho
-    return layout.cabe(layout.html_parrafo(texto, tamano, c.color, css, alineacion="left"), [pymupdf.Rect(c.caja)], carpeta)
+        return _ancho_texto(f"{texto} ... {c.numero}", tamano, letra) <= ancho
+    return layout.cabe(layout.html_parrafo(texto, tamano, c.color, letra.css, alineacion="left"), [pymupdf.Rect(c.caja)], letra.carpeta)
 
 
+def _letra_de(t: Tabla, textos: list[str], del_pdf: dict, sistema: dict, carpeta: Path | None) -> _Letra | None:
+    """La fuente del original para toda la tabla (la de la mayoría de sus celdas), si está en el PDF o en
+    el equipo y tiene todas las letras de la traducción; si no, None (se escribe en Noto)."""
+    from . import fonts
 
-def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], traducciones: dict[str, str]) -> int:
+    pesos: dict[str, int] = {}
+    for c in t.celdas:
+        if c.fuente:
+            pesos[c.fuente] = pesos.get(c.fuente, 0) + len(c.original)
+    if not pesos or carpeta is None:
+        return None
+    nombre = max(pesos, key=pesos.get)
+    if nombre.startswith(("Noto", "NotoS")):
+        return None
+    todo = "".join(textos) + "0123456789."
+    familia = fonts.elegir(nombre, html.unescape(re.sub(r"<[^>]+>", "", todo)), fonts._estilos_html(todo), del_pdf, sistema)
+    if familia is None:
+        return None
+    return _Letra(carpeta, fonts.css(familia, carpeta), {e: carpeta / f"{fonts.normalizar(familia.nombre)}-{e}{r.suffix.lower()}"
+                                                       for e, r in familia.archivos.items()})
+
+
+def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], traducciones: dict[str, str],
+              original: Path | None = None, carpeta_fuentes: Path | None = None) -> int:
     """Escribe las celdas traducidas de cada tabla en el PDF traducido. Si falta la traducción de una
-    celda se escribe la original (nunca queda vacía). Devuelve cuántas tablas se componen."""
+    celda se escribe la original (nunca queda vacía). Con `original` y `carpeta_fuentes`, cada tabla se
+    escribe con la fuente del original (o la más parecida del equipo). Devuelve cuántas se componen."""
     if not tablas_por_indice:
         return 0
-    carpeta, css = layout.fuentes_serif()
+    from . import fonts
+
+    noto = _letra_noto()
+    del_pdf: dict = {}
+    sistema: dict = {}
+    if original is not None and carpeta_fuentes is not None:
+        try:
+            with pymupdf.open(original) as orig:
+                paginas = sorted({t.pagina for ts in tablas_por_indice.values() for t in ts})
+                del_pdf = fonts.extraer_del_pdf(orig, paginas, carpeta_fuentes / "pdf")
+            sistema = fonts.indice_sistema()
+        except Exception:  # noqa: BLE001 - sin las fuentes del original se escribe en Noto, como antes
+            log.exception("No se pudieron leer las fuentes del original para las tablas.")
     hechas = 0
     with pymupdf.open(pdf_traducido) as doc:
         for indice, tablas in tablas_por_indice.items():
@@ -623,20 +699,25 @@ def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], tr
             pagina = doc[indice]
             for t in tablas:
                 try:
+                    textos = [traducciones.get(_id(t, c)) or c.original for c in t.celdas]
+                    letra = noto
+                    if del_pdf or sistema:
+                        try:
+                            letra = _letra_de(t, textos, del_pdf, sistema, carpeta_fuentes) or noto
+                        except Exception:  # noqa: BLE001
+                            log.exception("No se pudo elegir la fuente de la tabla de la página %d", t.pagina)
                     # Tamaño que cabe en cada celda; luego toda la tabla usa la menor reducción, para que
                     # ningún párrafo ni ninguna fila salga con letra de otro tamaño.
                     escala = 1.0
-                    for c in t.celdas:
-                        texto = traducciones.get(_id(t, c)) or c.original
+                    for c, texto in zip(t.celdas, textos, strict=True):
                         tamano = c.tamano
-                        while tamano > c.tamano * REDUCCION_MAXIMA and not _cabe_celda(c, texto, tamano, css, carpeta):
+                        while tamano > c.tamano * REDUCCION_MAXIMA and not _cabe_celda(c, texto, tamano, letra):
                             tamano -= 0.25
                         escala = min(escala, tamano / c.tamano)
-                    for c in t.celdas:
-                        texto = traducciones.get(_id(t, c)) or c.original
+                    for c, texto in zip(t.celdas, textos, strict=True):
                         tamano = round(c.tamano * escala, 2)
-                        layout.dibujar_texto(pagina, layout.html_parrafo(_contenido(c, texto, tamano, carpeta), tamano, c.color, css,
-                                                                         alineacion="left"), [pymupdf.Rect(c.caja)], carpeta)
+                        layout.dibujar_texto(pagina, layout.html_parrafo(_contenido(c, texto, tamano, letra), tamano, c.color, letra.css,
+                                                                         alineacion="left"), [pymupdf.Rect(c.caja)], letra.carpeta)
                     hechas += 1
                 except Exception:  # noqa: BLE001 - una tabla que falla no estropea la página
                     log.exception("No se pudo componer la tabla de la página %d", t.pagina)

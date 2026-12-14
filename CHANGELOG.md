@@ -5,6 +5,15 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+### Maquetación
+- **Índices:** cuando los números de página no acababan exactamente en el mismo punto («…4»,
+  «…11», «…102»), el índice se partía: la mitad de las entradas salía sin puntos guía, con letra más
+  pequeña y con restos del original encima. Ahora se reconoce entero.
+- **Índices y tablas con la letra del original:** se escriben con la fuente del libro (o la más
+  parecida del equipo) en lugar de Noto, y los puntos guía conservan su estilo («. . .» o «...»).
+- El repaso de párrafos sin traducir ya no reescribe tablas ni índices que PyLore ha compuesto
+  (podía taparlos).
+
 ## [0.5.0] — 2026-12-14
 Arreglos del tercer informe del tester.
 

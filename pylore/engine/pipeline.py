@@ -211,6 +211,16 @@ def crear_cadena_clientes(ajustes: config.Ajustes, preferido: dict | None = None
     return clientes
 
 
+def zonas_sin_rescate(protegidas: dict[int, list], tablas: list) -> dict[int, list]:
+    """Zonas de cada página (base 1) que el rescate de párrafos sin traducir no toca: mapas y portadas
+    (se dejan como el original) y tablas e índices (ya los compone PyLore: «rescatarlos» los volvería a
+    escribir encima, tapando lo traducido)."""
+    zonas = {n: [*v] for n, v in protegidas.items()}
+    for t in tablas:
+        zonas.setdefault(t.pagina, []).append(list(t.caja))
+    return zonas
+
+
 class MotorBabelDOC:
     def __init__(self) -> None:
         self._modelo_maquetacion = None
@@ -465,9 +475,9 @@ class MotorBabelDOC:
                 if lista_capitales:
                     self._componer_capitales(mono_k, tramo, lista_capitales, cw, traductor, opciones)
                 if lista_tablas:
-                    self._componer_tablas(mono_k, tramo, lista_tablas, cw, traductor, opciones)
+                    self._componer_tablas(mono_k, pdf, tramo, lista_tablas, cw, traductor, opciones)
                 if not i18n.mismo_idioma(lang_in, opciones.lang_out):
-                    self._rescatar(mono_k, pdf, tramo, traductor, opciones, protegidas)
+                    self._rescatar(mono_k, pdf, tramo, traductor, opciones, zonas_sin_rescate(protegidas, lista_tablas))
                 if escaneadas:
                     self._traducir_escaneadas(mono_k, pdf, tramo, escaneadas, cw, traductor, opciones)
                 with pymupdf.open(mono_k) as d:
@@ -571,7 +581,7 @@ class MotorBabelDOC:
         dropcaps.restaurar(mono_k, por_indice, traducciones)
         hechas_ruta.write_text(json.dumps(sorted(hechas | {c.clave for c in listas})), encoding="utf-8")
 
-    def _componer_tablas(self, mono_k: Path, tramo: list[int], lista: list, cw: Path, traductor, opciones) -> None:
+    def _componer_tablas(self, mono_k: Path, original: Path, tramo: list[int], lista: list, cw: Path, traductor, opciones) -> None:
         """Traduce (una petición) las celdas de las tablas de un tramo y las escribe en su sitio. Como con
         las capitales, lo compuesto se anota y una petición fallida se reintenta al reanudar; una celda
         que el modelo no devuelva se escribe en el original, para que la tabla nunca quede vacía."""
@@ -590,7 +600,7 @@ class MotorBabelDOC:
         por_indice: dict[int, list] = {}
         for t in pendientes:
             por_indice.setdefault(tramo.index(t.pagina), []).append(t)
-        tables.restaurar(mono_k, por_indice, traducciones)
+        tables.restaurar(mono_k, por_indice, traducciones, original, cw / "fonts")
         hechas_ruta.write_text(json.dumps(sorted(hechas | {t.clave for t in pendientes})), encoding="utf-8")
 
     def _traducir_escaneadas(self, mono_k: Path, original: Path, tramo: list[int], escaneadas: list, cw: Path,
