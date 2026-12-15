@@ -93,3 +93,16 @@ def test_lineas_del_mapa_siguen_legibles(tmp_path: Path):
     p = _pagina(doc, MAPA, pymupdf.Rect(0, 0, 400, 520))
     lineas = [layout._texto(ln).strip() for b in layout._lineas(p) for ln in b]
     assert "Hoban's Haven" in lineas
+
+
+def test_las_zonas_se_buscan_en_el_original(tmp_path: Path):
+    """Ruins Death Binder, págs. 2, 11 y 17: sin el texto de sus tablas (que PyLore ya ha quitado para
+    componerlas aparte), una página de reglas con ilustración de fondo parecía un mapa y su texto se
+    quedaba en inglés. Las zonas se buscan en el PDF original."""
+    original, sin_tablas = tmp_path / "o.pdf", tmp_path / "t.pdf"
+    for ruta, textos in ((original, MAPA + PROSA), (sin_tablas, MAPA)):
+        doc = pymupdf.open()
+        _pagina(doc, textos, pymupdf.Rect(0, 0, 400, 520))
+        doc.save(ruta)
+    assert figures.preparar(sin_tablas, tmp_path / "a.pdf", [1])  # mirando solo lo que queda, parece un mapa
+    assert figures.preparar(sin_tablas, tmp_path / "b.pdf", [1], original=original) == {}

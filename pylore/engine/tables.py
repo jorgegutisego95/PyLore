@@ -176,13 +176,32 @@ def _elementos(lns: list[dict], derecha: float, ancho: float) -> list[list[dict]
     return salida
 
 
+# Comienzo típico de un elemento de lista: cifra («1 x Leader»), guion o viñeta, o una etiqueta con dos
+# puntos («Publisher: …»).
+_RE_ELEMENTO = re.compile(r"^(?:\d|[-\u2013\u2014\u2022\u25aa\u25cf*·]\s|[^\W\d_][\w'’ ]{0,24}:\s)")
+
+
+def _negrita(ln: dict) -> bool:
+    spans = [sp for sp in ln["spans"] if sp["text"].strip()]
+    return bool(spans) and all(sp["flags"] & 16 or "bold" in sp["font"].lower() for sp in spans)
+
+
 def _elementos_de_lista(lns: list[dict]) -> list[list[dict]]:
-    """Elementos de una lista: cada línea, salvo las que siguen la anterior (minúscula, coma, guion…)."""
+    """Elementos de una lista: cada línea, salvo las que siguen la anterior (minúscula, coma, guion, o
+    una línea anterior que llega al borde sin acabar la frase: un párrafo partido en varias líneas).
+    Un título en negrita es siempre un elemento propio."""
     salida: list[list[dict]] = []
+    borde = max((ln["bbox"][2] for ln in lns), default=0)
+    ancho = borde - min((ln["bbox"][0] for ln in lns), default=0)
     for ln in sorted(lns, key=lambda ln: ln["bbox"][1]):
-        antes = _texto(salida[-1][-1]) if salida else ""
+        previa = salida[-1][-1] if salida else None
+        antes = _texto(previa) if previa else ""
         ahora = _texto(ln)
-        sigue = salida and (ahora[:1].islower() or antes.endswith((",", ";", "-", "(", "&", "\u2014", "\u2013")))
+        ultima = antes.split()[-1] if antes.split() else ""
+        sigue = bool(salida) and not _negrita(previa) and not (_negrita(ln) and not ahora[:1].islower()) and not _RE_ELEMENTO.match(ahora) and (
+            ahora[:1].islower() or antes.endswith((",", ";", "-", "(", "&", "\u2014", "\u2013"))
+            or (ultima.isalpha() and ultima.islower() and len(ultima) <= 3)
+            or (antes[-1:].isalpha() and _llena(previa, borde, ancho)))  # llega al borde a media frase
         if sigue:
             salida[-1].append(ln)
         else:
@@ -232,6 +251,23 @@ def _numero_clave(texto: str) -> int:
     return int(re.match(r"\d+", texto).group())
 
 
+def _insignias(pagina: pymupdf.Page) -> list[pymupdf.Rect]:
+    """Formas rellenas pequeñas (círculos, placas) donde suele ir el número de una llamada."""
+    salida = []
+    for d in pagina.get_drawings():
+        r = pymupdf.Rect(d["rect"])
+        if d.get("fill") is not None and 4 <= r.width <= 40 and 4 <= r.height <= 40 and r.width <= r.height * 2.5:
+            salida.append(r)
+    return salida
+
+
+def _en_insignia(caja: tuple, insignias: list[pymupdf.Rect]) -> bool:
+    """¿Está el texto dentro de una insignia de su tamaño (no de un fondo grande)?"""
+    texto = pymupdf.Rect(caja)
+    centro = pymupdf.Point((texto.x0 + texto.x1) / 2, (texto.y0 + texto.y1) / 2)
+    return any(centro in r and r.height <= max(texto.height, 1) * 3.5 for r in insignias)
+
+
 def detectar_sin_filetes(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[dict]:
     """Tablas de tirada sin filetes: una columna de claves («1-3», «4-6», «38+»…) en orden creciente y
     alineadas, cada una con su resultado a la derecha (que puede seguir en varias líneas alineadas con
@@ -247,7 +283,11 @@ def detectar_sin_filetes(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> 
                       and f["bbox"][0] >= k["bbox"][2] - 1]
         return min(candidatos, key=lambda f: f["bbox"][0]) if candidatos else None
 
-    claves = [f for f in frs if _RE_CLAVE.match(_texto(f)) and f["bbox"][2] - f["bbox"][0] < 45]
+    # Un número dentro de un círculo o una placa dibujada es una llamada de una leyenda («① Rasgo de
+    # nivel: …»), no la clave de una tabla de tirada: esas líneas son párrafos y BabelDOC los coloca bien.
+    insignias = _insignias(pagina)
+    claves = [f for f in frs if _RE_CLAVE.match(_texto(f)) and f["bbox"][2] - f["bbox"][0] < 45
+              and not _en_insignia(f["bbox"], insignias)]
     grupos: list[list[dict]] = []
     for k in sorted(claves, key=lambda f: f["bbox"][0]):
         if grupos and abs(grupos[-1][0]["bbox"][0] - k["bbox"][0]) <= TOLERANCIA:
@@ -418,7 +458,11 @@ def detectar_listas(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[
                 racha.append(ln)
                 continue
             cortas = [r for r in racha if r["bbox"][2] < borde - ancho * 0.25]
+            # Un párrafo de líneas cortas (columna estrecha, texto sin justificar) no es una lista: sus
+            # líneas siguen la frase de la anterior y muchas empiezan en minúscula.
+            siguen = sum(_texto(r)[:1].islower() for r in racha[1:])
             if (len(racha) >= 4 and len(cortas) >= len(racha) * 0.75 and not any(_texto(r).endswith("-") for r in racha)
+                    and siguen < max(2, (len(racha) - 1) * 0.3)
                     and not any(id(r) in usadas for r in racha)):
                 usadas.update(id(r) for r in racha)
                 limites = [r["bbox"][1] - 1 for r in racha] + [racha[-1]["bbox"][3] + 1]
@@ -649,7 +693,7 @@ def _cabe_celda(c: Celda, texto: str, tamano: float, letra: _Letra) -> bool:
     return layout.cabe(layout.html_parrafo(texto, tamano, c.color, letra.css, alineacion="left"), [pymupdf.Rect(c.caja)], letra.carpeta)
 
 
-def _letra_de(t: Tabla, textos: list[str], del_pdf: dict, sistema: dict, carpeta: Path | None) -> _Letra | None:
+def _letra_de(t: Tabla, textos: list[str], del_pdf: dict, sistema: dict, carpeta: Path | None, plan: dict | None = None) -> _Letra | None:
     """La fuente del original para toda la tabla (la de la mayoría de sus celdas), si está en el PDF o en
     el equipo y tiene todas las letras de la traducción; si no, None (se escribe en Noto)."""
     from . import fonts
@@ -664,7 +708,7 @@ def _letra_de(t: Tabla, textos: list[str], del_pdf: dict, sistema: dict, carpeta
     if nombre.startswith(("Noto", "NotoS")):
         return None
     todo = "".join(textos) + "0123456789."
-    familia = fonts.elegir(nombre, html.unescape(re.sub(r"<[^>]+>", "", todo)), fonts._estilos_html(todo), del_pdf, sistema)
+    familia = fonts.de_plan(plan, nombre, html.unescape(re.sub(r"<[^>]+>", "", todo)), fonts._estilos_html(todo), del_pdf, sistema)
     if familia is None:
         return None
     return _Letra(carpeta, fonts.css(familia, carpeta), {e: carpeta / f"{fonts.normalizar(familia.nombre)}-{e}{r.suffix.lower()}"
@@ -672,7 +716,7 @@ def _letra_de(t: Tabla, textos: list[str], del_pdf: dict, sistema: dict, carpeta
 
 
 def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], traducciones: dict[str, str],
-              original: Path | None = None, carpeta_fuentes: Path | None = None) -> int:
+              original: Path | None = None, carpeta_fuentes: Path | None = None, plan: dict | None = None) -> int:
     """Escribe las celdas traducidas de cada tabla en el PDF traducido. Si falta la traducción de una
     celda se escribe la original (nunca queda vacía). Con `original` y `carpeta_fuentes`, cada tabla se
     escribe con la fuente del original (o la más parecida del equipo). Devuelve cuántas se componen."""
@@ -703,7 +747,7 @@ def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], tr
                     letra = noto
                     if del_pdf or sistema:
                         try:
-                            letra = _letra_de(t, textos, del_pdf, sistema, carpeta_fuentes) or noto
+                            letra = _letra_de(t, textos, del_pdf, sistema, carpeta_fuentes, plan) or noto
                         except Exception:  # noqa: BLE001
                             log.exception("No se pudo elegir la fuente de la tabla de la página %d", t.pagina)
                     # Tamaño que cabe en cada celda; luego toda la tabla usa la menor reducción, para que

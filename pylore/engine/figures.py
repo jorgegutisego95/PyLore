@@ -78,15 +78,18 @@ def _unir(cajas: list[pymupdf.Rect]) -> list[pymupdf.Rect]:
     return cajas
 
 
-def preparar(pdf: Path, destino: Path, paginas: list[int]) -> dict[int, list[list[float]]]:
+def preparar(pdf: Path, destino: Path, paginas: list[int], original: Path | None = None) -> dict[int, list[list[float]]]:
     """Copia de `pdf` sin el texto protegido (BabelDOC no lo verá). Devuelve {página: [recuadros]};
-    vacío (y sin copia) si no hay nada que proteger."""
+    vacío (y sin copia) si no hay nada que proteger.
+
+    Las zonas se buscan en `original` (el PDF tal cual) si se da: `pdf` puede venir ya sin el texto de
+    tablas y capitales, y una página de reglas sin sus tablas parecía un mapa (solo quedaban rótulos)."""
     protegidas: dict[int, list[list[float]]] = {}
-    with pymupdf.open(pdf) as doc:
+    with pymupdf.open(pdf) as doc, pymupdf.open(original or pdf) as fuente:
         for n in paginas:
-            if not 1 <= n <= doc.page_count:
+            if not 1 <= n <= min(doc.page_count, fuente.page_count):
                 continue
-            cajas = regiones(doc[n - 1], portada=n == 1)
+            cajas = regiones(fuente[n - 1], portada=n == 1)
             if cajas:
                 protegidas[n] = [[round(v, 2) for v in c] for c in cajas]
         if not protegidas:

@@ -26,6 +26,7 @@ import re
 import shutil
 import statistics
 import sys
+import threading
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,6 +40,11 @@ log = logging.getLogger(__name__)
 ESTILOS = ("regular", "bold", "italic", "bolditalic")
 _PALABRAS_ESTILO = {"bold", "italic", "oblique", "regular", "semibold", "demibold", "demi", "black", "heavy",
                     "light", "medium", "condensed", "narrow", "extended", "book"}
+# Anchuras y grosores que hacen de una variante otra familia a efectos de sustituir: una Myriad Pro
+# Condensed no vale por la Myriad Pro normal (ni una Light por la Regular).
+_VARIANTES = (("condensed", re.compile(r"cond|narrow|compressed")),  # «Condensed», «CondIt», «SemiboldCond»
+              ("extended", re.compile(r"extended|expanded|wide")),
+              ("light", re.compile(r"light|thin|hairline")))
 _SUFIJO_PEGADO = re.compile(r"(?<=[a-z0-9])(BoldItalic|BoldOblique|Bold|Italic|Oblique|Regular|Semibold|Black|Heavy|"
                             r"It|PSMT|MT|PS|Std|Pro|LT)$")
 
@@ -85,23 +91,48 @@ def normalizar(nombre: str) -> str:
     - Sufijos pegados («ArialMT», «MinionPro», «BookAntiquaBold»): se quitan."""
     nombre = re.sub(r"^[A-Z]{6}\+", "", (nombre or "").strip())
     if "-" in nombre:
-        base = nombre.split("-", 1)[0]
+        base, estilo = nombre.split("-", 1)
     elif "," in nombre:
-        base = nombre.split(",", 1)[0]
+        base, estilo = nombre.split(",", 1)
     else:
         palabras = nombre.split()
         # «P052 Roman»: «Roman» es el estilo si es la última palabra (no en «Times New Roman»; y en
         # «Nimbus Roman Regular» el estilo es «Regular» y «Roman» forma parte de la familia).
         if len(palabras) > 1 and palabras[-1].lower() == "roman" and palabras[-2].lower() != "new":
             palabras.pop()
+        quitadas = []
         while len(palabras) > 1 and palabras[-1].lower() in _PALABRAS_ESTILO:
-            palabras.pop()
-        base = "".join(palabras)
+            quitadas.insert(0, palabras.pop())
+        base, estilo = "".join(palabras), " ".join(quitadas)
     anterior = None
     while anterior != base and len(base) > 3:
         anterior = base
         base = _SUFIJO_PEGADO.sub("", base) or anterior
-    return re.sub(r"[^a-z0-9]", "", base.lower())
+    clave = re.sub(r"[^a-z0-9]", "", base.lower())
+    estilo = estilo.lower()
+    for variante, patron in _VARIANTES:
+        if patron.search(estilo) and not clave.endswith(variante):
+            clave += variante
+    return clave
+
+
+_ABREVIATURAS = {"it", "bd", "cond", "roman", "md", "lt", "bk", "semi", "ultra", "extra", "cn", "condit", "boldit"}
+
+
+def nombre_familia(nombre: str) -> str:
+    """Nombre para mostrar, sin el estilo: «C059 Bold Italic» → «C059»; «MyriadPro-Regular» → «Myriad Pro»;
+    «Myriad Pro Condensed» se queda así (es otra anchura)."""
+    nombre = re.sub(r"^[A-Z]{6}\+", "", (nombre or "").strip())
+    if "-" in nombre:
+        base, resto = nombre.split("-", 1)
+        trozos = [x.lower() for x in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", resto)]
+        # «MyriadPro-CondIt» → «Myriad Pro» (lo de detrás es el estilo); «JI-Pipals» es todo nombre.
+        nombre = base if trozos and all(x in _PALABRAS_ESTILO | _ABREVIATURAS for x in trozos) else nombre.replace("-", " ")
+        return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", nombre)
+    palabras = nombre.split()
+    while len(palabras) > 1 and palabras[-1].lower() in _PALABRAS_ESTILO - {"condensed", "narrow", "extended", "light"}:
+        palabras.pop()
+    return " ".join(palabras)
 
 
 def estilo_de(nombre: str, negrita: bool, cursiva: bool) -> str:
@@ -115,17 +146,20 @@ def estilo_de(nombre: str, negrita: bool, cursiva: bool) -> str:
 class Familia:
     nombre: str
     archivos: dict[str, Path] = field(default_factory=dict)  # estilo → archivo
+    # Fuente sacada del PDF: suele venir recortada a las letras del original y, peor, con letras que
+    # «existen» pero sin dibujo (la «á» de un PDF en inglés): hay que comprobarlas dibujándolas.
+    recortada: bool = False
 
     def tiene(self, texto: str, estilos: set[str]) -> bool:
         """¿Tienen sus archivos todas las letras de `texto` (en los estilos que usa el párrafo)?"""
         for e in estilos | {"regular"}:
             ruta = self.archivos.get(e) or self.archivos.get("regular")
-            if ruta is None or not _cubre(str(ruta), texto):
+            if ruta is None or not _cubre(str(ruta), texto, self.recortada):
                 return False
         return True
 
 
-@functools.lru_cache(maxsize=256)
+@functools.lru_cache(maxsize=512)
 def _fuente(ruta: str) -> pymupdf.Font | None:
     try:
         return pymupdf.Font(fontfile=ruta)
@@ -133,11 +167,47 @@ def _fuente(ruta: str) -> pymupdf.Font | None:
         return None
 
 
-def _cubre(ruta: str, texto: str) -> bool:
+def _cubre(ruta: str, texto: str, dibujando: bool = False) -> bool:
     fuente = _fuente(ruta)
     if fuente is None:
         return False
-    return all(fuente.has_glyph(ord(c)) for c in set(texto) if not c.isspace())
+    letras = {c for c in texto if not c.isspace()}
+    if not all(fuente.has_glyph(ord(c)) for c in letras):
+        return False
+    return not dibujando or all(_dibuja(ruta, c) for c in letras)
+
+
+# ─── Dibujo de las letras ─────────────────────────────────────────────────────────────────────
+_TINTA = bytes(1 if i < 128 else 0 for i in range(256))  # gris → 1 si hay tinta (un byte por píxel)
+
+
+def _mascara(fuente: pymupdf.Font, letras: str, tamano: float = 32.0) -> tuple[int, int]:
+    """Las letras dibujadas en fila, cada una en su casilla y sobre la misma línea base, como un entero
+    con un byte por píxel (1 = tinta) para compararlas deprisa. Devuelve (máscara, ancho en píxeles)."""
+    casilla = tamano * 1.5
+    doc = pymupdf.open()
+    try:
+        pagina = doc.new_page(width=max(casilla * len(letras), 1), height=tamano * 1.6)
+        escritor = pymupdf.TextWriter(pagina.rect)
+        for i, c in enumerate(letras):
+            escritor.append((i * casilla + tamano * 0.25, tamano * 1.15), c, font=fuente, fontsize=tamano)
+        escritor.write_text(pagina)
+        imagen = pagina.get_pixmap(colorspace=pymupdf.csGRAY, alpha=False)
+        return int.from_bytes(imagen.samples.translate(_TINTA), "big"), imagen.width
+    finally:
+        doc.close()
+
+
+@functools.lru_cache(maxsize=65536)
+def _dibuja(ruta: str, c: str) -> bool:
+    """¿La fuente dibuja de verdad la letra `c`? (no basta con que la tenga en su tabla de letras)."""
+    fuente = _fuente(ruta)
+    if fuente is None or not fuente.has_glyph(ord(c)):
+        return False
+    try:
+        return _mascara(fuente, c, 24.0)[0] != 0
+    except Exception:  # noqa: BLE001 - letra que no se puede dibujar: como si no la tuviera
+        return False
 
 
 # ─── Fuentes del sistema ──────────────────────────────────────────────────────────────────────
@@ -171,7 +241,7 @@ def indice_sistema(carpetas: tuple[Path, ...] | None = None) -> dict[str, Famili
             if "-" in ruta.stem:  # «P052-Roman.otf», «LiberationSerif-Bold.ttf»: también por el nombre del archivo
                 claves.add(normalizar(ruta.stem))
             for clave in claves:
-                familias.setdefault(clave, Familia(fuente.name)).archivos.setdefault(estilo, ruta)
+                familias.setdefault(clave, Familia(nombre_familia(fuente.name))).archivos.setdefault(estilo, ruta)
     return familias
 
 
@@ -197,21 +267,25 @@ def extraer_del_pdf(doc: pymupdf.Document, paginas: list[int], carpeta: Path) ->
             ruta = carpeta / f"pdf-{xref}.{ext2 or ext}"
             ruta.write_bytes(contenido)
             limpio = re.sub(r"^[A-Z]{6}\+", "", base)
-            familia = familias.setdefault(normalizar(limpio), Familia(limpio))
+            familia = familias.setdefault(normalizar(limpio), Familia(limpio, recortada=True))
             familia.archivos.setdefault(estilo_de(limpio, False, False), ruta)
     return familias
 
 
 # ─── Elección ─────────────────────────────────────────────────────────────────────────────────
 def candidatas(nombre_original: str, del_pdf: dict[str, Familia], sistema: dict[str, Familia]) -> list[Familia]:
-    """Familias a probar para un texto que en el original iba en `nombre_original`, de mejor a peor."""
+    """Familias a probar para un texto que en el original iba en `nombre_original`, de mejor a peor: la
+    misma familia instalada en el equipo (completa), la del propio PDF (si dibuja todas las letras) y las
+    equivalentes habituales."""
     clave = normalizar(nombre_original)
     salida = []
+    if clave in sistema:
+        salida.append(sistema[clave])
     if clave in del_pdf:
         salida.append(del_pdf[clave])
     # «garamondpremier» → las de «garamond»: la clave conocida más larga con la que empieza.
     conocida = clave if clave in SIMILARES else max((k for k in SIMILARES if clave.startswith(k)), key=len, default=clave)
-    for alternativa in [clave, *SIMILARES.get(conocida, [])]:
+    for alternativa in SIMILARES.get(conocida, []):
         if alternativa in sistema and sistema[alternativa] not in salida:
             salida.append(sistema[alternativa])
     return salida
@@ -223,6 +297,287 @@ def elegir(nombre_original: str, texto: str, estilos: set[str], del_pdf: dict[st
         if familia.tiene(texto, estilos):
             return familia
     return None
+
+
+# ─── Una fuente por familia para todo el documento ────────────────────────────────────────────
+# Letras que necesita cada idioma de destino además de las del original (por su código base). Con ellas
+# se decide si una fuente sirve para TODO el documento, antes de traducir: así nunca se mezclan dos
+# fuentes en un mismo texto (unas palabras en una y otras en otra).
+_COMUNES = "«»“”‘’—–…¡¿"
+LETRAS_DESTINO: dict[str, str] = {
+    "es": "áéíóúüñÁÉÍÓÚÜÑ", "en": "", "fr": "àâæçéèêëîïôœùûüÿÀÂÆÇÉÈÊËÎÏÔŒÙÛÜŸ",
+    "de": "äöüßÄÖÜ„", "it": "àèéìíîòóùúÀÈÉÌÍÒÓÙÚ", "pt": "ãõáâàéêíóôúçÃÕÁÂÀÉÊÍÓÔÚÇ",
+    "ca": "àèéíïòóúüç·ÀÈÉÍÏÒÓÚÜÇ", "gl": "áéíóúüñÁÉÍÓÚÜÑ", "eu": "ñÑ", "nl": "ëïéèöüËÏÉÈÖÜ",
+    "pl": "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ„", "ru": "".join(map(chr, range(0x410, 0x450))) + "ёЁ„",
+    "uk": "".join(map(chr, range(0x410, 0x450))) + "єіїґЄІЇҐ„",
+}
+
+
+def letras_necesarias(lang_out: str, texto_original: str = "") -> str:
+    """Letras que debe dibujar una fuente para escribir la traducción a `lang_out`: las del idioma, la
+    puntuación habitual y las que ya usaba el original (números, símbolos…). Vacío si el idioma usa
+    otra escritura (chino, japonés, coreano): ahí se queda la letra de BabelDOC."""
+    import unicodedata
+
+    base = lang_out.replace("_", "-").split("-")[0].lower()
+    if base not in LETRAS_DESTINO:
+        return ""
+    # Del original, solo letras, cifras y puntuación corrientes (Latin-1): un «©», un símbolo o la «ł»
+    # de una dirección no deben descartar una fuente para todo el documento (ese párrafo se comprueba aparte).
+    propias = {c for c in unicodedata.normalize("NFKC", texto_original)
+               if ord(c) <= 0xFF and unicodedata.category(c)[0] in "LNP"}
+    return "".join(sorted({c for c in LETRAS_DESTINO[base] + _COMUNES if not c.isspace()} | propias))
+
+
+@dataclass
+class Eleccion:
+    """Con qué fuente se escribe todo el texto que en el original iba en una familia."""
+
+    clave: str  # familia del original, normalizada
+    nombre: str  # nombre del original («Marcellus-Regular»)
+    letras: int  # cuántas letras del original van en ella (para ordenarlas en la interfaz)
+    origen: str  # instalada | pdf | elegida | parecida | ninguna
+    familia: Familia | None = None  # None: se queda la letra de BabelDOC (Noto)
+    opciones: list[tuple[str, str, float]] = field(default_factory=list)  # (clave, nombre, parecido) completas
+    ejemplo: dict | None = None  # {pagina, caja, texto}: un trozo del original escrito con ella
+    # ¿Sirve tal cual? (instalada en el equipo, o la del PDF dibuja todas las letras, o el destino usa otra
+    # escritura). Si no, sin sustituta saldrían párrafos con letras invisibles: se avisa y se deja elegir.
+    completa: bool = False
+
+
+LETRAS_MUESTRA = "aehmnopsgdRHE"  # letras con que se compara el parecido (las que dibuje el original)
+
+
+def _dilatar(mascara: int, ancho: int) -> int:
+    """La máscara engordada un píxel en cada dirección: tolera diferencias mínimas de posición."""
+    fila = ancho * 8
+    return mascara | (mascara << 8) | (mascara >> 8) | (mascara << fila) | (mascara >> fila)
+
+
+def parecido(referencia: pymupdf.Font, candidata: pymupdf.Font, letras: str) -> float:
+    """De 0 a 1, cuánto se parecen las letras de dos fuentes dibujadas al mismo tamaño sobre la misma
+    línea base: forma, grosor, anchura y altura de las minúsculas cuentan a la vez."""
+    a, ancho = _mascara(referencia, letras)
+    b, _ = _mascara(candidata, letras)
+    total = a.bit_count() + b.bit_count()
+    if not a or not b or not total:
+        return 0.0
+    return ((a & _dilatar(b, ancho)).bit_count() + (b & _dilatar(a, ancho)).bit_count()) / total
+
+
+def _familias_unicas(sistema: dict[str, Familia]) -> list[tuple[str, Familia]]:
+    vistas: set[int] = set()
+    salida = []
+    for clave, familia in sorted(sistema.items()):
+        if id(familia) not in vistas and familia.archivos.get("regular"):
+            vistas.add(id(familia))
+            salida.append((clave, familia))
+    return salida
+
+
+def parecidas(referencia: pymupdf.Font | None, sistema: dict[str, Familia], necesarias: str) -> list[tuple[str, str, float]]:
+    """Familias instaladas con TODAS las letras `necesarias`, de la más parecida a `referencia` a la
+    menos: [(clave, nombre, parecido)]. Sin referencia (fuente del PDF ilegible), por nombre."""
+    import hashlib
+
+    memoria = (hashlib.sha1(referencia.buffer).hexdigest() if referencia is not None else "", necesarias, id(sistema))
+    if memoria in _PARECIDAS:
+        return _PARECIDAS[memoria]
+    muestra = _muestra(referencia) if referencia is not None else ""
+    monoespaciada = bool(referencia is not None and referencia.is_monospaced)
+    salida = []
+    nombres: set[str] = set()
+    for clave, familia in _familias_unicas(sistema):
+        ruta = str(familia.archivos["regular"])
+        candidata = _fuente(ruta)
+        if candidata is None or familia.nombre.lower() in nombres or not _cubre(ruta, necesarias):
+            continue
+        if bool(candidata.is_monospaced) != monoespaciada:
+            continue  # una de máquina de escribir no sustituye a una normal (ni al revés)
+        nombres.add(familia.nombre.lower())
+        valor = parecido(referencia, candidata, muestra) if muestra else 0.0
+        salida.append((clave, familia.nombre, round(valor, 4)))
+    salida.sort(key=lambda x: (-x[2], x[1].lower()))
+    _PARECIDAS[memoria] = salida
+    return salida
+
+
+_PARECIDAS: dict[tuple, list[tuple[str, str, float]]] = {}
+
+
+def _muestra(fuente: pymupdf.Font) -> str:
+    """Las letras de `LETRAS_MUESTRA` que la fuente dibuja de verdad."""
+    return "".join(c for c in LETRAS_MUESTRA if fuente.has_glyph(ord(c)) and _mascara(fuente, c, 24.0)[0])
+
+
+def _referencia(doc: pymupdf.Document, xrefs: list[int]) -> pymupdf.Font | None:
+    """La fuente del original tal cual (aunque sea Type 1 o CFF), para comparar su dibujo: de sus
+    recortes (un PDF puede traer varios de la misma fuente), el que dibuja más letras de muestra."""
+    mejor, letras = None, 0
+    for xref in xrefs:
+        try:
+            _n, _e, _t, contenido = doc.extract_font(xref)
+            fuente = pymupdf.Font(fontbuffer=contenido) if contenido else None
+        except Exception:  # noqa: BLE001 - fuente rara: se prueba la siguiente
+            continue
+        if fuente is not None and len(_muestra(fuente)) > letras:
+            mejor, letras = fuente, len(_muestra(fuente))
+    return mejor
+
+
+def familias_del_original(doc: pymupdf.Document, paginas: list[int]) -> dict[str, dict]:
+    """Familias usadas por el texto de esas páginas: {clave: {nombre, letras, texto, xrefs (regular primero),
+    ejemplo ({pagina, caja, texto} de un trozo escrito con ella, o None)}}."""
+    salida: dict[str, dict] = {}
+    for n in paginas:
+        if not 1 <= n <= doc.page_count:
+            continue
+        pagina = doc[n - 1]
+        xref_de = {}
+        for xref, _ext, _tipo, base, *_r in pagina.get_fonts():
+            xref_de.setdefault(re.sub(r"^[A-Z]{6}\+", "", base), []).append(xref)
+        for b in pagina.get_text("dict")["blocks"]:
+            for ln in b.get("lines", []):
+                for s in ln["spans"]:
+                    texto = s["text"].strip()
+                    nombre = re.sub(r"^[A-Z]{6}\+", "", s["font"])
+                    if not texto or nombre.startswith(("Noto", "NotoS")):
+                        continue
+                    datos = salida.setdefault(normalizar(nombre), {"nombre": nombre, "letras": 0, "texto": set(), "xrefs": [], "ejemplo": None})
+                    datos["letras"] += len(texto)
+                    datos["texto"].update(texto)
+                    regular = estilo_de(nombre, False, False) == "regular"
+                    # Un trozo del original escrito con ella, para enseñarla junto a las sustitutas.
+                    if regular and 12 <= len(texto) <= 40 and (datos["ejemplo"] is None or len(texto) > len(datos["ejemplo"]["texto"])):
+                        datos["ejemplo"] = {"pagina": n, "caja": list(s["bbox"]), "texto": texto}
+                    for xref in xref_de.get(nombre, []):
+                        if xref in datos["xrefs"]:
+                            continue
+                        if regular:
+                            datos["xrefs"].insert(0, xref)
+                        else:
+                            datos["xrefs"].append(xref)
+    return salida
+
+
+def _familia_de_archivo(ruta: Path) -> Familia | None:
+    fuente = _fuente(str(ruta))
+    return Familia(fuente.name or ruta.stem, {"regular": ruta}) if fuente is not None else None
+
+
+def planificar(original: Path, paginas: list[int], lang_out: str, carpeta: Path, elegidas: dict[str, str] | None = None,
+               sistema: dict[str, Familia] | None = None, con_opciones: bool = False,
+               carpeta_elegidas: Path | None = None) -> dict[str, Eleccion]:
+    """Decide, antes de traducir, con qué fuente se escribe cada familia del original en TODO el
+    documento, por este orden:
+
+    1. la misma familia instalada en el equipo, si tiene todas las letras del idioma de destino (sin preguntar);
+    2. la que eligió el usuario (`elegidas`: «sistema:<clave>» o «archivo:<nombre>» en `carpeta_elegidas`);
+    3. la del propio PDF, si dibuja de verdad todas esas letras (raro: suele venir recortada);
+    4. la instalada que más se parece a la vista (y tiene todas las letras);
+    5. ninguna: se queda la letra de BabelDOC.
+
+    `con_opciones` añade, para las que no están instaladas, la lista de sustitutas para la interfaz."""
+    elegidas = elegidas or {}
+    sistema = indice_sistema() if sistema is None else sistema
+    plan: dict[str, Eleccion] = {}
+    with pymupdf.open(original) as doc:
+        del_pdf = extraer_del_pdf(doc, paginas, carpeta / "pdf")
+        for clave, datos in sorted(familias_del_original(doc, paginas).items(), key=lambda x: -x[1]["letras"]):
+            necesarias = letras_necesarias(lang_out, "".join(datos["texto"]))
+            e = Eleccion(clave, datos["nombre"], datos["letras"], "ninguna", ejemplo=datos.get("ejemplo"))
+            plan[clave] = e
+            if not necesarias:
+                e.completa = True
+                continue
+            eleccion = elegidas.get(clave, "")
+            ruta = carpeta_elegidas / Path(eleccion[8:]).name if eleccion.startswith("archivo:") and carpeta_elegidas else None
+            if clave in sistema and sistema[clave].tiene(necesarias, set()):
+                e.origen, e.familia = "instalada", sistema[clave]
+            elif eleccion.startswith("sistema:") and eleccion[8:] in sistema:
+                e.origen, e.familia = "elegida", sistema[eleccion[8:]]
+            elif ruta is not None and ruta.is_file() and _familia_de_archivo(ruta) is not None:
+                e.origen, e.familia = "elegida", _familia_de_archivo(ruta)
+            elif clave in del_pdf and del_pdf[clave].tiene(necesarias, set()):
+                e.origen, e.familia = "pdf", del_pdf[clave]
+            e.completa = e.origen in ("instalada", "pdf") or (e.origen == "elegida" and clave in del_pdf and del_pdf[clave].tiene(necesarias, set()))
+            if e.origen == "instalada" or (e.familia is not None and not con_opciones):
+                continue
+            e.opciones = parecidas(_referencia(doc, datos["xrefs"]), sistema, necesarias)
+            if e.familia is None and e.opciones:
+                e.origen, e.familia = "parecida", sistema[e.opciones[0][0]]
+    log.info("Fuentes: %s", "; ".join(f"{e.nombre} → {e.familia.nombre if e.familia else 'Noto'} ({e.origen})" for e in plan.values()))
+    return plan
+
+
+_ANALISIS: dict[tuple, list[Eleccion]] = {}
+_CERROJO_ANALISIS = threading.Lock()
+
+
+def analizar(original: Path, paginas: list[int], lang_out: str) -> list[Eleccion]:
+    """Las familias del original con sus sustitutas posibles (sin elecciones del usuario), guardando el
+    último análisis: se hace al añadir el PDF y lo reutiliza el selector de la interfaz."""
+    import tempfile
+
+    clave = (str(original), original.stat().st_mtime, tuple(paginas), lang_out)
+    with _CERROJO_ANALISIS:  # lo piden a la vez el hilo que analiza al añadir y la interfaz
+        if clave not in _ANALISIS:
+            with tempfile.TemporaryDirectory() as tmp:
+                plan = planificar(original, paginas, lang_out, Path(tmp), con_opciones=True)
+            while len(_ANALISIS) >= 4:  # cada análisis ocupa poco, pero no hace falta guardar muchos
+                _ANALISIS.pop(next(iter(_ANALISIS)))
+            _ANALISIS[clave] = list(plan.values())
+        return _ANALISIS[clave]
+
+
+def ruta_de_eleccion(valor: str, sistema: dict[str, Familia], carpeta_elegidas: Path) -> Path | None:
+    """El archivo (estilo normal) de una elección «sistema:<clave>» o «archivo:<nombre>»."""
+    if valor.startswith("sistema:") and valor[8:] in sistema:
+        return sistema[valor[8:]].archivos.get("regular")
+    if valor.startswith("archivo:"):
+        ruta = carpeta_elegidas / Path(valor[8:]).name
+        return ruta if ruta.is_file() else None
+    return None
+
+
+def muestra_png(ruta: Path, texto: str, ancho: int = 560, tamano: float = 20.0) -> bytes:
+    """Una línea de `texto` escrita con la fuente de `ruta`, como imagen PNG (para elegir sustituta)."""
+    fuente = _fuente(str(ruta))
+    if fuente is None:
+        raise ValueError("fuente ilegible")
+    escala = 2  # nítida en pantallas de alta densidad
+    tamano = min(tamano, (ancho - 8) / max(fuente.text_length(texto, fontsize=1), 0.01))
+    doc = pymupdf.open()
+    try:
+        pagina = doc.new_page(width=ancho, height=tamano * 1.6)
+        escritor = pymupdf.TextWriter(pagina.rect)
+        escritor.append((4, tamano * 1.15), texto, font=fuente, fontsize=tamano)
+        escritor.write_text(pagina)
+        return pagina.get_pixmap(matrix=pymupdf.Matrix(escala, escala), alpha=False).tobytes("png")
+    finally:
+        doc.close()
+
+
+def plan_a_json(plan: dict[str, Familia | None]) -> dict:
+    return {clave: None if f is None else {"nombre": f.nombre, "recortada": f.recortada,
+                                           "archivos": {e: str(r) for e, r in f.archivos.items()}}
+            for clave, f in plan.items()}
+
+
+def plan_desde_json(datos: dict) -> dict[str, Familia | None]:
+    return {clave: None if d is None else Familia(d["nombre"], {e: Path(r) for e, r in d["archivos"].items()}, bool(d.get("recortada")))
+            for clave, d in datos.items()}
+
+
+def de_plan(plan: dict[str, Familia | None] | None, nombre_original: str, texto: str, estilos: set[str],
+            del_pdf: dict[str, Familia], sistema: dict[str, Familia]) -> Familia | None:
+    """La fuente de un texto: la del plan del documento si lo hay (y dibuja todas sus letras; si no,
+    ninguna, para no mezclar); sin plan, la primera candidata que sirva."""
+    clave = normalizar(nombre_original)
+    if plan is not None and clave in plan:
+        familia = plan[clave]
+        return familia if familia is not None and familia.tiene(texto, estilos) else None
+    return elegir(nombre_original, texto, estilos, del_pdf, sistema)
 
 
 def css(familia: Familia, carpeta: Path) -> str:
@@ -277,6 +632,7 @@ class Original:
 
     fuente: str | None  # la fuente con más letras
     entrada: str = ""  # arranque en negrita («Monster wolf:», «Area 1-1d – … Guile:»), si lo había
+    tamano: float = 0.0  # tamaño de letra más habitual del original ahí (0: no se sabe)
 
 
 def _original_en(bloques: list[dict], caja: pymupdf.Rect, grosor: dict[str, float], grosor_cuerpo: float) -> Original:
@@ -299,7 +655,8 @@ def _original_en(bloques: list[dict], caja: pymupdf.Rect, grosor: dict[str, floa
     entrada = entrada.strip()
     if not entrada or entrada[-1] not in ":." or len(entrada) > 120 or len(spans) < 2:
         entrada = ""
-    return Original(cuenta.most_common(1)[0][0] if cuenta else None, entrada)
+    tamano = layout.tamano_dominante(spans) if spans else 0.0
+    return Original(cuenta.most_common(1)[0][0] if cuenta else None, entrada, tamano)
 
 
 def poner_entrada_en_negrita(html_texto: str, entrada: str) -> str:
@@ -352,7 +709,7 @@ def _reescribible(spans: list[dict]) -> bool:
 
 
 def respetar_pagina(pagina: pymupdf.Page, original: pymupdf.Page, del_pdf: dict[str, Familia],
-                    sistema: dict[str, Familia], carpeta: Path) -> int:
+                    sistema: dict[str, Familia], carpeta: Path, plan: dict[str, Familia | None] | None = None) -> int:
     """Reescribe con la fuente del original los párrafos que BabelDOC dejó en Noto, y les devuelve el
     arranque en negrita si lo perdieron. Devuelve cuántos párrafos ha reescrito."""
     from .. import corrections
@@ -377,10 +734,18 @@ def respetar_pagina(pagina: pymupdf.Page, original: pymupdf.Page, del_pdf: dict[
             continue
         html_original = layout._html_parrafo(lineas, set())
         html_texto = poner_entrada_en_negrita(html_original, orig.entrada)
-        familia = elegir(orig.fuente, corrections.texto_plano(html_texto), _estilos_html(html_texto), del_pdf, sistema)
-        if familia is not None or html_texto != html_original:
-            planes.append((lineas, caja, html_texto, familia))
+        familia = de_plan(plan, orig.fuente, corrections.texto_plano(html_texto), _estilos_html(html_texto), del_pdf, sistema)
+        encogido = orig.tamano and statistics.median(s["size"] for s in spans) < orig.tamano * ENCOGIDO
+        if familia is not None or html_texto != html_original or encogido:
+            planes.append((lineas, caja, html_texto, familia, orig.tamano))
     return _reescribir(pagina, planes, carpeta)
+
+
+# BabelDOC encoge la letra para que la traducción (más larga) quepa en el hueco del original, aunque haya
+# sitio libre debajo. Si la dejó por debajo de esta parte del tamaño original, el párrafo se vuelve a
+# componer a su tamaño, creciendo hacia abajo.
+ENCOGIDO = 0.95
+REDUCCION_MINIMA = 0.8  # como mucho se reduce al 80 % del original (o al tamaño de BabelDOC si era menor)
 
 
 def _reescribir(pagina: pymupdf.Page, planes: list, carpeta: Path) -> int:
@@ -397,22 +762,30 @@ def _reescribir(pagina: pymupdf.Page, planes: list, carpeta: Path) -> int:
     dibujos = [d["rect"] for d in pagina.get_drawings() if d["rect"].width > 2 and d["rect"].height > 2]
     listos: dict[Path | None, list[tuple[pymupdf.Rect, str]]] = {}
     borrar = []
-    for lineas, caja, html_texto, familia in planes:
-        if familia is None:  # sin fuente parecida: solo se recupera la negrita, en Noto
-            carpeta_fuentes, reglas = layout._fuentes_noto("Serif")
+    for lineas, caja, html_texto, familia, tamano_original in planes:
+        spans = [s for ln in lineas for s in ln["spans"] if s["chars"]]
+        if familia is None:  # sin fuente del original: en Noto, la misma letra (con o sin remates) de BabelDOC
+            sans = sum(len(s["chars"]) for s in spans if "sans" in s["font"].lower()) * 2 > sum(len(s["chars"]) for s in spans)
+            carpeta_fuentes, reglas = layout._fuentes_noto("Sans" if sans else "Serif")
+            if not reglas:
+                continue  # sin Noto a mano se escribiría en otra letra: mejor dejarlo como está
         else:
             carpeta_fuentes, reglas = carpeta, css(familia, carpeta)
-        spans = [s for ln in lineas for s in ln["spans"] if s["chars"]]
-        tamano = statistics.median(s["size"] for s in spans)
+        tamano_babeldoc = statistics.median(s["size"] for s in spans)
+        # Se empieza por el tamaño del original (BabelDOC suele dejarlo encogido) y se crece hacia abajo
+        # si hay sitio libre; solo si ni así cabe se reduce, sin bajar del tamaño al que lo dejó BabelDOC.
+        tamano = max(tamano_babeldoc, tamano_original or 0.0)
+        minimo = min(tamano_babeldoc, tamano * REDUCCION_MINIMA)
         color = statistics.mode(s["color"] for s in spans)
-        alineacion = corrections._alineacion(lineas, caja, tamano)
+        alineacion = corrections._alineacion(lineas, caja, tamano_babeldoc)
         obstaculos = otras + [d for d in dibujos if not d.contains(caja)]
         abajo = layout._hueco_debajo(pagina, caja, obstaculos)
-        destino = pymupdf.Rect(caja.x0, caja.y0, caja.x1 + 0.5, max(caja.y1 + 1, min(abajo, caja.y1 + tamano * 3)))
+        crecer = max(tamano * 3, caja.height * 0.6)
+        destino = pymupdf.Rect(caja.x0, caja.y0, caja.x1 + 0.5, max(caja.y1 + 1, min(abajo, caja.y1 + crecer)))
         t = tamano
         while not layout.cabe(layout.html_parrafo(html_texto, t, color, reglas, alineacion=alineacion), [destino], carpeta_fuentes):
             t -= 0.25
-            if t < tamano * 0.8:
+            if t < minimo - 0.01:
                 break
         else:
             listos.setdefault(carpeta_fuentes, []).append((destino, layout.html_parrafo(html_texto, t, color, reglas, alineacion=alineacion)))
@@ -441,15 +814,16 @@ def _reescribir(pagina: pymupdf.Page, planes: list, carpeta: Path) -> int:
     return hechos
 
 
-def respetar(mono: Path, original: Path, paginas: list[int], carpeta: Path) -> int:
-    """Aplica `respetar_pagina` a `mono` (su página i es la `paginas[i]` del original)."""
+def respetar(mono: Path, original: Path, paginas: list[int], carpeta: Path, plan: dict[str, Familia | None] | None = None) -> int:
+    """Aplica `respetar_pagina` a `mono` (su página i es la `paginas[i]` del original), con las fuentes
+    del `plan` del documento si lo hay."""
     total = 0
     with pymupdf.open(mono) as doc, pymupdf.open(original) as orig:
         del_pdf = extraer_del_pdf(orig, paginas, carpeta / "pdf")
         sistema = indice_sistema()
         for i, n in enumerate(paginas):
             if i < doc.page_count and 1 <= n <= orig.page_count:
-                total += respetar_pagina(doc[i], orig[n - 1], del_pdf, sistema, carpeta)
+                total += respetar_pagina(doc[i], orig[n - 1], del_pdf, sistema, carpeta, plan)
         if total:
             temporal = mono.with_name(mono.name + ".fonts.tmp")
             doc.save(temporal, garbage=4, deflate=True)

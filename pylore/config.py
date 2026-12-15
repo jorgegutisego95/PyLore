@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -74,6 +75,9 @@ class Ajustes:
     idioma_interfaz: str = "auto"
     # Al abrir PyLore, preguntar a GitHub si hay una versión nueva (no envía ningún dato personal).
     buscar_actualizaciones: bool = True
+    # Fuentes elegidas por el usuario para las familias que no tiene instaladas (se recuerdan para los
+    # siguientes PDF): {familia normalizada: «sistema:<clave>» | «archivo:<nombre en data/fonts>»}.
+    fuentes_elegidas: dict[str, str] = field(default_factory=dict)
     # Versión del formato de los ajustes guardados (para actualizar valores por defecto antiguos).
     version: int = 3
 
@@ -118,6 +122,8 @@ class Ajustes:
             raise ValueError(N_("Las páginas por tramo deben estar entre 0 y 500."))
         if not 1 <= int(self.lotes_por_peticion) <= 16:
             raise ValueError(N_("Los lotes por petición deben estar entre 1 y 16."))
+        if not isinstance(self.fuentes_elegidas, dict) or fuentes_validas(self.fuentes_elegidas) != self.fuentes_elegidas:
+            raise ValueError(N_("La lista de fuentes elegidas no es válida."))
         if self.idioma_interfaz not in ("auto", "es", "en"):
             raise ValueError(N_("Idioma de la interfaz no válido."))
 
@@ -139,6 +145,19 @@ def valores_env(carpeta: Path | None = None) -> dict[str, str]:
         if os.environ.get(clave, "").strip():
             base[clave] = os.environ[clave].strip()
     return base
+
+
+_RE_FAMILIA = re.compile(r"[a-z0-9]{1,80}")
+_RE_FUENTE_ELEGIDA = re.compile(r"sistema:[a-z0-9]{1,80}|archivo:[\w .()+-]{1,120}\.(?:ttf|otf)", re.IGNORECASE)
+
+
+def fuentes_validas(datos: object) -> dict[str, str]:
+    """Las fuentes elegidas bien formadas ({familia: «sistema:<clave>» | «archivo:<nombre>.ttf»}); lo
+    demás se descarta (un ajuste roto no debe borrar los otros)."""
+    if not isinstance(datos, dict):
+        return {}
+    return {k: v for k, v in datos.items() if isinstance(k, str) and isinstance(v, str)
+            and _RE_FAMILIA.fullmatch(k) and _RE_FUENTE_ELEGIDA.fullmatch(v)}
 
 
 def ruta_ajustes() -> Path:
@@ -175,6 +194,7 @@ def cargar_ajustes(carpeta: Path | None = None) -> Ajustes:
             for clave, valor in guardados.items():
                 if clave in nombres:
                     setattr(ajustes, clave, valor)
+            ajustes.fuentes_elegidas = fuentes_validas(ajustes.fuentes_elegidas)
         except (OSError, ValueError) as exc:
             log.warning("No se pudo leer %s (%s); se usan los valores por defecto.", archivo, exc)
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import threading
 import time
@@ -21,7 +22,7 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from . import config, pdftools, system, usage
+from . import config, i18n, pdftools, system, usage
 from .engine.pipeline import (
     Cancelado,
     ErrorCuota,
@@ -87,6 +88,9 @@ class Trabajo:
     parcial: str | None = None
     modelo: str = ""
     avisos: list[str] = field(default_factory=list)
+    # Fuentes del original a las que les faltan letras del idioma de destino ([{clave, nombre}]); None
+    # mientras se analizan. Se avisa en la tarjeta para elegir sustituta antes de traducir.
+    fuentes_incompletas: list[dict] | None = None
     estimacion: dict = field(default_factory=dict)
     reanudar_en: float | None = None
     # Tiempo traduciendo de verdad (sin contar esperas de cuota ni pausas entre reanudaciones).
@@ -165,6 +169,10 @@ class EstimadorTiempo:
         return max(0.0, (100 - porcentaje) / ritmo)
 
 
+MAX_FRAGMENTO = 1500  # caracteres de texto seleccionado que se mandan al modelo al retraducir
+MAX_INDICACIONES = 1000  # caracteres de indicaciones del usuario
+
+
 class GestorTrabajos:
     def __init__(self, carpeta_datos: Path | None = None) -> None:
         self.carpeta = carpeta_datos or system.carpeta_datos()
@@ -201,10 +209,14 @@ class GestorTrabajos:
             t = Trabajo.desde_dict(d)
             if t.estado in ESTADOS_FINALES:
                 continue
-            if t.estado != Estado.ESPERANDO_CUOTA:
+            if t.estado == Estado.PREPARADO:
+                t.etapa = N_("Pendiente de confirmar")  # sigue esperando a que el usuario lo confirme: no gasta nada
+            elif t.estado != Estado.ESPERANDO_CUOTA:
                 t.estado, t.etapa = Estado.EN_COLA, N_("En cola (se reanuda donde se quedó)")
             self._trabajos[t.id] = t
             self._orden.append(t.id)
+            if t.estado == Estado.PREPARADO and t.fuentes_incompletas is None:  # se cerró a mitad del análisis
+                threading.Thread(target=self._analizar_fuentes, args=(t,), name="analisis-fuentes", daemon=True).start()
             self._cancelaciones[t.id] = threading.Event()
         if self._orden:
             log.info("Reanudando %d trabajo(s) pendiente(s) de la sesión anterior.", len(self._orden))
@@ -268,7 +280,8 @@ class GestorTrabajos:
         with self._lock:
             for i in self._orden:
                 t = self._trabajos[i]
-                if t.estado not in ESTADOS_FINALES and Path(t.pdf) == pdf and t.opciones.get("paginas") == opciones.paginas:
+                if (t.estado not in ESTADOS_FINALES and Path(t.pdf) == pdf and t.opciones.get("paginas") == opciones.paginas
+                        and not (opciones.fragmento or opciones.indicaciones)):  # una revisión pedida nunca se descarta
                     return t  # ya está en la cola
         estimacion: dict = {}
         try:
@@ -294,7 +307,25 @@ class GestorTrabajos:
             self._tocar()
             self._hay_trabajo.notify_all()
             log.info("Añadido a la cola: %s", pdf)
-            return t
+        if confirmar:
+            threading.Thread(target=self._analizar_fuentes, args=(t,), name="analisis-fuentes", daemon=True).start()
+        return t
+
+    def _analizar_fuentes(self, t: Trabajo) -> None:
+        """Busca, sin gastar cuota, las fuentes del original que no sirven tal cual para el idioma de destino."""
+        from .engine import fonts
+
+        try:
+            pdf = Path(t.pdf)
+            paginas = pdftools.analizar_paginas(t.opciones.get("paginas"), pdftools.numero_paginas(pdf))
+            analisis = fonts.analizar(pdf, paginas, t.opciones.get("lang_out") or i18n.DESTINO_POR_DEFECTO)
+            incompletas = [{"clave": e.clave, "nombre": fonts.nombre_familia(e.nombre)} for e in analisis if not e.completa]
+        except Exception:  # noqa: BLE001 - sin análisis se traduce igual (con la más parecida)
+            log.exception("No se pudieron analizar las fuentes de %s.", t.pdf)
+            incompletas = []
+        with self._lock:
+            t.fuentes_incompletas = incompletas
+            self._tocar()
 
     def confirmar(self, ids: list[str] | None = None, sobrescribir: bool = False) -> int:
         """Pasa a la cola los trabajos pendientes de confirmar (todos si `ids` es None). Con
@@ -334,10 +365,17 @@ class GestorTrabajos:
                 self._tocar()
             return True
 
-    def retraducir_pagina(self, id_trabajo: str, pagina: int, modelo: dict | None = None) -> Trabajo:
+    def retraducir_pagina(self, id_trabajo: str, pagina: int, modelo: dict | None = None,
+                          fragmento: str | None = None, indicaciones: str | None = None) -> Trabajo:
         """Encola la retraducción de UNA página de un trabajo terminado (sin caché, con las mismas
         opciones). Al terminar, la página nueva sustituye a la vieja en sus PDF. `modelo`
-        ({"proveedor", "modelo", "nivel"}) permite usar otro modelo, por ejemplo uno más potente."""
+        ({"proveedor", "modelo", "nivel"}) permite usar otro modelo, por ejemplo uno más potente.
+        `fragmento` (lo que el usuario seleccionó de la traducción) e `indicaciones` (lo que pide) se
+        añaden a las instrucciones del modelo."""
+        # Sin los puntos guía de un índice («Introducción ........ 4»): solo hacen ruido.
+        fragmento = re.sub(r"([.·_…-])\1{3,}", " … ", str(fragmento or ""))
+        fragmento = " ".join(fragmento.split())[:MAX_FRAGMENTO] or None
+        indicaciones = str(indicaciones or "").strip()[:MAX_INDICACIONES] or None
         if modelo is not None:
             modelo = _modelo_valido(modelo)
         original = self.buscar_en_historial(id_trabajo)
@@ -347,7 +385,8 @@ class GestorTrabajos:
         total = pdftools.numero_paginas(Path(original["pdf"]))
         if pagina not in pdftools.analizar_paginas(opciones.get("paginas"), total):
             raise ValueError(N_("Esa página no forma parte de la traducción."))
-        opciones.update(paginas=str(pagina), forzar=True, ignorar_cache=True, modelo_preferido=modelo)
+        opciones.update(paginas=str(pagina), forzar=True, ignorar_cache=True, modelo_preferido=modelo,
+                        fragmento=fragmento, indicaciones=indicaciones)
         t = self.anadir(Path(original["pdf"]), opciones_desde_dict(opciones))
         with self._lock:
             t.sustituye = {"trabajo": id_trabajo, "pagina": pagina}
@@ -682,7 +721,7 @@ class GestorTrabajos:
             else:
                 mensaje = N_("Traducción completa y verificada.")
             if t.terminos and not t.sustituye:
-                mensaje = tr("{m} El motor ha encontrado {n} término(s): pulsa «Términos» para revisarlos y añadirlos al glosario.",
+                mensaje = tr("{m} El motor ha encontrado {n} término(s): pulsa «Autocompletar glosario» para revisarlos y añadirlos.",
                              m=tr(mensaje), n=len(t.terminos))
             if t.sustituye:
                 mensaje = self._sustituir_pagina(t) or mensaje

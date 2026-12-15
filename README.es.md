@@ -52,7 +52,8 @@
   - Estimación de peticiones antes de empezar.
 - **Glosario editable** desde la interfaz, con términos por idioma de destino.
 - **PDF escaneados:** OCR local (RapidOCR), sin enviar imágenes a internet. Solo se traducen las páginas de texto; el texto original se borra respetando el fondo de la página y la traducción se escribe encima, del mismo color. Portadas, mapas e ilustraciones se dejan como están.
-- **Respeta la tipografía:** la traducción usa la fuente del original (o la más parecida instalada en el equipo) y conserva las negritas.
+- **Respeta la tipografía:** la traducción usa la fuente del original (o la más parecida instalada en el equipo), a su tamaño, y conserva las negritas. Al añadir un PDF, PyLore comprueba si sus fuentes tienen todas las letras del idioma de destino; si alguna no las tiene (dejaría letras invisibles), lo avisa y te deja elegir la sustituta entre las fuentes completas del equipo, ordenadas de más a menos parecida y con una muestra de cada una. Si no eliges, usa la más parecida.
+- **Retraducir lo seleccionado:** en la vista previa, selecciona el texto que no ha quedado bien y pulsa **Retraducir lo seleccionado**; puedes añadir indicaciones («la tabla no se ve bien porque…») y la página se vuelve a traducir siguiéndolas.
 - **Claves en el llavero del sistema** (Credential Manager en Windows, GNOME Keyring o KWallet en Linux). Nunca se muestran ni se escriben en el registro.
 - **Interfaz en español o en inglés**, con un selector arriba a la derecha (por defecto, el idioma del sistema).
 - **Consumo bajo:** los párrafos se agrupan en el menor número de peticiones posible y el razonamiento es bajo, así los planes gratuitos dan para mucho más (10 páginas: de 71 a 18 peticiones).
@@ -120,7 +121,7 @@ Necesitas [uv](https://docs.astral.sh/uv/). En **Linux** haz doble clic en `pylo
 1. Al abrir PyLore por primera vez aparece un **asistente**. Elige proveedor, pulsa **Abrir la página de claves**, crea una clave, pégala y pulsa **Comprobar y guardar**.
 2. Arrastra uno o varios PDF a la ventana, o elige una carpeta.
 3. Elige el idioma en **Traducir a**. El de origen déjalo en **Detectar automáticamente**.
-4. ¿Quieres probar primero? Marca **Probar solo algunas páginas** (por ejemplo `1-2`).
+4. ¿Quieres probar primero? Escribe las páginas en **Probar solo algunas páginas** (por ejemplo `1-2`) **antes** de añadir el PDF. Son las páginas del archivo PDF, no los números impresos. La tarjeta del trabajo dice si va a traducir «todas las páginas» o «solo las páginas…».
 5. Pulsa **👁 Vista previa** para comparar mientras traduce.
 6. Al terminar, **guarda** el PDF traducido o bilingüe y revisa la **verificación de completitud**.
 

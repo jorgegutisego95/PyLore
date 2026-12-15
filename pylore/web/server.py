@@ -571,7 +571,8 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         try:
             datos = await request.json()
             pagina = int(datos.get("pagina"))
-            t = gestor.retraducir_pagina(id_trabajo, pagina, datos.get("modelo") or None)
+            t = gestor.retraducir_pagina(id_trabajo, pagina, datos.get("modelo") or None,
+                                         fragmento=datos.get("fragmento"), indicaciones=datos.get("indicaciones"))
         except (TypeError, ValueError) as exc:
             raise HTTPException(400, tr(str(exc)) if str(exc) else N_("Página no válida.")) from exc
         return {"ok": True, "id": t.id}
@@ -716,6 +717,116 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             except Exception:  # noqa: BLE001 - sin propuesta, el usuario la escribe
                 log.warning("No se pudo pedir la traducción de los términos sugeridos.", exc_info=True)
         return {"lang_out": lang_out, "nombre": t.get("nombre"), "terminos": extraidos + sugeridos}
+
+    # --- Fuentes: la del original si está instalada; si no, el usuario elige entre las completas ---
+    def _analizar_fuentes(id_trabajo: str) -> tuple[dict, list]:
+        from ..engine import fonts
+
+        t = gestor.buscar_en_historial(id_trabajo)
+        if not t:
+            raise HTTPException(404, N_("No se encuentra ese trabajo."))
+        pdf = Path(t["pdf"])
+        if not pdf.is_file():
+            raise HTTPException(404, N_("El PDF original ya no existe."))
+        opciones = t.get("opciones") or {}
+        total = pdftools.numero_paginas(pdf)
+        try:
+            paginas = pdftools.analizar_paginas(opciones.get("paginas"), total)
+        except ValueError:
+            paginas = list(range(1, total + 1))
+        return t, fonts.analizar(pdf, paginas, opciones.get("lang_out") or i18n.DESTINO_POR_DEFECTO)
+
+    @app.get("/api/trabajos/{id_trabajo}/fuentes")
+    def fuentes_trabajo(id_trabajo: str):
+        """Las familias de letra del original y, para las que no están en el equipo, las instaladas que
+        tienen todas las letras necesarias, de la más parecida a la menos (sin gastar cuota)."""
+        from ..engine import fonts
+
+        t, plan = _analizar_fuentes(id_trabajo)
+        elegidas = config.cargar_ajustes().fuentes_elegidas
+        propias = sorted(p.name for p in (system.carpeta_datos() / "fonts").glob("*") if p.suffix.lower() in (".ttf", ".otf"))
+        familias = []
+        for e in plan:
+            opciones = [{"valor": f"sistema:{k}", "nombre": n, "parecido": v} for k, n, v in e.opciones[:12]]
+            familias.append({
+                "clave": e.clave, "nombre": fonts.nombre_familia(e.nombre), "letras": e.letras, "origen": e.origen,
+                "instalada": e.origen == "instalada", "completa": e.completa, "ejemplo": (e.ejemplo or {}).get("texto", ""),
+                "elegida": elegidas.get(e.clave, ""), "opciones": opciones,
+                "propias": [{"valor": f"archivo:{n}", "nombre": n} for n in propias],
+            })
+        # Letras propias del idioma de destino, para verlas en las muestras («áéíóúñ¿¡» en español).
+        base = ((t.get("opciones") or {}).get("lang_out") or i18n.DESTINO_POR_DEFECTO).split("-")[0].lower()
+        letras = "".join(dict.fromkeys(fonts.LETRAS_DESTINO.get(base, "")))[:14]
+        return {"nombre": t.get("nombre"), "familias": familias, "letras": letras}
+
+    @app.get("/api/trabajos/{id_trabajo}/fuentes/{clave}/original")
+    def fuente_original(id_trabajo: str, clave: str):
+        """Imagen del trozo del original escrito con esa familia (tal cual se ve en el PDF)."""
+        import pymupdf
+
+        t, plan = _analizar_fuentes(id_trabajo)
+        e = next((x for x in plan if x.clave == clave and x.ejemplo), None)
+        if e is None:
+            raise HTTPException(404, N_("No hay muestra de esa fuente."))
+        with pymupdf.open(t["pdf"]) as doc:
+            caja = pymupdf.Rect(e.ejemplo["caja"]) + (-2, 0, 2, 0)
+            png = doc[e.ejemplo["pagina"] - 1].get_pixmap(matrix=pymupdf.Matrix(2.5, 2.5), clip=caja, alpha=False).tobytes("png")
+        return Response(png, media_type="image/png")
+
+    @app.get("/api/fuentes/muestra")
+    def muestra_fuente(valor: str, texto: str = ""):
+        """Una línea de texto escrita con una fuente candidata («sistema:<clave>» o «archivo:<nombre>»)."""
+        from ..engine import fonts
+
+        if not config.fuentes_validas({"x": valor}):
+            raise HTTPException(400, N_("Fuente no válida."))
+        ruta = fonts.ruta_de_eleccion(valor, fonts.indice_sistema(), system.carpeta_datos() / "fonts")
+        if ruta is None:
+            raise HTTPException(404, N_("Esa fuente ya no está en el equipo."))
+        try:
+            png = fonts.muestra_png(ruta, (texto or "")[:90] or "Aa Bb Cc 123 ÁÉÍÓÚ áéíóú ñ ¿?")
+        except ValueError as exc:
+            raise HTTPException(400, N_("No se puede leer ese archivo de letra.")) from exc
+        return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.put("/api/fuentes/elegida")
+    async def elegir_fuente(request: Request):
+        """Recuerda la fuente elegida para una familia del original (vacío: la más parecida)."""
+        datos = await request.json()
+        familia, valor = str(datos.get("familia", "")), str(datos.get("valor", ""))
+        ajustes = config.cargar_ajustes()
+        elegidas = dict(ajustes.fuentes_elegidas)
+        if valor:
+            if not config.fuentes_validas({familia: valor}):
+                raise HTTPException(400, N_("Fuente no válida."))
+            elegidas[familia] = valor
+        else:
+            elegidas.pop(familia, None)
+        ajustes.fuentes_elegidas = elegidas
+        config.guardar_ajustes(ajustes)
+        return {"elegidas": elegidas}
+
+    @app.post("/api/fuentes/archivo")
+    def subir_fuente(archivo: UploadFile = File(...)):  # noqa: B008 - forma habitual de FastAPI
+        """Guarda un archivo de letra (.ttf u .otf) en data/fonts para poder elegirlo."""
+        import pymupdf
+
+        nombre = Path((archivo.filename or "").replace("\\", "/")).name
+        nombre = re.sub(r"[^\w .()+-]", "_", nombre).strip(" .")
+        nombre = Path(nombre).stem[:110].strip(" .") + Path(nombre).suffix.lower()  # sin perder la extensión
+        if not nombre.lower().endswith((".ttf", ".otf")):
+            raise HTTPException(400, N_("Elige un archivo de letra .ttf u .otf."))
+        contenido = archivo.file.read(30 * 1024 * 1024 + 1)
+        if len(contenido) > 30 * 1024 * 1024:
+            raise HTTPException(400, N_("Ese archivo de letra es demasiado grande."))
+        try:
+            pymupdf.Font(fontbuffer=contenido)
+        except Exception as exc:  # noqa: BLE001 - cualquier fallo al leerla: no es una fuente válida
+            raise HTTPException(400, N_("No se puede leer ese archivo de letra.")) from exc
+        carpeta = system.carpeta_datos() / "fonts"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        (carpeta / nombre).write_bytes(contenido)
+        return {"valor": f"archivo:{nombre}", "nombre": nombre}
 
     @app.get("/api/trabajos/{id_trabajo}/portada")
     def portada(id_trabajo: str, ancho: int = 180):

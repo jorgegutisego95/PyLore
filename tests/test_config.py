@@ -87,3 +87,12 @@ def test_migracion_al_mejor_flash_gratuito(tmp_path):
                                    "respaldo": [{"proveedor": "openai", "modelo": "gpt-x", "nivel": "low"}]}), encoding="utf-8")
     a = config.cargar_ajustes(tmp_path)
     assert a.modelo == "gemini-4-hydrogen" and [e["modelo"] for e in a.respaldo] == ["gpt-x"]
+
+
+def test_fuentes_elegidas_mal_formadas_se_descartan():
+    from pylore import config
+
+    assert config.fuentes_validas({"marcellus": "sistema:p052", "myriad": "archivo:Mia Fuente.otf",
+                                   "x": "archivo:../../etc/passwd", "Mal": "sistema:p052", "y": 3}) == {
+        "marcellus": "sistema:p052", "myriad": "archivo:Mia Fuente.otf"}
+    assert config.fuentes_validas(None) == {}

@@ -427,6 +427,18 @@ def test_retraducir_pagina_valida(gestor, fabrica_pdf, tmp_path):
     r = gestor.retraducir_pagina(t.id, 3, {"proveedor": "openai", "modelo": " gpt-x ", "nivel": "high"})
     assert r.opciones["paginas"] == "3" and r.opciones["modelo_preferido"] == {"proveedor": "openai", "modelo": "gpt-x", "nivel": "high"}
     assert r.sustituye == {"trabajo": t.id, "pagina": 3}
+    assert r.opciones["fragmento"] is None and r.opciones["indicaciones"] is None
+
+
+def test_retraducir_lo_seleccionado_con_indicaciones(gestor, fabrica_pdf):
+    """«Retraducir lo seleccionado»: el texto marcado y las indicaciones del usuario viajan en las opciones."""
+    pdf = fabrica_pdf("b.pdf", ["1", "2"])
+    t = _terminado(gestor, pdf, fabrica_pdf("b-es.pdf", ["1", "2"]), None)
+    r = gestor.retraducir_pagina(t.id, 2, fragmento="  la  tabla\nmal  " + "x" * 3000, indicaciones=" La tabla no se ve bien ")
+    assert r.opciones["fragmento"].startswith("la tabla mal x") and len(r.opciones["fragmento"]) == 1500
+    assert r.opciones["indicaciones"] == "La tabla no se ve bien"
+    r = gestor.retraducir_pagina(t.id, 1, fragmento="Introducción ............ 4 Premisa ..... 5")
+    assert r.opciones["fragmento"] == "Introducción … 4 Premisa … 5"
 
 
 @pytest.mark.parametrize("diseno", ["lado_a_lado", "alterno"])
@@ -523,3 +535,53 @@ def test_sustituir_muchas_veces_no_engorda_el_pdf(gestor, tmp_path):
     assert mono.stat().st_size < inicial * 1.3
     with pymupdf.open(mono) as d:
         assert d[1].get_text().strip() == "t2 v7"
+
+
+def test_pendiente_de_confirmar_no_arranca_solo_tras_un_cierre(gestor, fabrica_pdf, tmp_path):
+    """Al volver a abrir PyLore, lo que esperaba confirmación sigue esperando: no gasta cuota sin permiso."""
+    t = gestor.anadir(fabrica_pdf("p.pdf", ["x"]), OpcionesTraduccion(), confirmar=True)
+    gestor.pausar(False)
+    nuevo = GestorTrabajos(tmp_path / "estado-cola")
+    assert nuevo.obtener(t.id).estado == Estado.PREPARADO
+    assert nuevo.confirmar([t.id]) == 1 and nuevo.obtener(t.id).estado == Estado.EN_COLA
+
+
+def test_al_anadir_se_avisan_las_fuentes_incompletas(gestor, fabrica_pdf, monkeypatch):
+    """Sin gastar cuota, al añadir el PDF se buscan las fuentes a las que les faltan letras del destino."""
+    from pylore.engine import fonts
+
+    analisis = [fonts.Eleccion("marcellus", "Marcellus-Regular", 100, "parecida"),
+                fonts.Eleccion("myriad", "MyriadPro-Regular", 50, "instalada", completa=True)]
+    monkeypatch.setattr(fonts, "analizar", lambda pdf, paginas, lang: analisis)
+    t = gestor.anadir(fabrica_pdf("f.pdf", ["x"]), OpcionesTraduccion(), confirmar=True)
+    for _ in range(100):
+        if t.fuentes_incompletas is not None:
+            break
+        time.sleep(0.05)
+    assert t.fuentes_incompletas == [{"clave": "marcellus", "nombre": "Marcellus"}]
+
+
+def test_dos_revisiones_de_la_misma_pagina_no_se_juntan(gestor, fabrica_pdf):
+    """Una retraducción con indicaciones no se descarta aunque ya haya otra de esa página en la cola."""
+    pdf = fabrica_pdf("c.pdf", ["1", "2"])
+    t = _terminado(gestor, pdf, fabrica_pdf("c-es.pdf", ["1", "2"]), None)
+    a = gestor.retraducir_pagina(t.id, 2)
+    b = gestor.retraducir_pagina(t.id, 2, indicaciones="La tabla no se ve bien")
+    assert a.id != b.id and b.opciones["indicaciones"] == "La tabla no se ve bien"
+
+
+def test_elegir_otra_fuente_no_tira_los_tramos_traducidos(tmp_path):
+    """Las fuentes solo cambian cómo se escribe: al cambiarlas se rehace el plan de fuentes, pero los
+    tramos ya traducidos (y pagados) se conservan. Otras opciones sí obligan a rehacerlos."""
+    from pylore.engine.pipeline import comprobar_firma
+
+    comprobar_firma(tmp_path, "firma", {})
+    (tmp_path / "chunk_0_mono.pdf").write_bytes(b"x")
+    (tmp_path / "fonts_plan.json").write_text("{}")
+    comprobar_firma(tmp_path, "firma", {"marcellus": "sistema:ubuntu"})
+    assert (tmp_path / "chunk_0_mono.pdf").exists() and not (tmp_path / "fonts_plan.json").exists()
+    (tmp_path / "fonts_plan.json").write_text("{}")
+    comprobar_firma(tmp_path, "firma", {"marcellus": "sistema:ubuntu"})
+    assert (tmp_path / "fonts_plan.json").exists()  # sin cambios: se reutiliza
+    comprobar_firma(tmp_path, "otra", {"marcellus": "sistema:ubuntu"})
+    assert not (tmp_path / "chunk_0_mono.pdf").exists()

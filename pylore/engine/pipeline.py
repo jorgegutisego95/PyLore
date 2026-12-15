@@ -26,7 +26,7 @@ import pymupdf
 from .. import config, glossary, i18n, pdftools, prompt, system
 from ..i18n import N_, tr
 from ..providers import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, modelo_ligero, obtener_proveedor
-from . import dropcaps, figures, fonts, layout, lists, rescue, scanned, tables
+from . import dropcaps, figures, fonts, iconos, layout, lists, rescue, scanned, tables
 from .llm import ErrorSaturacion, TraduccionCancelada, TraductorRolLLM
 
 log = logging.getLogger(__name__)
@@ -97,6 +97,10 @@ class OpcionesTraduccion:
     # Modelo con el que empezar (p. ej. uno más potente al retraducir una página): {"proveedor",
     # "modelo", "nivel"}. Los de la cadena de Ajustes quedan detrás como respaldo.
     modelo_preferido: dict | None = None
+    # «Retraducir lo seleccionado»: la parte de la traducción anterior que el usuario marcó como mal y
+    # sus indicaciones para la IA («la tabla no se ve bien porque…»). Se añaden a las instrucciones.
+    fragmento: str | None = None
+    indicaciones: str | None = None
 
 
 @dataclass
@@ -181,6 +185,22 @@ def ya_traducido(pdf: Path, opciones: OpcionesTraduccion) -> bool:
     return all(pdftools.es_pdf_valido(r) for r in quiere)
 
 
+def comprobar_firma(cw: Path, firma: str, elegidas: dict[str, str]) -> None:
+    """Un trabajo reanudado solo reutiliza lo hecho si las opciones son las mismas (`firma`). Las fuentes
+    elegidas no cambian la traducción, solo cómo se escribe: si cambian, se rehace el plan de fuentes,
+    pero los tramos ya traducidos (y pagados) se conservan."""
+    firma_ruta = cw / "signature.json"
+    if firma_ruta.exists() and firma_ruta.read_text(encoding="utf-8") != firma:
+        for f in [*cw.glob("chunk*.pdf"), *cw.glob("dropcaps*"), *cw.glob("tables*"), *cw.glob("figures*"), *cw.glob("scanned*"),
+                  *cw.glob("fonts_done*"), *cw.glob("fonts_plan*"), *cw.glob("icons*")]:
+            f.unlink(missing_ok=True)
+    firma_ruta.write_text(firma, encoding="utf-8")
+    firma_fuentes, ruta_firma_fuentes = json.dumps(elegidas, sort_keys=True), cw / "fonts_signature.json"
+    if not ruta_firma_fuentes.exists() or ruta_firma_fuentes.read_text(encoding="utf-8") != firma_fuentes:
+        (cw / "fonts_plan.json").unlink(missing_ok=True)
+        ruta_firma_fuentes.write_text(firma_fuentes, encoding="utf-8")
+
+
 def crear_cadena_clientes(ajustes: config.Ajustes, preferido: dict | None = None) -> list:
     """Clientes de la cadena principal + respaldo; se saltan los proveedores sin clave. Con `preferido`,
     ese modelo va primero y la cadena de Ajustes detrás, como respaldo."""
@@ -211,12 +231,12 @@ def crear_cadena_clientes(ajustes: config.Ajustes, preferido: dict | None = None
     return clientes
 
 
-def zonas_sin_rescate(protegidas: dict[int, list], tablas: list) -> dict[int, list]:
+def zonas_sin_rescate(protegidas: dict[int, list], tablas: list, parrafos_iconos: list | None = None) -> dict[int, list]:
     """Zonas de cada página (base 1) que el rescate de párrafos sin traducir no toca: mapas y portadas
     (se dejan como el original) y tablas e índices (ya los compone PyLore: «rescatarlos» los volvería a
     escribir encima, tapando lo traducido)."""
     zonas = {n: [*v] for n, v in protegidas.items()}
-    for t in tablas:
+    for t in [*tablas, *(parrafos_iconos or [])]:
         zonas.setdefault(t.pagina, []).append(list(t.caja))
     return zonas
 
@@ -301,13 +321,10 @@ class MotorBabelDOC:
         cw.mkdir(parents=True, exist_ok=True)
         # Un trabajo reanudado solo reutiliza tramos si las opciones son las mismas.
         firma = json.dumps({"paginas": paginas, "tramo": ajustes.paginas_por_tramo, "salida": opciones.salida,
-                            "lang": lang_in, "destino": opciones.lang_out, "glosario": opciones.usar_glosario, "ocr": opciones.ocr}, sort_keys=True)
-        firma_ruta = cw / "signature.json"
-        if firma_ruta.exists() and firma_ruta.read_text(encoding="utf-8") != firma:
-            for f in [*cw.glob("chunk*.pdf"), *cw.glob("dropcaps*"), *cw.glob("tables*"), *cw.glob("figures*"), *cw.glob("scanned*"),
-                      *cw.glob("fonts_done*")]:
-                f.unlink(missing_ok=True)
-        firma_ruta.write_text(firma, encoding="utf-8")
+                            "lang": lang_in, "destino": opciones.lang_out, "glosario": opciones.usar_glosario, "ocr": opciones.ocr,
+                            "fragmento": opciones.fragmento, "indicaciones": opciones.indicaciones}, sort_keys=True)
+        elegidas = dict(ajustes.fuentes_elegidas or {})
+        comprobar_firma(cw, firma, elegidas)
 
         exito = False
         try:
@@ -373,7 +390,7 @@ class MotorBabelDOC:
                 protegidas = figures.cargar(info_figuras)
             else:
                 try:
-                    protegidas = figures.preparar(pdf_a_traducir, pdf_figuras, paginas)
+                    protegidas = figures.preparar(pdf_a_traducir, pdf_figuras, paginas, original=pdf)
                 except Exception:  # noqa: BLE001 - sin este paso se traduce todo, como antes
                     log.exception("No se pudo preparar el texto de mapas y portadas; se traduce todo.")
                     protegidas = {}
@@ -382,6 +399,24 @@ class MotorBabelDOC:
                 pdf_a_traducir = pdf_figuras
             else:
                 protegidas = {}
+
+            # --- Iconos dentro del texto: PyLore compone esos párrafos con el icono en su sitio ---
+            lista_iconos: list[iconos.Parrafo] = []
+            pdf_iconos, info_iconos = cw / "icons.pdf", cw / "icons.json"
+            if info_iconos.exists():
+                lista_iconos = iconos.cargar(info_iconos)
+            else:
+                try:
+                    ocupadas = zonas_sin_rescate(protegidas, lista_tablas)
+                    lista_iconos = iconos.preparar(pdf_a_traducir, pdf, pdf_iconos, paginas, cw / "icons", ocupadas)
+                except Exception:  # noqa: BLE001 - sin este paso los iconos se quedan donde estaban, como antes
+                    log.exception("No se pudieron preparar los párrafos con iconos; se traducen como texto normal.")
+                    lista_iconos = []
+                iconos.guardar(lista_iconos, info_iconos)
+            if lista_iconos and pdftools.es_pdf_valido(pdf_iconos):
+                pdf_a_traducir = pdf_iconos
+            else:
+                lista_iconos = []
 
             # --- Traductor con la cadena de modelos ---
             clientes = crear_cadena_clientes(ajustes, opciones.modelo_preferido)
@@ -397,7 +432,7 @@ class MotorBabelDOC:
 
             traductor = TraductorRolLLM(
                 clientes,
-                prompt.construir_prompt_sistema(lang_in, opciones.lang_out),
+                prompt.construir_prompt_sistema(lang_in, opciones.lang_out, fragmento=opciones.fragmento, indicaciones=opciones.indicaciones),
                 lang_in=lang_in,
                 lang_out=opciones.lang_out,
                 rpm=ajustes.peticiones_por_minuto,
@@ -414,6 +449,9 @@ class MotorBabelDOC:
                 if entradas:
                     log.info("Glosario: %d términos para %s (de %d en total).", len(utiles), opciones.lang_out, len(entradas))
                 objeto_glosario = glossary.a_glosario_babeldoc(entradas, opciones.lang_out)
+
+            # --- Una fuente por familia del original para todo el documento ---
+            plan_fuentes = self._plan_fuentes(pdf, paginas, opciones.lang_out, elegidas, cw)
 
             # --- Tramos ---
             tramos = layout.dividir_en_tramos(paginas, ajustes.paginas_por_tramo)
@@ -468,16 +506,18 @@ class MotorBabelDOC:
                 if k not in ya_fuentes:
                     try:
                         # La fuente del original (o la más parecida del equipo) y las negritas de arranque.
-                        fonts.respetar(mono_k, pdf, tramo, cw / "fonts")
+                        fonts.respetar(mono_k, pdf, tramo, cw / "fonts", plan_fuentes)
                     except Exception:  # noqa: BLE001 - sin este paso el texto se queda en Noto, como antes
                         log.exception("No se pudieron aplicar las fuentes del original.")
                     hechas_fuentes.write_text(json.dumps(sorted(ya_fuentes | {k})), encoding="utf-8")
                 if lista_capitales:
                     self._componer_capitales(mono_k, tramo, lista_capitales, cw, traductor, opciones)
                 if lista_tablas:
-                    self._componer_tablas(mono_k, pdf, tramo, lista_tablas, cw, traductor, opciones)
+                    self._componer_tablas(mono_k, pdf, tramo, lista_tablas, cw, traductor, opciones, plan_fuentes)
+                if lista_iconos:
+                    self._componer_iconos(mono_k, pdf, tramo, lista_iconos, cw, traductor, opciones, plan_fuentes)
                 if not i18n.mismo_idioma(lang_in, opciones.lang_out):
-                    self._rescatar(mono_k, pdf, tramo, traductor, opciones, zonas_sin_rescate(protegidas, lista_tablas))
+                    self._rescatar(mono_k, pdf, tramo, traductor, opciones, zonas_sin_rescate(protegidas, lista_tablas, lista_iconos))
                 if escaneadas:
                     self._traducir_escaneadas(mono_k, pdf, tramo, escaneadas, cw, traductor, opciones)
                 with pymupdf.open(mono_k) as d:
@@ -581,7 +621,25 @@ class MotorBabelDOC:
         dropcaps.restaurar(mono_k, por_indice, traducciones)
         hechas_ruta.write_text(json.dumps(sorted(hechas | {c.clave for c in listas})), encoding="utf-8")
 
-    def _componer_tablas(self, mono_k: Path, original: Path, tramo: list[int], lista: list, cw: Path, traductor, opciones) -> None:
+    def _plan_fuentes(self, pdf: Path, paginas: list[int], lang_out: str, elegidas: dict[str, str], cw: Path) -> dict | None:
+        """Con qué fuente se escribe cada familia del original ({familia: Familia | None}); se guarda en
+        `fonts_plan.json` para que un trabajo reanudado use las mismas. None si no se pudo decidir (se
+        elige párrafo a párrafo, como antes)."""
+        ruta = cw / "fonts_plan.json"
+        try:
+            if ruta.exists():
+                return fonts.plan_desde_json(json.loads(ruta.read_text(encoding="utf-8")))
+            plan = fonts.planificar(pdf, paginas, lang_out, cw / "fonts", elegidas,
+                                    carpeta_elegidas=system.carpeta_datos() / "fonts")
+            simple = {clave: e.familia for clave, e in plan.items()}
+            ruta.write_text(json.dumps(fonts.plan_a_json(simple), ensure_ascii=False), encoding="utf-8")
+            return simple
+        except Exception:  # noqa: BLE001 - sin plan se elige párrafo a párrafo, como antes
+            log.exception("No se pudo decidir las fuentes del documento.")
+            return None
+
+    def _componer_tablas(self, mono_k: Path, original: Path, tramo: list[int], lista: list, cw: Path, traductor, opciones,
+                         plan_fuentes: dict | None = None) -> None:
         """Traduce (una petición) las celdas de las tablas de un tramo y las escribe en su sitio. Como con
         las capitales, lo compuesto se anota y una petición fallida se reintenta al reanudar; una celda
         que el modelo no devuelva se escribe en el original, para que la tabla nunca quede vacía."""
@@ -600,8 +658,29 @@ class MotorBabelDOC:
         por_indice: dict[int, list] = {}
         for t in pendientes:
             por_indice.setdefault(tramo.index(t.pagina), []).append(t)
-        tables.restaurar(mono_k, por_indice, traducciones, original, cw / "fonts")
+        tables.restaurar(mono_k, por_indice, traducciones, original, cw / "fonts", plan_fuentes)
         hechas_ruta.write_text(json.dumps(sorted(hechas | {t.clave for t in pendientes})), encoding="utf-8")
+
+    def _componer_iconos(self, mono_k: Path, original: Path, tramo: list[int], lista: list, cw: Path, traductor, opciones,
+                         plan_fuentes: dict | None = None) -> None:
+        """Traduce (una petición) los párrafos con iconos de un tramo y los compone con el icono dentro de
+        la línea. Como con las tablas, lo compuesto se anota y una petición fallida se reintenta al reanudar."""
+        hechas_ruta, trad_ruta = cw / "icons_done.json", cw / "icons_translated.json"
+        hechas = set(json.loads(hechas_ruta.read_text(encoding="utf-8"))) if hechas_ruta.exists() else set()
+        traducciones = json.loads(trad_ruta.read_text(encoding="utf-8")) if trad_ruta.exists() else {}
+        pendientes = [p for p in lista if p.pagina in tramo and p.clave not in hechas]
+        if not pendientes:
+            return
+        sin_traducir = [p for p in pendientes if p.clave not in traducciones]
+        if sin_traducir:
+            respuesta = traductor.traducir_aparte(iconos.prompt_traduccion(sin_traducir, i18n.destino(opciones.lang_out).nombre_en))
+            traducciones |= iconos.leer_traducciones(respuesta, sin_traducir)
+            trad_ruta.write_text(json.dumps(traducciones, ensure_ascii=False), encoding="utf-8")
+        por_indice: dict[int, list] = {}
+        for p in pendientes:
+            por_indice.setdefault(tramo.index(p.pagina), []).append(p)
+        iconos.restaurar(mono_k, por_indice, traducciones, original, cw / "icons", cw / "fonts", plan_fuentes)
+        hechas_ruta.write_text(json.dumps(sorted(hechas | {p.clave for p in pendientes})), encoding="utf-8")
 
     def _traducir_escaneadas(self, mono_k: Path, original: Path, tramo: list[int], escaneadas: list, cw: Path,
                              traductor, opciones) -> None:
@@ -687,7 +766,7 @@ class MotorBabelDOC:
                 report_interval=0.5,
                 watermark_output_mode=WatermarkOutputMode.NoWatermark,
                 min_text_length=2,
-                custom_system_prompt=prompt.construir_prompt_sistema(lang_in, opciones.lang_out),
+                custom_system_prompt=prompt.construir_prompt_sistema(lang_in, opciones.lang_out, fragmento=opciones.fragmento, indicaciones=opciones.indicaciones),
                 # Letra parecida a la del original (con o sin remates); las fuentes del PDF no se
                 # pueden reutilizar porque suelen venir recortadas, sin ñ ni tildes.
                 primary_font_family=pdftools.familia_tipografica(pdf, paginas),

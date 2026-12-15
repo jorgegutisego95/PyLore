@@ -19,6 +19,46 @@ antes como 2.x se retiran de GitHub.
   parecida del equipo) en lugar de Noto, y los puntos guía conservan su estilo («. . .» o «...»).
 - El repaso de párrafos sin traducir ya no reescribe tablas ni índices que PyLore ha compuesto
   (podía taparlos).
+- **La letra ya no se encoge sin motivo:** BabelDOC reducía los párrafos (hasta un 70 %) para que
+  cupieran en el hueco del original aunque hubiera sitio libre debajo. Ahora vuelven al tamaño del
+  original y crecen hacia abajo; solo se reducen si de verdad no caben.
+- **Leyendas con números en círculo, listas y párrafos estrechos:** se tomaban por tablas (41 zonas
+  en el manual del tester), con la letra encogida, en Noto Serif y con el título pegado al texto.
+  Ahora se dejan como párrafos normales; en las listas de verdad, un título en negrita va aparte y
+  una descripción partida en varias líneas es un solo elemento.
+- **Iconos que tapaban el texto:** los iconos pequeños dentro de una frase («al llegar a ciertos
+  puntos (✋) en el marcador…») se quedaban en su sitio mientras la traducción se recolocaba, y
+  acababan encima de otras palabras. Ahora el icono viaja dentro de la frase y se dibuja donde cae
+  en la traducción. Si no se puede saber dónde va, se deja donde estaba.
+- **Páginas de reglas tomadas por mapas:** se analizaban después de quitarles el texto de las tablas,
+  y quedaban con títulos en inglés, trozos de palabras sueltos y la página original pegada decenas
+  de veces. Ahora se analiza el original.
+
+### Fuentes
+- **Letras invisibles (á, é, ñ, j, «fi»…):** la fuente que trae el PDF suele tener solo las letras
+  del texto original; algunas figuraban pero sin dibujo y no se detectaba. Ahora se comprueba que
+  cada letra se dibuje de verdad.
+- **Aviso de fuentes incompletas:** al añadir un PDF se analizan sus fuentes. Si alguna no tiene
+  todas las letras del idioma de destino, la tarjeta lo avisa y **Elegir sustitutas** muestra, para
+  cada una, las fuentes completas del equipo ordenadas por parecido, con una muestra y el texto
+  original al lado (o un archivo .ttf/.otf tuyo). Si no eliges, se usa la más parecida. La elección
+  se recuerda. Nunca se mezclan dos fuentes en un mismo párrafo, y si la fuente original está
+  instalada se usa sin preguntar.
+- **Myriad Condensed en lugar de Myriad:** las variantes estrechas o finas («Condensed», «Narrow»,
+  «Light») ya no cuentan como la misma familia.
+
+### Revisión
+- **Retraducir lo seleccionado:** en la vista previa, al seleccionar texto aparecen **Copiar** y
+  **Retraducir lo seleccionado**. Puedes añadir indicaciones («la tabla no se ve bien porque…») y
+  la página se vuelve a traducir teniéndolas en cuenta.
+- El botón «Términos» pasa a llamarse **Autocompletar glosario**.
+
+### Cola
+- **Selector de páginas:** con la casilla desmarcada, el campo seguía mostrando el último rango
+  (p. ej. «10-20») y se traducía el documento entero. Ahora lo que se ve es lo que se envía: escribir
+  un rango marca la casilla, y la tarjeta dice «todas las páginas» o «solo las páginas…».
+- Un PDF **pendiente de confirmar** ya no empieza a traducirse solo (gastando cuota) al cerrar y
+  volver a abrir PyLore.
 
 ## [0.5.0] — 2026-12-14
 Arreglos del tercer informe del tester.

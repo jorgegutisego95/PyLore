@@ -50,7 +50,8 @@
   - Request estimate before starting.
 - **Glossary** editable from the app, with terms per target language.
 - **Scanned PDFs:** local OCR (RapidOCR), without sending images anywhere. Only text pages are translated; the original text is removed keeping the page background, and the translation is written on top in the same colour. Covers, maps and illustrations are left as they are.
-- **Keeps the typography:** the translation uses the original font (or the closest one installed on your computer) and keeps bold text.
+- **Keeps the typography:** the translation uses the original font (or the closest one installed on your computer), at its size, and keeps bold text. When you add a PDF, PyLore checks whether its fonts have every letter of the target language; if one doesn't (it would leave invisible letters), it tells you and lets you pick a replacement among the complete fonts on your computer, ordered from most to least similar, each with a sample. If you don't choose, it uses the most similar one.
+- **Retranslate a selection:** in the preview, select the text that didn't come out right and click **Retranslate the selection**; you can add notes ("the table looks wrong because…") and the page is translated again following them.
 - **Keys in the system keyring** (Credential Manager on Windows, GNOME Keyring or KWallet on Linux). They are never shown or written to the log.
 - **Interface in English or Spanish**, switchable from the top-right corner (it follows your system language by default).
 - **Low usage:** paragraphs are grouped into as few requests as possible and reasoning stays low, so the free tiers go a long way (10 pages: 71 → 18 requests).
@@ -119,7 +120,7 @@ You need [uv](https://docs.astral.sh/uv/). On **Linux** double-click `pylore.sh`
 1. The first time you open PyLore a **wizard** appears. Choose a provider, click **Open the keys page**, create a key, paste it and click **Check and save**. (If the interface is in Spanish, switch it to English with the **EN** selector at the top right.)
 2. Drag one or more PDFs into the window, or choose a folder.
 3. Pick the target in **Translate into**. Leave the source on **Detect automatically**.
-4. Want to try first? Tick **Try only some pages**, for example `1-2`.
+4. Want to try first? Type the pages in **Try only some pages** (for example `1-2`) **before** adding the PDF. They are the PDF file's pages, not the printed numbers. The job card says whether it will translate "all pages" or "only pages…".
 5. Click **👁 Preview** to compare while it translates.
 6. When it finishes, **save** the translated or bilingual PDF and review the **completeness check**.
 

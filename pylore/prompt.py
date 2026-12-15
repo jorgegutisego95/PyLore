@@ -24,12 +24,16 @@ EJEMPLOS = {"es": "Ini +1; Atq mordisco +3 cuerpo a cuerpo (1d6); CA 12; DG 3d8;
 
 
 def construir_prompt_sistema(
-    lang_in: str = "auto", lang_out: str = i18n.DESTINO_POR_DEFECTO, glosario: list[EntradaGlosario] | None = None
+    lang_in: str = "auto", lang_out: str = i18n.DESTINO_POR_DEFECTO, glosario: list[EntradaGlosario] | None = None,
+    fragmento: str | None = None, indicaciones: str | None = None,
 ) -> str:
     """Reglas de traducción fiel y completa para manuales de rol.
 
     El glosario se pasa a BabelDOC como objeto y solo se envían los términos presentes en
     cada lote; si se incluye aquí (`glosario`), se añade completo (útil para la CLI de pruebas).
+
+    `fragmento` e `indicaciones` vienen de «Retraducir lo seleccionado»: la parte de la traducción
+    anterior que el usuario marcó como mal y lo que pide para arreglarla.
     """
     destino = i18n.destino(lang_out)
     origen = i18n.nombre_origen_en(lang_in)
@@ -72,6 +76,13 @@ def construir_prompt_sistema(
     ]
     if destino.nota:
         reglas.append(f"9. {destino.nota}")
+    if fragmento or indicaciones:
+        reglas.append("REVIEW REQUEST: this page was already translated and the user found problems in the result.")
+        if fragmento:
+            reglas.append(f"The user marked this part of the previous translation as wrong: «{fragmento}». Translate the "
+                          "source text it comes from again with special care.")
+        if indicaciones:
+            reglas.append(f"The user's notes (follow them as long as they do not break rules 1-3): {indicaciones}")
     if glosario:
         reglas.append("MANDATORY GLOSSARY (always use these equivalents):")
         reglas.extend(f"- {e.original} → {e.traduccion}" for e in glosario)

@@ -122,3 +122,139 @@ def test_reescribe_con_la_fuente_y_recupera_la_negrita(tmp_path, monkeypatch):
     assert negrita["flags"] & 16 or "Bold" in negrita["font"]
     # Ya reescrito: otra pasada no lo toca.
     assert fonts.respetar(mono_ruta, original_ruta, [1], tmp_path / "f") == 0
+
+
+@pytest.mark.parametrize(("nombre", "clave"), [
+    ("MyriadPro-Regular", "myriad"), ("Myriad Pro Condensed", "myriadcondensed"), ("MyriadPro-CondIt", "myriadcondensed"),
+    ("MyriadPro-SemiboldCond", "myriadcondensed"), ("Arial Narrow", "arialcondensed"), ("Open Sans Light", "opensanslight"),
+    ("MarcellusSC-Regular", "marcellussc"),
+])
+def test_una_variante_estrecha_o_fina_es_otra_familia(nombre, clave):
+    """La Myriad Pro Condensed del tester salía en lugar de la Myriad Pro normal: eran la misma «familia»."""
+    assert fonts.normalizar(nombre) == clave
+
+
+def test_nombre_visible_sin_estilo():
+    assert fonts.nombre_familia("C059 Bold Italic") == "C059"
+    assert fonts.nombre_familia("MyriadPro-Regular") == "Myriad Pro"
+    assert fonts.nombre_familia("MyriadPro-SemiboldCond") == "Myriad Pro"
+    assert fonts.nombre_familia("JI-Pipals") == "JI Pipals"
+    assert fonts.nombre_familia("MarcellusSC-Regular") == "Marcellus SC"
+    assert fonts.nombre_familia("Myriad Pro Condensed") == "Myriad Pro Condensed"
+
+
+def test_letras_sin_dibujo_no_cuentan(tmp_path, monkeypatch):
+    """Las fuentes recortadas del PDF dicen tener la «á» pero no la dibujan: solo se comprueba
+    dibujándola, y solo en las del PDF (las instaladas están completas)."""
+    familia = _familia(tmp_path, "Recortada")
+    assert fonts._dibuja(str(familia.archivos["regular"]), "a")
+    assert familia.tiene("canción", set())
+    monkeypatch.setattr(fonts, "_dibuja", lambda ruta, c: c != "ó")
+    familia.recortada = True
+    assert not familia.tiene("canción", set())
+    assert familia.tiene("cancion", set())
+
+
+def test_letras_necesarias_por_idioma():
+    es = fonts.letras_necesarias("es", "Hello ©ł")
+    assert {"ñ", "á", "¿", "¡", "H", "e"} <= set(es) and "©" not in es and "ł" not in es
+    assert "ß" in fonts.letras_necesarias("de")
+    assert fonts.letras_necesarias("zh-CN", "Hello") == ""  # otra escritura: se queda la letra de BabelDOC
+
+
+def _plan(tmp_path, monkeypatch, sistema, **kw):
+    original = tmp_path / "o.pdf"
+    doc = pymupdf.open()
+    doc.new_page()
+    doc.save(original)
+    monkeypatch.setattr(fonts, "familias_del_original", lambda d, p: {
+        "marcellus": {"nombre": "Marcellus-Regular", "letras": 100, "texto": set("Rules"), "xrefs": [1]}})
+    monkeypatch.setattr(fonts, "_referencia", lambda d, x: pymupdf.Font("tiro"))
+    monkeypatch.setattr(fonts, "extraer_del_pdf", lambda *a: {})
+    fonts._PARECIDAS.clear()
+    return fonts.planificar(original, [1], kw.pop("lang", "es"), tmp_path / "f", sistema=sistema, **kw)["marcellus"]
+
+
+def _sola(tmp_path, nombre, interna) -> fonts.Familia:
+    ruta = tmp_path / f"{nombre}.cff"
+    ruta.write_bytes(pymupdf.Font(interna).buffer)
+    return fonts.Familia(nombre, {"regular": ruta})
+
+
+def test_plan_usa_la_instalada_y_si_no_la_mas_parecida(tmp_path, monkeypatch):
+    times, helv, mono = _sola(tmp_path, "Times", "tiro"), _sola(tmp_path, "Helvetica", "helv"), _sola(tmp_path, "Courier", "cour")
+    marcellus = _sola(tmp_path, "Marcellus", "helv")
+    # Instalada: se usa, sin preguntar ni buscar parecidas.
+    e = _plan(tmp_path, monkeypatch, {"marcellus": marcellus, "times": times})
+    assert (e.origen, e.familia, e.opciones) == ("instalada", marcellus, [])
+    # No instalada: la más parecida (la referencia es una Times), nunca una de ancho fijo.
+    e = _plan(tmp_path, monkeypatch, {"helvetica": helv, "times": times, "courier": mono}, con_opciones=True)
+    assert e.origen == "parecida" and e.familia is times
+    assert [o[1] for o in e.opciones] == ["Times", "Helvetica"]
+    # La que eligió el usuario manda; un archivo propio también.
+    e = _plan(tmp_path, monkeypatch, {"helvetica": helv, "times": times}, elegidas={"marcellus": "sistema:helvetica"})
+    assert (e.origen, e.familia) == ("elegida", helv)
+    propias = tmp_path / "propias"
+    propias.mkdir()
+    (propias / "Mia.otf").write_bytes(pymupdf.Font("tibo").buffer)
+    e = _plan(tmp_path, monkeypatch, {"times": times}, elegidas={"marcellus": "archivo:Mia.otf"}, carpeta_elegidas=propias)
+    assert e.origen == "elegida" and e.familia.archivos["regular"] == propias / "Mia.otf"
+    # Otra escritura: ninguna (se queda la letra de BabelDOC).
+    assert _plan(tmp_path, monkeypatch, {"times": times}, lang="ja").familia is None
+
+
+def test_de_plan_no_mezcla_fuentes(tmp_path):
+    times = _sola(tmp_path, "Times", "tiro")
+    plan = {"marcellus": times, "myriad": None}
+    assert fonts.de_plan(plan, "YKGIJH+Marcellus-Regular", "Reglas", set(), {}, {}) is times
+    assert fonts.de_plan(plan, "Marcellus-Regular", "漢字", set(), {}, {}) is None  # le falta una letra: entero en Noto
+    assert fonts.de_plan(plan, "MyriadPro-Regular", "Reglas", set(), {}, {"myriad": times}) is None
+    assert fonts.plan_desde_json(fonts.plan_a_json(plan))["marcellus"].archivos == times.archivos
+
+
+def test_vuelve_al_tamano_del_original_creciendo_hacia_abajo(tmp_path, monkeypatch):
+    """Lo que pedía el tester: BabelDOC dejó el párrafo traducido al 70 % para que cupiera en el hueco
+    del original, pero debajo hay sitio. Se reescribe al tamaño del original, ocupando ese hueco."""
+    original_ruta, mono_ruta = tmp_path / "o.pdf", tmp_path / "m.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=400)
+    p.insert_textbox(pymupdf.Rect(40, 50, 360, 90), "The tier specifies the maximum number of Action cards you can play "
+                     "in a Combat turn.", fontname="tiro", fontsize=10)
+    doc.save(original_ruta)
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=400)
+    p.insert_textbox(pymupdf.Rect(40, 50, 360, 90), "El nivel indica el número máximo de cartas de Acción que puedes jugar "
+                     "en un turno de Combate, contando también las cartas mejoradas.", fontname="helv", fontsize=7)
+    doc.save(mono_ruta)
+    familia = _familia(tmp_path, "Times")
+    monkeypatch.setattr(layout, "_es_babeldoc", lambda fuente: fuente.startswith(("Helvetica", "Noto")))
+    monkeypatch.setattr(fonts, "indice_sistema", lambda *a: {"times": familia})
+    assert fonts.respetar(mono_ruta, original_ruta, [1], tmp_path / "f") == 1
+    spans = [s for b in pymupdf.open(mono_ruta)[0].get_text("dict")["blocks"] for ln in b["lines"] for s in ln["spans"]]
+    assert min(s["size"] for s in spans if s["text"].strip()) >= 9.9
+    assert "Combate" in "".join(s["text"] for s in spans)
+
+
+def test_al_crecer_no_pisa_el_parrafo_siguiente(tmp_path, monkeypatch):
+    """Dos párrafos seguidos que BabelDOC encogió: el primero vuelve a su tamaño, pero no puede crecer
+    encima del segundo (que también se reescribe)."""
+    original_ruta, mono_ruta = tmp_path / "o.pdf", tmp_path / "m.pdf"
+    ingles = "The tier specifies the maximum number of Action cards you can play in a Combat turn."
+    espanol = ("El nivel indica el número máximo de cartas de Acción que puedes jugar en un turno de Combate, "
+               "contando también las cartas mejoradas por el jugador. ") * 2
+    cajas = (pymupdf.Rect(40, 50, 360, 92), pymupdf.Rect(40, 96, 360, 138))
+    for ruta, texto, fuente, tamano in ((original_ruta, ingles, "tiro", 10), (mono_ruta, espanol, "helv", 7)):
+        doc = pymupdf.open()
+        p = doc.new_page(width=400, height=400)
+        for caja in cajas:
+            assert p.insert_textbox(caja, texto, fontname=fuente, fontsize=tamano) >= 0
+        doc.save(ruta)
+    familia = _familia(tmp_path, "Times")
+    monkeypatch.setattr(layout, "_es_babeldoc", lambda fuente: fuente.startswith(("Helvetica", "Noto")))
+    monkeypatch.setattr(fonts, "indice_sistema", lambda *a: {"times": familia})
+    fonts.respetar(mono_ruta, original_ruta, [1], tmp_path / "f")
+    lineas = [ln for b in pymupdf.open(mono_ruta)[0].get_text("dict")["blocks"] for ln in b["lines"] if "".join(s["text"] for s in ln["spans"]).strip()]
+    primero = [ln for ln in lineas if ln["bbox"][1] < 94]
+    segundo = [ln for ln in lineas if ln["bbox"][1] >= 94]
+    assert primero and segundo
+    assert max(ln["bbox"][3] for ln in primero) <= min(ln["bbox"][1] for ln in segundo) + 1

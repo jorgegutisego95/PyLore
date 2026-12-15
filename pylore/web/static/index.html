@@ -69,7 +69,7 @@
         </label>
         <div class="campo">
           <label class="casilla"><input type="checkbox" id="op-probar"> <span>Probar solo algunas páginas (gasta menos cuota)</span></label>
-          <input id="op-paginas" type="text" placeholder="Por ejemplo: 1-2  ·  5  ·  10-12" disabled aria-label="Páginas a traducir">
+          <input id="op-paginas" type="text" placeholder="Por ejemplo: 1-2  ·  5  ·  10-12" aria-label="Páginas a traducir">
         </div>
         <details id="mas-opciones" class="mas-opciones">
           <summary>Más opciones <span id="resumen-opciones" class="tenue pequeno"></span></summary>
@@ -294,6 +294,19 @@
   </div>
 </dialog>
 
+<!-- Fuentes de letra: con cuál se escribe cada familia del original que no está en el equipo -->
+<dialog id="dialogo-fuentes" class="dialogo fuentes" aria-labelledby="fuentes-titulo">
+  <div class="dialogo-contenido">
+    <h2 id="fuentes-titulo">Fuentes incompletas</h2>
+    <p class="tenue pequeno">A estas fuentes del original les faltan letras del idioma de destino: tal cual, algunos párrafos saldrían con letras invisibles. Elige una sustituta para cada una; solo aparecen fuentes de tu equipo que tienen todas las letras, de la más parecida a la menos. Si no eliges, se usa la primera. Tu elección se recuerda para otros PDF.</p>
+    <div id="fuentes-lista"></div>
+    <input id="fuentes-archivo" type="file" accept=".ttf,.otf" class="oculto">
+    <div class="acciones">
+      <button id="fuentes-cerrar" class="boton" type="button">Hecho</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- Asistente de clave de API -->
 <dialog id="dialogo-clave" class="dialogo" aria-labelledby="clave-titulo">
   <div class="dialogo-contenido">
@@ -396,6 +409,14 @@
     <label class="campo">Razonamiento
       <select id="retraducir-nivel"></select>
     </label>
+    <div id="retraducir-fragmento" class="retraducir-fragmento oculto">
+      <span class="tenue pequeno">Lo que has seleccionado:</span>
+      <blockquote id="retraducir-fragmento-texto"></blockquote>
+    </div>
+    <label class="campo">Indicaciones para la IA (opcional)
+      <textarea id="retraducir-indicaciones" rows="3" maxlength="1000"
+                placeholder="Por ejemplo: la tabla no se ve bien porque las columnas se han mezclado; «saving throw» es «tirada de salvación»."></textarea>
+    </label>
     <div class="acciones">
       <button id="retraducir-aceptar" class="boton" type="button">↻ Retraducir</button>
       <button id="retraducir-cancelar" class="boton secundario" type="button">Cancelar</button>
@@ -403,6 +424,12 @@
    </div>
   </dialog>
 </dialog>
+
+<!-- Al seleccionar texto de una página traducida en la vista previa -->
+<div id="barra-seleccion" class="barra-seleccion oculto" role="toolbar" aria-label="Texto seleccionado">
+  <button id="seleccion-copiar" class="boton secundario" type="button">📋 Copiar</button>
+  <button id="seleccion-retraducir" class="boton" type="button" title="Vuelve a traducir la página fijándose en lo seleccionado; puedes explicar qué está mal.">↻ Retraducir lo seleccionado</button>
+</div>
 
 <template id="plantilla-trabajo">
   <article class="trabajo">
@@ -414,6 +441,7 @@
     <div class="trabajo-detalle tenue"></div>
     <div class="trabajo-mensaje"></div>
     <ul class="trabajo-avisos"></ul>
+    <div class="trabajo-fuentes oculto"></div>
     <div class="trabajo-cuota oculto"></div>
     <div class="trabajo-acciones"></div>
     <div class="verificacion oculto"></div>

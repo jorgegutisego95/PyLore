@@ -274,3 +274,54 @@ def test_lista_de_lineas_cortas_se_traduce_por_elementos(tmp_path):
                                                   "The Sunken Land (1942), and its sequel (1943)", "Induction (1957)"]
     with pymupdf.open(tmp_path / "p.pdf") as d:
         assert "following list" in d[0].get_text()  # el párrafo lo traduce BabelDOC
+
+
+def test_numeros_en_circulo_son_una_leyenda_no_una_tabla(tmp_path):
+    """Ruins Death Binder, pág. 5: «① Rasgo de nivel / descripción». El número va dentro de un círculo
+    dibujado: es una llamada de una leyenda y se deja como párrafos (antes se tomaba por tabla de tirada,
+    con la letra encogida y el título pegado al texto)."""
+    ruta = tmp_path / "leyenda.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=400)
+    for i, (titulo, texto) in enumerate([("Character Level Trait", "The value under it specifies the level."),
+                                         ("Spell Traits", "The values under both columns specify the tier."),
+                                         ("Max Attacks Trait", "The tier specifies the maximum number of cards.")]):
+        y = 60 + i * 26
+        p.draw_circle((36, y - 3.5), 5.5, color=None, fill=(0.9, 0.14, 0.13))
+        p.insert_text((33.5, y), str(i + 1), fontname="tiro", fontsize=8, color=(1, 1, 1))
+        p.insert_text((48, y), titulo, fontname="tibo", fontsize=9)
+        p.insert_text((48, y + 11), texto, fontname="tiro", fontsize=9)
+    doc.save(ruta)
+    assert tm.preparar(ruta, tmp_path / "p.pdf", [1]) == []
+
+
+def test_parrafo_de_lineas_cortas_no_es_una_lista(tmp_path):
+    """Ruins, pág. 22: párrafos sin justificar en una columna estrecha. Sus líneas siguen la frase (muchas
+    empiezan en minúscula): no se trocean como elementos de una lista."""
+    ruta = tmp_path / "parrafo.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=400)
+    # Más arriba, en la misma columna, una línea más ancha (una tabla de la misma página en el original).
+    p.insert_text((40, 30), "A much wider line of text further up in this very same column of the page", fontname="tiro", fontsize=11)
+    lineas = ["Because of Varmas' Important", "Target ability, we need to", "the first damage to him in", "to reach and deal damage",
+              "Colmund, so we use our", "card on him."]
+    for i, ln in enumerate(lineas):
+        p.insert_text((40, 80 + i * 13), ln, fontname="tiro", fontsize=11)
+    doc.save(ruta)
+    assert tm.preparar(ruta, tmp_path / "p.pdf", [1]) == []
+
+
+def test_titulo_y_descripcion_partida_en_lineas_son_dos_elementos():
+    """En una lista, un título en negrita va aparte y la descripción que llega al borde a media frase se
+    une en un solo elemento (antes cada línea en mayúscula era un elemento: «Enemy deals…» suelto)."""
+    def linea(texto, x1, negrita=False, y=0):
+        fuente = "MyriadPro-Bold" if negrita else "MyriadPro-Regular"
+        return {"bbox": (40, y, x1, y + 10), "spans": [{"text": texto, "font": fuente, "flags": 16 if negrita else 0}]}
+
+    lns = [linea("Enemy Damage and Type", 140, True, 0), linea("The amount and type of damage dealt", 230, y=12),
+           linea("Enemy deals. Any damage dealt by this", 229, y=24), linea("Enemy is of this type.", 150, y=36),
+           linea("Publisher: Heavy Punch Games", 180, y=48)]
+    elementos = [[tm._texto(ln) for ln in e] for e in tm._elementos_de_lista(lns)]
+    assert elementos == [["Enemy Damage and Type"],
+                         ["The amount and type of damage dealt", "Enemy deals. Any damage dealt by this", "Enemy is of this type."],
+                         ["Publisher: Heavy Punch Games"]]

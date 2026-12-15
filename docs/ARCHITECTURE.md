@@ -16,6 +16,7 @@ pylore/
 │   ├── dropcaps.py       Capitales decoradas
 │   ├── tables.py         Tablas e índices: detección, celdas y restauración (con la fuente del original)
 │   ├── figures.py        Mapas, portadas e ilustraciones: su texto se deja como en el original
+│   ├── iconos.py         Iconos dentro del texto: párrafos que compone PyLore con el icono en su marca ⟦n⟧
 │   ├── lists.py          Listas numeradas que BabelDOC funde en un párrafo: una por línea otra vez
 │   ├── rescue.py         Párrafos que BabelDOC dejó sin traducir: se traducen aparte y se escriben en su sitio
 │   ├── scanned.py        Páginas escaneadas: OCR propio, traducción y página rehecha con su fondo (inpainting)
@@ -47,7 +48,7 @@ pylore.sh, pylore.bat     Lanzadores: abrir (sin argumentos), build y clean
 
 Datos del usuario (`data/`): `settings.json`, `queue.json`, `history.json`, `usage.json` y
 `jobs/<id>/` con los tramos (`chunk0000-mono.pdf`…), `partial.pdf` y la caché de capitales,
-tablas y figuras (`dropcaps.*`, `tables.*`, `figures.*`). Las carpetas y archivos con los nombres
+tablas, figuras e iconos (`dropcaps.*`, `tables.*`, `figures.*`, `icons*`). Las carpetas y archivos con los nombres
 en español de las versiones anteriores (`datos/`, `trabajos/`, `ajustes.json`…) se renombran solos
 al arrancar.
 
@@ -59,7 +60,9 @@ al arrancar.
 3. Las páginas se dividen en **tramos**. Cada tramo es una ejecución de BabelDOC con
    `only_include_translated_page=True`; su PDF se guarda y se recompone `partial.pdf`
    (vista previa). Al reanudar se saltan los tramos ya hechos. Antes de traducir se apartan las
-   capitales, las tablas y el texto de mapas y portadas, y se analizan las páginas escaneadas (OCR
+   capitales, las tablas, el texto de mapas y portadas y los párrafos con iconos dentro de la línea
+   (el icono se sustituye por una marca `⟦n⟧` que el modelo conserva; PyLore compone el párrafo y
+   dibuja el icono donde cae la marca, o en su sitio original si se pierde), y se analizan las páginas escaneadas (OCR
    propio: BabelDOC nunca usa su modo OCR, que quitaba las negritas y ponía recuadros blancos). Tras
    cada tramo se restauran, se separan las listas numeradas fundidas, se rescatan los párrafos que
    BabelDOC dejó sin traducir, se rehacen las páginas escaneadas y se aplican las fuentes del
@@ -76,8 +79,13 @@ al arrancar.
 
 - **Fuentes**: el motor en Rust de BabelDOC solo acepta las fuentes que trae «perfiladas» (rechaza
   otras por su SHA-3), así que escribe siempre en Noto. PyLore reescribe después cada párrafo con la
-  fuente que había en ese sitio del original (la del PDF si tiene todas las letras, la misma del
-  sistema o una equivalente de `fonts.SIMILARES`).
+  fuente que había en ese sitio del original, a su tamaño (crece hacia abajo si hay sitio). Antes de
+  traducir, `fonts.planificar` fija **una fuente por familia del original para todo el documento**
+  (`fonts_plan.json` en la carpeta del trabajo): la misma instalada en el equipo, la que eligió el
+  usuario (`Ajustes.fuentes_elegidas`), la del PDF si dibuja todas las letras necesarias o la más
+  parecida del sistema (comparando el dibujo de unas letras de muestra). Nunca se mezclan fuentes en
+  un párrafo: si la elegida no cubre el texto, el párrafo se queda en Noto. Al añadir un PDF,
+  `fonts.analizar` avisa de las fuentes incompletas para que el usuario elija.
 - **BabelDOC 0.7.1 directo** (sin pdf2zh): traduce cursivas y tablas, permite un traductor propio
   y agrupa párrafos por petición (menos llamadas que pdf2zh 1.x).
 - **Servidor local + ventana web** en lugar de un toolkit nativo: una sola interfaz para Windows,

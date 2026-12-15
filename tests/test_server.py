@@ -602,3 +602,44 @@ def test_corregir_con_el_pdf_bloqueado_y_version_del_visor(cliente, fabrica_pdf,
     futuro = _t.time() + 5
     os.utime(t.mono, (futuro, futuro))
     assert c.get(f"/api/trabajos/{i}/vista").json()["version"] != antes
+
+
+def test_fuentes_del_trabajo_muestras_y_eleccion(cliente, fabrica_pdf, carpeta_app, monkeypatch, tmp_path):
+    """Selector de fuentes: lista las sustitutas completas con muestra, recuerda la elegida y admite un
+    archivo de letra propio (sin gastar cuota)."""
+    import pymupdf
+
+    from pylore import config
+    from pylore.engine import fonts
+    from pylore.engine.pipeline import OpcionesTraduccion
+
+    c, gestor = cliente
+    letras = tmp_path / "letras"
+    letras.mkdir()
+    sistema = {}
+    for clave, interna in (("helvetica", "helv"), ("courier", "cour")):
+        (letras / f"{clave}.cff").write_bytes(pymupdf.Font(interna).buffer)
+        sistema[clave] = fonts.Familia(clave.title(), {"regular": letras / f"{clave}.cff"})
+    monkeypatch.setattr(fonts, "indice_sistema", lambda *a: sistema)
+    fonts._PARECIDAS.clear()
+    pdf = fabrica_pdf("Libro.pdf", ["Un texto bastante largo de ejemplo"])
+    t = gestor.anadir(pdf, OpcionesTraduccion(lang_out="es"), confirmar=True)
+
+    r = c.get(f"/api/trabajos/{t.id}/fuentes")
+    assert r.status_code == 200, r.text
+    familia = r.json()["familias"][0]
+    assert familia["clave"] == "times" and not familia["instalada"] and not familia["completa"]
+    assert [o["nombre"] for o in familia["opciones"]] == ["Helvetica"]  # la de ancho fijo no sustituye a una normal
+    assert c.get(f"/api/trabajos/{t.id}/fuentes/times/original").content.startswith(b"\x89PNG")
+    assert c.get("/api/fuentes/muestra", params={"valor": "sistema:helvetica"}).content.startswith(b"\x89PNG")
+    assert c.get("/api/fuentes/muestra", params={"valor": "sistema:../x"}).status_code == 400
+
+    assert c.put("/api/fuentes/elegida", headers=CABECERA, json={"familia": "times", "valor": "sistema:helvetica"}).status_code == 200
+    assert config.cargar_ajustes(carpeta_app).fuentes_elegidas == {"times": "sistema:helvetica"}
+    assert c.get(f"/api/trabajos/{t.id}/fuentes").json()["familias"][0]["elegida"] == "sistema:helvetica"
+    assert c.put("/api/fuentes/elegida", headers=CABECERA, json={"familia": "times", "valor": "archivo:../../x.ttf"}).status_code == 400
+
+    r = c.post("/api/fuentes/archivo", headers=CABECERA, files={"archivo": ("Mía.otf", pymupdf.Font("tibo").buffer, "font/otf")})
+    assert r.json()["valor"] == "archivo:Mía.otf" and (carpeta_app / "data" / "fonts" / "Mía.otf").is_file()
+    assert c.post("/api/fuentes/archivo", headers=CABECERA, files={"archivo": ("x.ttf", b"no", "font/ttf")}).status_code == 400
+    assert c.put("/api/fuentes/elegida", headers=CABECERA, json={"familia": "times", "valor": ""}).json()["elegidas"] == {}

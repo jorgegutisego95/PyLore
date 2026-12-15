@@ -48,3 +48,13 @@ def test_auto_y_glosario():
 
 def test_sin_glosario_no_hay_bloque():
     assert "GLOSSARY" not in construir_prompt_sistema("en")
+
+
+def test_peticion_de_revision_con_lo_seleccionado():
+    """Retraducir lo seleccionado: el fragmento marcado y las indicaciones del usuario van en las reglas."""
+    from pylore.prompt import construir_prompt_sistema
+
+    sin = construir_prompt_sistema("en", "es")
+    assert "REVIEW REQUEST" not in sin
+    con = construir_prompt_sistema("en", "es", fragmento="Tirada de salvacion", indicaciones="Usa «tirada de salvación».")
+    assert "REVIEW REQUEST" in con and "«Tirada de salvacion»" in con and "Usa «tirada de salvación»." in con

@@ -269,9 +269,10 @@ function restaurarOpciones() {
     if (o.ocr) $("#op-ocr").value = o.ocr;
     if (o.salida) $(`input[name=op-salida][value=${o.salida}]`).checked = true;
     if (typeof o.glosario === "boolean") $("#op-glosario").checked = o.glosario;
-    $("#op-probar").checked = !!o.probar;
-    $("#op-paginas").value = o.paginas || "";
-    $("#op-paginas").disabled = !o.probar;
+    // Lo que se ve es lo que se envía: sin la casilla marcada, el campo queda vacío (antes seguía
+    // mostrando el último rango, p. ej. «10-20» en gris, y se traducía el documento entero).
+    $("#op-probar").checked = !!o.probar && !!(o.paginas || "").trim();
+    $("#op-paginas").value = $("#op-probar").checked ? o.paginas : "";
     if (o.diseno) $(`input[name=op-diseno][value=${o.diseno === "alterno" ? "alterno" : "lado"}]`).checked = true;
     $("#op-traduccion-primero").checked = !!o.traduccionPrimero;
     $("#mas-opciones").open = !!o.masOpciones;
@@ -281,9 +282,14 @@ function restaurarOpciones() {
 $("#mas-opciones").addEventListener("toggle", guardarOpciones);
 $$("#panel-traducir input, #panel-traducir select").forEach((c) => c.addEventListener("change", guardarOpciones));
 $("#op-probar").addEventListener("change", (e) => {
-  $("#op-paginas").disabled = !e.target.checked;
   if (e.target.checked) { if (!$("#op-paginas").value) $("#op-paginas").value = "1-2"; $("#op-paginas").focus(); }
+  else $("#op-paginas").value = "";
   guardarOpciones();
+});
+// Escribir un rango ya marca la casilla (y borrarlo la desmarca): no hay forma de dejar un rango a la
+// vista que luego no se use.
+$("#op-paginas").addEventListener("input", (e) => {
+  $("#op-probar").checked = e.target.value.trim() !== "";
 });
 restaurarOpciones();
 
@@ -405,7 +411,7 @@ function detalleTrabajo(t) {
     const o = t.opciones || {};
     partes.push(tx("Revisa y pulsa «▶ Traducir»"));
     if (o.lang_out) partes.push(tx("a {idioma}", { idioma: tx(nombreDestino(o.lang_out)) }));
-    partes.push(o.paginas ? tx("páginas {p}", { p: o.paginas }) : tx("{n} página(s)", { n: t.paginas_total || "?" }));
+    partes.push(o.paginas ? tx("solo las páginas {p}", { p: o.paginas }) : tx("todas las páginas ({n})", { n: t.paginas_total || "?" }));
     if (t.estimacion && t.estimacion.peticiones) partes.push(tx("≈ {p} peticiones a la IA", { p: t.estimacion.peticiones }));
     if (estadoApp.ajustes) partes.push(estadoApp.ajustes.modelo);
     if (t.estimacion && t.estimacion.prevision && textoPrevision(t.estimacion.prevision)) partes.push(textoPrevision(t.estimacion.prevision));
@@ -578,6 +584,13 @@ function pintarTrabajo(t) {
         onchange: (ev) => api("POST", `/api/trabajos/${t.id}/auto-reanudar`, { activo: ev.target.checked }).catch((e) => avisar(e.message, "error")) }),
         el("span", {}, tx("Retomar la traducción automáticamente cuando la cuenta atrás llegue a cero"))));
   }
+  if (["preparado", "en_cola"].includes(t.estado) && t.fuentes_incompletas && t.fuentes_incompletas.length) {
+    const caja = $(".trabajo-fuentes", n);
+    caja.classList.remove("oculto");
+    caja.append(el("p", {}, el("strong", {}, tx("⚠ Fuentes incompletas: {lista}.", { lista: t.fuentes_incompletas.map((f) => f.nombre).join(", ") })), " ",
+      tx("Les faltan letras del idioma de destino (tildes, ñ…): tal cual, algunos párrafos saldrían con letras invisibles. Se usará la sustituta más parecida de cada una; puedes elegir otra.")),
+      el("button", { class: "boton secundario", onclick: () => abrirFuentes(t) }, "🔤 Elegir sustitutas"));
+  }
   const acc = $(".trabajo-acciones", n);
   if (t.estado === "preparado") {
     acc.append(el("button", { class: "boton", onclick: () => traducirTrabajo(t) }, "▶ Traducir"),
@@ -593,7 +606,7 @@ function pintarTrabajo(t) {
   }
   if (t.estado === "esperando_cuota") acc.append(el("button", { class: "boton secundario", onclick: accion("POST", `/api/trabajos/${t.id}/reanudar`) }, "▶ Reanudar ahora"));
   if ([...ACTIVOS, "en_cola", "esperando_cuota"].includes(t.estado)) acc.append(el("button", { class: "boton peligro", onclick: () => cancelar(t) }, "✖ Cancelar"));
-  const botonTerminos = () => el("button", { class: "boton secundario", title: tx("Busca nombres propios que se repiten (lugares, dioses…) para fijar su traducción en el glosario. No gasta cuota."), onclick: () => sugerirTerminos(t) }, "🔎 Términos");
+  const botonTerminos = () => el("button", { class: "boton secundario", title: tx("Busca nombres propios que se repiten (lugares, dioses…) para fijar su traducción en el glosario. No gasta cuota."), onclick: () => sugerirTerminos(t) }, "📖 Autocompletar glosario");
   const abierta = verificacionesAbiertas.has(t.id);
   const botonVerificacion = () => el("button", { class: "boton enlace", onclick: () => {
     if (abierta) verificacionesAbiertas.delete(t.id); else verificacionesAbiertas.add(t.id);
@@ -610,6 +623,7 @@ function pintarTrabajo(t) {
     acc.append(menuMas(...mas));
   } else {
     if (["preparado", "en_cola"].includes(t.estado)) acc.append(botonTerminos());
+
     if (["error", "cancelado"].includes(t.estado)) acc.append(el("button", { class: "boton", onclick: accion("POST", `/api/trabajos/${t.id}/reintentar`) }, "↻ Reintentar"));
     if (t.verificacion) acc.append(botonVerificacion());
     if (FINALES.includes(t.estado)) acc.append(botonQuitar());
@@ -633,7 +647,7 @@ function actualizarTrabajo(n, t) {
 // Las tarjetas se actualizan en su sitio: los botones solo se rehacen cuando cambia lo que ofrecen,
 // para que un clic nunca caiga sobre un botón que se está sustituyendo.
 const nodosTrabajo = new Map();
-const firmaTrabajo = (t) => JSON.stringify([t.estado, t.mono, t.bilingue, !!t.verificacion, verificacionesAbiertas.has(t.id), t.auto_reanudar,
+const firmaTrabajo = (t) => JSON.stringify([t.estado, t.mono, t.bilingue, !!t.verificacion, verificacionesAbiertas.has(t.id), t.auto_reanudar, t.fuentes_incompletas,
   (t.paginas_hechas || []).length > 0, (t.avisos || []).length]);
 
 function pintarCola(inst, forzar = false) {
@@ -796,9 +810,15 @@ function ladoTraducido(p) {
 const dialogoRetraducir = $("#dialogo-retraducir");
 let paginaRetraducir = null;
 
-async function retraducirPagina(p) {
+let fragmentoRetraducir = "";
+
+async function retraducirPagina(p, fragmento = "") {
   paginaRetraducir = p;
+  fragmentoRetraducir = fragmento;
   $("#retraducir-titulo").textContent = t("Retraducir la página {p}", { p });
+  $("#retraducir-fragmento").classList.toggle("oculto", !fragmento);
+  $("#retraducir-fragmento-texto").textContent = fragmento;
+  $("#retraducir-indicaciones").value = "";
   const a = estadoApp.ajustes || {};
   const select = $("#retraducir-modelo");
   const grupos = [];
@@ -811,8 +831,10 @@ async function retraducirPagina(p) {
   select.replaceChildren(...grupos);
   if (a.proveedor && a.modelo) select.value = `${a.proveedor}|${a.modelo}`;
   rellenarSelect($("#retraducir-nivel"), Object.keys(NIVELES), a.nivel_razonamiento || "low", (n) => t(NIVELES[n] || n));
+  // El diálogo de retraducir está dentro de la vista previa: se cierra la barra de la selección.
+  $("#barra-seleccion").classList.add("oculto");
   dialogoRetraducir.showModal();
-  select.focus();
+  (fragmento ? $("#retraducir-indicaciones") : select).focus();
 }
 
 $("#retraducir-cancelar").addEventListener("click", () => dialogoRetraducir.close());
@@ -827,10 +849,52 @@ $("#retraducir-aceptar").addEventListener("click", async () => {
   dialogoRetraducir.close();
   try {
     const r = await api("POST", `/api/trabajos/${vista.id}/retraducir-pagina`,
-      { pagina: p, modelo: igual || !proveedor ? null : { proveedor, modelo, nivel } });
+      { pagina: p, modelo: igual || !proveedor ? null : { proveedor, modelo, nivel },
+        fragmento: fragmentoRetraducir || null, indicaciones: $("#retraducir-indicaciones").value.trim() || null });
     vista.retraducciones.set(p, r.id);
     pintarRetraduccion(p, { estado: "en_cola", porcentaje: 0, etapa: "En cola" });
   } catch (e) { avisar(e.message, "error"); }
+});
+
+// Texto seleccionado en una página traducida (de un trabajo terminado): aparece una barra justo debajo
+// con «Copiar» y «Retraducir lo seleccionado».
+const barraSeleccion = $("#barra-seleccion");
+let seleccionActual = null; // { pagina, texto }
+
+function hojaDeNodo(nodo) {
+  const e = nodo && (nodo.nodeType === 1 ? nodo : nodo.parentElement);
+  return e ? e.closest(".vista-hoja") : null;
+}
+
+function actualizarBarraSeleccion() {
+  const sel = getSelection();
+  const texto = sel && !sel.isCollapsed ? sel.toString().replace(/\s+/g, " ").trim() : "";
+  const hoja = texto ? hojaDeNodo(sel.anchorNode) : null;
+  const valida = hoja && hoja.dataset.ladoHoja === "traducido" && cuerpoVista.contains(hoja)
+    && vista.datos && vista.datos.estado === "terminado";
+  if (!valida) { barraSeleccion.classList.add("oculto"); seleccionActual = null; return; }
+  seleccionActual = { pagina: Number(hoja.dataset.pagina), texto };
+  // Dentro del diálogo de la vista previa (si no, quedaría detrás de él) y bajo lo seleccionado.
+  if (barraSeleccion.parentElement !== dialogoVista) dialogoVista.append(barraSeleccion);
+  const caja = sel.getRangeAt(sel.rangeCount - 1).getBoundingClientRect();
+  barraSeleccion.classList.remove("oculto");
+  const ancho = barraSeleccion.offsetWidth;
+  barraSeleccion.style.left = `${Math.max(8, Math.min(window.innerWidth - ancho - 8, caja.left + caja.width / 2 - ancho / 2))}px`;
+  barraSeleccion.style.top = `${Math.min(window.innerHeight - barraSeleccion.offsetHeight - 8, caja.bottom + 8)}px`;
+}
+
+cuerpoVista.addEventListener("mouseup", () => setTimeout(actualizarBarraSeleccion, 0));
+cuerpoVista.addEventListener("keyup", (e) => { if (e.shiftKey) actualizarBarraSeleccion(); });
+cuerpoVista.addEventListener("scroll", () => barraSeleccion.classList.add("oculto"));
+document.addEventListener("selectionchange", () => { if (getSelection().isCollapsed) barraSeleccion.classList.add("oculto"); });
+$("#seleccion-copiar").addEventListener("click", async () => {
+  if (!seleccionActual) return;
+  try { await navigator.clipboard.writeText(seleccionActual.texto); tostada(t("Copiado."), "info"); }
+  catch { document.execCommand("copy"); }
+  barraSeleccion.classList.add("oculto");
+});
+$("#seleccion-retraducir").addEventListener("click", () => {
+  if (seleccionActual) retraducirPagina(seleccionActual.pagina, seleccionActual.texto.replace(/([.·_…-])\1{3,}/g, " … ").replace(/\s+/g, " ").slice(0, 1500));
 });
 
 // Progreso de la retraducción encima de la propia página (con su barra) hasta que se sustituye.
@@ -1234,7 +1298,7 @@ async function cargarHistorial() {
       if (t.estado === "terminado") {
         const { principal, mas } = botonesResultado(t);
         acciones.append(...principal, el("button", { class: "boton secundario", onclick: () => abrirVista(t.id) }, "👁 Vista previa"));
-        mas.push(el("button", { title: tx("Busca nombres propios que se repiten (lugares, dioses…) para fijar su traducción en el glosario. No gasta cuota."), onclick: () => sugerirTerminos(t) }, "🔎 Términos"));
+        mas.push(el("button", { title: tx("Busca nombres propios que se repiten (lugares, dioses…) para fijar su traducción en el glosario. No gasta cuota."), onclick: () => sugerirTerminos(t) }, "📖 Autocompletar glosario"));
         acciones.append(menuMas(...mas));
       } else {
         if (t.mensaje) acciones.append(el("span", { class: "tenue pequeno" }, tx(t.mensaje)));
@@ -1321,6 +1385,81 @@ $("#boton-guardar-glosario").addEventListener("click", async () => {
   try { const r = await api("PUT", "/api/glosario", { entradas: glosario }); tostada(t("Glosario guardado ({n} términos).", { n: r.total })); cargarGlosario(); }
   catch (e) { avisar(e.message, "error"); }
 });
+
+// ---------------------------------------------------------------- fuentes de letra
+const dialogoFuentes = $("#dialogo-fuentes");
+let familiaArchivo = null; // familia a la que se asignará el archivo de letra que se elija
+
+async function abrirFuentes(trabajo) {
+  tostada(t("Analizando las fuentes de «{pdf}»…", { pdf: trabajo.nombre }), "info");
+  let r;
+  try { r = await api("GET", `/api/trabajos/${trabajo.id}/fuentes`); }
+  catch (e) { avisar(e.message, "error"); return; }
+  dialogoFuentes.dataset.trabajo = trabajo.id;
+  dialogoFuentes.dataset.letras = r.letras || "";
+  pintarFuentes(trabajo.id, r.familias);
+  if (!dialogoFuentes.open) dialogoFuentes.showModal();
+}
+
+function pintarFuentes(id, todas) {
+  const lista = $("#fuentes-lista");
+  const familias = todas.filter((f) => !f.completa);
+  const completas = todas.filter((f) => f.completa).map((f) => f.nombre);
+  const pie = completas.length ? el("p", { class: "tenue pequeno" }, t("Completas, se usan tal cual: {lista}.", { lista: completas.join(", ") })) : null;
+  if (!familias.length) { lista.replaceChildren(el("p", { class: "estado-ok" }, t("✅ Todas las fuentes del original tienen las letras necesarias.")), pie); return; }
+  lista.replaceChildren(...familias.map((f) => {
+    const original = f.ejemplo ? el("img", { class: "fuente-original", alt: f.ejemplo, src: `/api/trabajos/${id}/fuentes/${encodeURIComponent(f.clave)}/original` }) : null;
+    const cabecera = el("h3", {}, f.nombre, " ", el("span", { class: "tenue pequeno" }, t("(así se ve en el original)")));
+    if (!f.opciones.length && !f.propias.length) {
+      return el("section", { class: "fuente-familia" }, cabecera, original,
+        el("p", { class: "tenue" }, t("Ninguna fuente instalada tiene todas las letras necesarias: se usará la de serie.")), botonArchivo(f));
+    }
+    const actual = f.elegida || (f.opciones[0] && f.opciones[0].valor) || "";
+    const letras = dialogoFuentes.dataset.letras || "";
+    const texto = [f.ejemplo, letras].filter(Boolean).join(" · ");
+    const nombreRadio = `fuente-${f.clave}`;
+    const opcion = (o, etiqueta) => el("label", { class: "fuente-opcion" },
+      el("input", { type: "radio", name: nombreRadio, value: o.valor, ...(o.valor === actual ? { checked: "" } : {}),
+        onchange: () => elegirFuente(f.clave, o.valor === (f.opciones[0] || {}).valor && !f.elegida ? "" : o.valor) }),
+      el("span", { class: "fuente-nombre" }, etiqueta),
+      el("img", { class: "fuente-muestra", loading: "lazy", alt: o.nombre,
+        src: `/api/fuentes/muestra?valor=${encodeURIComponent(o.valor)}&texto=${encodeURIComponent(texto)}` }));
+    const filas = [...f.opciones.map((o, i) => opcion(o, i === 0 ? t("{f} (la más parecida)", { f: o.nombre }) : o.nombre)),
+      ...f.propias.map((o) => opcion(o, t("{f} (archivo tuyo)", { f: o.nombre })))];
+    // Las 5 más parecidas a la vista (y la elegida, si está más abajo); el resto, con «Ver más».
+    const visibles = filas.filter((fila, i) => i < 5 || $("input", fila).checked);
+    const grupo = el("div", { class: "fuente-opciones", role: "radiogroup", "aria-label": t("Sustituta de {f}", { f: f.nombre }) }, ...visibles);
+    const mas = filas.length > visibles.length ? el("button", { class: "boton enlace", type: "button", onclick: (ev) => { grupo.replaceChildren(...filas); ev.target.remove(); } },
+      t("Ver {n} más", { n: filas.length - visibles.length })) : null;
+    return el("section", { class: "fuente-familia" }, cabecera, original, el("p", { class: "tenue pequeno" }, t("Sustituta:")), grupo,
+      el("div", { class: "botonera" }, mas, botonArchivo(f)));
+  }), pie);
+}
+
+function botonArchivo(f) {
+  return el("button", { class: "boton enlace", type: "button", onclick: () => { familiaArchivo = f.clave; $("#fuentes-archivo").click(); } }, "Usar un archivo de letra…");
+}
+
+async function elegirFuente(familia, valor) {
+  try { await api("PUT", "/api/fuentes/elegida", { familia, valor }); tostada(t("Fuente elegida. Se recordará para otros PDF."), "info"); }
+  catch (e) { avisar(e.message, "error"); }
+}
+
+$("#fuentes-archivo").addEventListener("change", async (ev) => {
+  const archivo = ev.target.files[0];
+  ev.target.value = "";
+  if (!archivo || !familiaArchivo) return;
+  const datos = new FormData();
+  datos.append("archivo", archivo);
+  try {
+    const r = await api("POST", "/api/fuentes/archivo", datos, true);
+    await api("PUT", "/api/fuentes/elegida", { familia: familiaArchivo, valor: r.valor });
+    const id = dialogoFuentes.dataset.trabajo;
+    pintarFuentes(id, (await api("GET", `/api/trabajos/${id}/fuentes`)).familias);
+    tostada(t("Fuente elegida. Se recordará para otros PDF."), "info");
+  } catch (e) { avisar(e.message, "error"); }
+});
+$("#fuentes-cerrar").addEventListener("click", () => dialogoFuentes.close());
 
 // ---------------------------------------------------------------- proveedores y ajustes
 async function modelosDe(proveedor, forzar = false) {
