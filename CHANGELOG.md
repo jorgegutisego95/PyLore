@@ -5,6 +5,8 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+## [0.6.1] — 2026-12-16
+
 ### Corregido
 - **Windows: no salía la ventana de elegir fuente** y el texto acababa en Noto o Segoe UI. Una
   fuente instalada que no se puede incrustar en un PDF cortaba la búsqueda de fuentes parecidas;
@@ -15,6 +17,14 @@ antes como 2.x se retiran de GitHub.
   del libro no tiene. Ahora se escriben las dos letras por separado.
 - **Párrafos que se pisaban** (pág. 4 de *Ruins*): al volver a su tamaño, un párrafo podía crecer
   encima del hueco de una tabla o de un párrafo con iconos que se escribe después.
+- **Índices con intervalos de páginas** («Preparación … 18-19») y con apartados sin número («Juego en
+  solitario», «Componentes»): ahora se reconocen como índice, cada entrada en su línea con sus puntos
+  guía, y el apartado con su letra y tamaño, en vez de juntarse en un párrafo.
+- **Pies de ilustración que salían unidos** («1 tablero de mapa… 3 tableros de jugador…», los
+  rótulos bajo los códigos QR): cada pie se traduce por separado y se escribe centrado bajo su
+  ilustración, sin invadir la de al lado.
+- **Listas con su título encima** («70 fichas (ver página 21…):» y debajo «3 × Aturdimiento…»): el
+  título ya no impide reconocer la lista, que se traduce línea a línea sin solaparse.
 - **Vista previa más rápida y sin saltos:** el zoom amplía al momento la página que ya se ve y
   la cambia por la nítida en cuanto está lista, sin quedarse en blanco; solo se piden las páginas
   cercanas. Las páginas llegan en JPEG (unas siete veces menos que antes) y el PDF no se vuelve a
