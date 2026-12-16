@@ -8,6 +8,7 @@
   <a href="LICENSE"><img alt="Licencia AGPL-3.0" src="https://img.shields.io/badge/licencia-AGPL--3.0-blue"></a>
   <img alt="Python 3.11–3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB">
   <img alt="Windows, Linux y macOS" src="https://img.shields.io/badge/plataformas-Windows%20%7C%20Linux%20%7C%20macOS-555">
+  <a href="https://ko-fi.com/jorgegutisego95"><img alt="Invítame a un café en Ko-fi" src="https://img.shields.io/badge/Ko--fi-inv%C3%ADtame%20a%20un%20caf%C3%A9-FF5E5B?logo=ko-fi&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -31,6 +32,7 @@
 - [Desarrollo](#desarrollo)
 - [Cómo funciona](#cómo-funciona)
 - [Privacidad y seguridad](#privacidad-y-seguridad)
+- [Apoya PyLore](#apoya-pylore)
 - [Licencia](#licencia)
 
 ## Características
@@ -201,6 +203,10 @@ Más detalle en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) y [docs/PROVIDERS.m
 - Las claves se guardan en el llavero del sistema. Nunca se muestran en la interfaz ni en el registro.
 - Los PDF se envían al proveedor de IA que elijas, solo el texto a traducir. El OCR es local.
 - Para informar de un problema de seguridad, consulta [SECURITY.md](SECURITY.md).
+
+## Apoya PyLore
+
+PyLore es gratis y de código abierto, y lo desarrollo en mi tiempo libre. Si te ha ahorrado trabajo, puedes invitarme a un café en [Ko-fi](https://ko-fi.com/jorgegutisego95). También ayuda mucho darle una ⭐ al repositorio, avisar de errores o compartirlo con tu grupo de juego.
 
 ## Licencia
 

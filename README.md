@@ -8,6 +8,7 @@
   <a href="LICENSE"><img alt="AGPL-3.0 license" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
   <img alt="Python 3.11–3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB">
   <img alt="Windows, Linux and macOS" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-555">
+  <a href="https://ko-fi.com/jorgegutisego95"><img alt="Buy me a coffee on Ko-fi" src="https://img.shields.io/badge/Ko--fi-buy%20me%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -31,6 +32,7 @@
 - [Development](#development)
 - [How it works](#how-it-works)
 - [Privacy and security](#privacy-and-security)
+- [Support PyLore](#support-pylore)
 - [License](#license)
 
 ## Features
@@ -200,6 +202,10 @@ More detail (in Spanish) in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [do
 - Keys are stored in the system keyring. They are never shown in the interface or written to the log.
 - Only the text to translate is sent, and only to the AI provider you choose. OCR runs locally.
 - To report a security issue, see [SECURITY.md](SECURITY.md).
+
+## Support PyLore
+
+PyLore is free and open source, and I work on it in my spare time. If it has saved you some work, you can buy me a coffee on [Ko-fi](https://ko-fi.com/jorgegutisego95). Giving the repository a ⭐, reporting bugs or sharing it with your gaming group helps a lot too.
 
 ## License
 
