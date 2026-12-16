@@ -5,6 +5,8 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+## [0.6.0] — 2026-12-16
+
 ### macOS
 - **Versión para Mac con Apple Silicon** (macOS 14 o posterior): `PyLore-x.y.z-macOS-arm64.zip`
   con `PyLore.app`. Se compila y se prueba en GitHub igual que las de Windows y Linux, y se actualiza
@@ -90,6 +92,22 @@ antes como 2.x se retiran de GitHub.
   un rango marca la casilla, y la tarjeta dice «todas las páginas» o «solo las páginas…».
 - Un PDF **pendiente de confirmar** ya no empieza a traducirse solo (gastando cuota) al cerrar y
   volver a abrir PyLore.
+- **Nada se traduce solo al abrir PyLore:** lo que quedó a medias, en cola o esperando cuota aparece
+  «En pausa» y sigue donde iba al pulsar **▶ Seguir**.
+- **Cerrar o actualizar ya no cancela lo que se está traduciendo:** antes el trabajo pasaba al
+  historial como «cancelado» y desaparecía de la lista. Ahora se queda en la lista, en pausa, con lo
+  ya traducido.
+- Al cerrar con traducciones en marcha, la confirmación sale **una sola vez** (antes salía dos).
+
+### Actualizaciones
+- **«Sí, actualizar» es inmediato en Windows y macOS:** la versión nueva se descomprime durante la
+  descarga (en la misma barra de progreso) y solo entonces se pregunta «¿Deseas actualizar ahora?».
+  Antes se descomprimía al pulsar «Sí» (unos 430 MB en Windows): el botón se quedaba bloqueado un
+  rato y daba tiempo a pulsar «Más tarde».
+
+## [0.5.1] — 2026-12-16
+Versión de mantenimiento sin cambios visibles: sirve para probar la actualización desde la 0.5.0
+(sobre todo en Windows, cuyo actualizador se rehízo en la 0.5.0).
 
 ## [0.5.0] — 2026-12-14
 Arreglos del tercer informe del tester.

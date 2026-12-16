@@ -402,6 +402,7 @@ $("#exp-traducir-carpeta").addEventListener("click", () => { if (rutaActual) tra
 // ---------------------------------------------------------------- cola
 function estadoVisible(t) {
   if (t.estado === "terminado" && t.verificacion && t.verificacion.estado !== "ok") return ["avisos", "Terminado con avisos"];
+  if (t.estado === "preparado" && t.interrumpido) return ["preparado", "En pausa"];
   return [t.estado, NOMBRES_ESTADO[t.estado] || t.estado];
 }
 
@@ -409,6 +410,12 @@ function detalleTrabajo(t) {
   const partes = [];
   if (t.estado === "preparado") {
     const o = t.opciones || {};
+    if (t.interrumpido) {
+      // Se quedó a medias al cerrar PyLore: no sigue solo, espera a que se pulse «▶ Seguir».
+      partes.push(tx("Se quedó a medias: pulsa «▶ Seguir» para continuar donde iba"));
+      if (t.porcentaje) partes.push(tx("{p} % hecho", { p: Math.round(t.porcentaje) }));
+      return partes.join(" · ");
+    }
     partes.push(tx("Revisa y pulsa «▶ Traducir»"));
     if (o.lang_out) partes.push(tx("a {idioma}", { idioma: tx(nombreDestino(o.lang_out)) }));
     partes.push(o.paginas ? tx("solo las páginas {p}", { p: o.paginas }) : tx("todas las páginas ({n})", { n: t.paginas_total || "?" }));
@@ -593,7 +600,7 @@ function pintarTrabajo(t) {
   }
   const acc = $(".trabajo-acciones", n);
   if (t.estado === "preparado") {
-    acc.append(el("button", { class: "boton", onclick: () => traducirTrabajo(t) }, "▶ Traducir"),
+    acc.append(el("button", { class: "boton", onclick: () => traducirTrabajo(t) }, t.interrumpido ? "▶ Seguir" : "▶ Traducir"),
       el("button", { class: "boton enlace", onclick: accion("DELETE", `/api/trabajos/${t.id}`) }, "Quitar"));
   }
   if (t.estado === "en_cola") {
@@ -1810,7 +1817,7 @@ $("#actualizar-luego").addEventListener("click", () => {
 });
 $("#actualizar-si").addEventListener("click", async () => {
   const activos = (estadoApp.instantanea.trabajos || []).filter((x) => [...ACTIVOS, "en_cola"].includes(x.estado)).length;
-  if (activos && !confirm(t("Hay traducciones en marcha. Se reanudarán donde se quedaron en la versión nueva. ¿Actualizar ahora?"))) return;
+  if (activos && !confirm(t("Hay traducciones en marcha. Lo traducido se guarda: en la versión nueva, pulsa «▶ Seguir» para continuar donde se quedaron. ¿Actualizar ahora?"))) return;
   $("#actualizar-si").disabled = true;
   try {
     await api("POST", "/api/actualizacion/aplicar");
@@ -1825,7 +1832,7 @@ setTimeout(() => buscarActualizacion(false), 3000);  // sin estorbar el arranque
 $("#boton-apagar").addEventListener("click", async () => {
   const ocupado = estadoApp.instantanea.trabajos.some((t) => [...ACTIVOS, "en_cola"].includes(t.estado));
   const pregunta = ocupado
-    ? t("Hay traducciones en marcha. Si cierras ahora, se reanudarán la próxima vez que abras PyLore. ¿Cerrar?")
+    ? t("Hay traducciones en marcha. Lo traducido se guarda: al volver a abrir PyLore, pulsa «▶ Seguir» para continuar donde se quedaron. ¿Cerrar?")
     : t("¿Cerrar PyLore?");
   if (!confirm(pregunta)) return;
   await api("POST", "/api/apagar").catch(() => {});

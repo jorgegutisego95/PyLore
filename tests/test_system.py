@@ -200,3 +200,17 @@ def test_reemplazar_reintenta_y_avisa_si_sigue_bloqueado(tmp_path, monkeypatch):
     with pytest.raises(system.ArchivoBloqueado):
         system.reemplazar(temporal, destino, intentos=3, espera=0)
     assert destino.read_text() == "nuevo" and not temporal.exists()
+
+
+def test_al_cerrar_se_pregunta_una_sola_vez(carpeta_app, fabrica_pdf, tmp_path):
+    """«Cerrar» o «Actualizar» ya preguntan (y paran la cola): la ventana no vuelve a preguntar al cerrarse."""
+    from pylore import launcher
+    from pylore.engine.pipeline import OpcionesTraduccion
+    from pylore.jobs import GestorTrabajos
+
+    gestor = GestorTrabajos(tmp_path / "cola")
+    assert not launcher.preguntar_al_cerrar(gestor)  # nada en marcha
+    gestor.anadir(fabrica_pdf("a.pdf", ["x"]), OpcionesTraduccion(), confirmar=False)
+    assert launcher.preguntar_al_cerrar(gestor)  # cerrar la ventana con la cola en marcha: se pregunta
+    gestor.detener()  # lo que hacen «Cerrar» y «Actualizar» tras su pregunta
+    assert not launcher.preguntar_al_cerrar(gestor)

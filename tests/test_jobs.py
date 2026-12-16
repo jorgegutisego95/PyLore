@@ -136,19 +136,57 @@ def test_borrar_historial_respeta_lo_visible(gestor, fabrica_pdf):
 
 
 # ─── Persistencia: cerrar y volver a abrir ────────────────────────────────────────────────────
-def test_la_cola_sobrevive_a_un_cierre(gestor, fabrica_pdf, tmp_path):
+def test_al_abrir_lo_pendiente_espera_al_boton(gestor, fabrica_pdf, tmp_path, monkeypatch):
+    """Al abrir PyLore nada se traduce solo (ni gasta cuota): lo que quedó a medias, en cola o esperando
+    cuota aparece en pausa y sigue donde se quedó al pulsar «▶ Seguir»."""
     a = gestor.anadir(fabrica_pdf("a.pdf", ["x"]), OpcionesTraduccion(paginas="1"))
     b = gestor.anadir(fabrica_pdf("b.pdf", ["y"]), OpcionesTraduccion())
     c = gestor.anadir(fabrica_pdf("c.pdf", ["z"]), OpcionesTraduccion())
-    a.estado = Estado.TRADUCIENDO  # el programa se cerró a medias
+    d = gestor.anadir(fabrica_pdf("d.pdf", ["w"]), OpcionesTraduccion())
+    a.estado, a.porcentaje = Estado.TRADUCIENDO, 40.0  # el programa se cerró a medias
     b.estado, b.reanudar_en = Estado.ESPERANDO_CUOTA, time.time() + 600
     gestor.cancelar(c.id)
-    gestor.pausar(True)
+    gestor.pausar(False)
+    motor = _usar(monkeypatch, MotorFalso(_resultado(Path(a.pdf))))
     nuevo = GestorTrabajos(tmp_path / "estado-cola")
-    assert nuevo.pausada and nuevo._orden == [a.id, b.id]
-    assert nuevo.obtener(a.id).estado == Estado.EN_COLA and "reanuda" in nuevo.obtener(a.id).etapa
-    assert nuevo.obtener(a.id).opciones["paginas"] == "1"
-    assert nuevo.obtener(b.id).estado == Estado.ESPERANDO_CUOTA  # la espera de cuota se mantiene
+    assert nuevo._orden == [a.id, b.id, d.id]
+    for i in (a.id, b.id, d.id):
+        t = nuevo.obtener(i)
+        assert t.estado == Estado.PREPARADO and t.interrumpido and t.publico()["interrumpido"]
+    assert nuevo.obtener(a.id).porcentaje == 40.0 and nuevo.obtener(a.id).opciones["paginas"] == "1"
+    nuevo.iniciar()
+    time.sleep(0.4)
+    assert motor.llamadas == []  # nada se reanuda solo
+    assert nuevo.confirmar([a.id]) == 1 and not nuevo.obtener(a.id).interrumpido
+    fin = time.time() + 5
+    while nuevo.obtener(a.id).estado != Estado.TERMINADO and time.time() < fin:
+        time.sleep(0.05)
+    assert [Path(x["pdf"]).name for x in motor.llamadas] == ["a.pdf"]
+    assert motor.llamadas[0]["carpeta"] == nuevo.carpeta / "jobs" / a.id  # la misma carpeta: sigue donde iba
+    nuevo.detener()
+
+
+def test_cerrar_pylore_no_cancela_lo_que_se_traduce(gestor, fabrica_pdf, tmp_path, monkeypatch):
+    """Al cerrar (o actualizar) con una traducción en marcha, el motor se para, pero el trabajo no pasa
+    al historial como «cancelado»: sigue en la lista y al volver a abrir espera a «▶ Seguir»."""
+    empezado = threading.Event()
+
+    class Motor:
+        def traducir(self, pdf, opciones, ajustes, al_progresar, parar, carpeta):
+            empezado.set()
+            parar.wait(5)
+            raise Cancelado()
+
+    monkeypatch.setattr(jobs, "motor", lambda: Motor())
+    t = gestor.anadir(fabrica_pdf("a.pdf", ["x"]), OpcionesTraduccion())
+    hilo = threading.Thread(target=gestor._procesar, args=(t,))
+    hilo.start()
+    assert empezado.wait(5)
+    gestor.detener()
+    hilo.join(5)
+    assert t.estado != Estado.CANCELADO and gestor.historial() == []
+    nuevo = GestorTrabajos(tmp_path / "estado-cola")
+    assert nuevo._orden == [t.id] and nuevo.obtener(t.id).estado == Estado.PREPARADO and nuevo.obtener(t.id).interrumpido
 
 
 @pytest.mark.parametrize("contenido", ["{roto", "[]", '{"trabajos": []}'])

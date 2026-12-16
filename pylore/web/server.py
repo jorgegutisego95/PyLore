@@ -949,7 +949,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     @app.post("/api/actualizacion/aplicar")
     def aplicar_actualizacion():
         """«Sí, actualizar ahora»: lanza el instalador y cierra PyLore; la versión nueva se abre sola.
-        Las traducciones en marcha se reanudan donde se quedaron (igual que al cerrar y abrir)."""
+        Las traducciones en marcha quedan en pausa donde se quedaron (igual que al cerrar y abrir)."""
         try:
             actualizador.aplicar()
         except updater.ErrorActualizacion as exc:

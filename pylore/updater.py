@@ -8,15 +8,17 @@ portátil, en carpetas que el actualizador no toca), así que actualizar es solo
    envía ningún dato personal: solo la petición pública a la API de GitHub.
 2. **Descargar** (`descargar`): el archivo de este sistema (`…-Windows-x64.zip`, `…-x86_64.AppImage`
    o `…-macOS-arm64.zip`) y `SHA256SUMS.txt`, de la misma versión. Si la suma no coincide, no se instala nada.
+   En Windows y macOS se descomprime en ese mismo paso (`preparar_instalacion`): la actualización solo se
+   ofrece cuando está lista, y aceptarla la instala al instante.
 3. **Instalar**:
    - Linux (`instalar_appimage`): la AppImage nueva sustituye a la que está abierta, con el mismo
      nombre (los accesos directos siguen valiendo). Linux permite cambiar el archivo de un programa
      en marcha: el que está abierto sigue funcionando hasta que se cierra.
    - Windows (`lanzar_windows`): un programa no puede sobrescribirse mientras se ejecuta, así que
-     se descomprime la versión nueva aparte y un script, en una consola visible, espera a que PyLore
+     la versión nueva, ya descomprimida aparte, la copia un script que, en una consola visible, espera a que PyLore
      se cierre, copia los archivos nuevos encima (sin borrar nada fuera de `_internal`, la carpeta
      propia del programa) y vuelve a abrirlo.
-   - macOS (`lanzar_macos`): se descomprime `PyLore.app` aparte (con `ditto`) y un script espera a
+   - macOS (`lanzar_macos`): con `PyLore.app` ya descomprimida aparte (con `ditto`), un script espera a
      que PyLore se cierre, cambia la aplicación vieja por la nueva (si falla, deja la vieja) y la abre.
 4. La descarga queda **pendiente** hasta que se acepta («Sí») o, con «Más tarde», hasta el
    siguiente arranque (`instalar_al_arrancar`).
@@ -287,8 +289,14 @@ def se_puede_escribir(carpeta: Path) -> bool:
         return False
 
 
-def guardar_pendiente(carpeta: Path, version: str, archivo: Path) -> None:
-    datos = {"version": version, "archivo": archivo.name, "sha256": sha256(archivo)}
+def guardar_pendiente(carpeta: Path, version: str, archivo: Path, preparada: Path | None = None) -> None:
+    """Apunta la actualización lista para instalar: el archivo descargado (con su suma) o, si ya se ha
+    descomprimido (`preparada`), esa carpeta. Se escribe al final, así que nada a medias queda pendiente."""
+    datos: dict = {"version": version, "archivo": archivo.name}
+    if preparada is None:
+        datos["sha256"] = sha256(archivo)
+    else:
+        datos["preparada"] = preparada.relative_to(carpeta).as_posix()
     (carpeta / PENDIENTE).write_text(json.dumps(datos), encoding="utf-8")
 
 
@@ -298,9 +306,16 @@ def leer_pendiente(carpeta: Path) -> dict | None:
     try:
         datos = json.loads((carpeta / PENDIENTE).read_text(encoding="utf-8"))
         archivo = carpeta / Path(str(datos["archivo"])).name
-        if clave_version(str(datos["version"])) is None or not archivo.is_file() or sha256(archivo) != datos["sha256"]:
+        if clave_version(str(datos["version"])) is None:
             return None
-        return {"version": str(datos["version"]), "archivo": archivo}
+        if "preparada" in datos:
+            preparada = (carpeta / str(datos["preparada"])).resolve()
+            if carpeta.resolve() not in preparada.parents or not _preparada_valida(preparada):
+                return None
+            return {"version": str(datos["version"]), "archivo": archivo, "preparada": preparada}
+        if not archivo.is_file() or sha256(archivo) != datos["sha256"]:
+            return None
+        return {"version": str(datos["version"]), "archivo": archivo, "preparada": None}
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -338,18 +353,22 @@ def instalar_appimage(nueva: Path, actual: Path) -> Path:
     return actual
 
 
-def extraer_zip(zip_ruta: Path, destino: Path) -> Path:
+def extraer_zip(zip_ruta: Path, destino: Path, progreso: Callable[[int, int], None] | None = None) -> Path:
     """Descomprime el zip de Windows (con la carpeta «PyLore» dentro) y devuelve esa carpeta. Rechaza
     rutas que salgan de `destino`."""
     shutil.rmtree(destino, ignore_errors=True)
     destino.mkdir(parents=True)
     base = destino.resolve()
     with zipfile.ZipFile(zip_ruta) as z:
-        for nombre in z.namelist():
-            final = (destino / nombre).resolve()
+        miembros = z.infolist()
+        for info in miembros:
+            final = (destino / info.filename).resolve()
             if final != base and base not in final.parents:
                 raise ErrorActualizacion(N_("El archivo descargado no es válido."))
-        z.extractall(destino)
+        for i, info in enumerate(miembros, 1):
+            z.extract(info, destino)
+            if progreso:
+                progreso(i, len(miembros))
     carpeta = destino / "PyLore"
     # `_internal` es la carpeta de PyInstaller: la única que el script sincroniza borrando lo que sobra.
     if not (carpeta / "PyLore.exe").is_file() or not (carpeta / "_internal").is_dir():
@@ -418,12 +437,32 @@ def script_windows(pid: int, version: str) -> str:
     ])
 
 
-def lanzar_windows(zip_ruta: Path, app: Path, trabajo: Path, pid: int, version: str) -> Path:
-    """Descomprime la versión nueva y abre (en una consola visible) el script que la instala en
-    cuanto el proceso `pid` se cierre. Devuelve la ruta del script."""
+def _preparada_valida(carpeta: Path) -> bool:
+    """¿Es una versión descomprimida completa? (`PyLore.exe` con su `_internal`, o `PyLore.app`)."""
+    if carpeta.name == "PyLore.app":
+        return (carpeta / "Contents" / "MacOS" / "PyLore").is_file()
+    return (carpeta / "PyLore.exe").is_file() and (carpeta / "_internal").is_dir()
+
+
+def preparar_instalacion(tipo: str, archivo: Path, trabajo: Path,
+                         progreso: Callable[[int, int], None] | None = None) -> Path | None:
+    """Tras descargar y comprobar la suma: descomprime la versión nueva en `trabajo/new` (Windows y macOS)
+    y borra el zip. Devuelve la carpeta lista para instalar, o None si no hace falta (AppImage)."""
+    if tipo == "windows":
+        nueva = extraer_zip(archivo, trabajo / "new", progreso)
+    elif tipo == "macos":
+        nueva = extraer_app(archivo, trabajo / "new")
+    else:
+        return None
+    archivo.unlink(missing_ok=True)
+    return nueva
+
+
+def lanzar_windows(nueva: Path, app: Path, trabajo: Path, pid: int, version: str) -> Path:
+    """Abre (en una consola visible) el script que copia la versión nueva, ya descomprimida en `nueva`,
+    en cuanto el proceso `pid` se cierre. Devuelve la ruta del script."""
     if not se_puede_escribir(app):
         raise ErrorActualizacion(N_("No se puede escribir en la carpeta del programa: descarga la versión nueva desde su página."))
-    nueva = extraer_zip(zip_ruta, trabajo / "new")
     script = trabajo / "install.cmd"
     # cmd lee el script en la página de códigos de la consola: chcp 65001 (UTF-8) va al principio.
     script.write_text(script_windows(pid, version), encoding="utf-8")
@@ -433,7 +472,6 @@ def lanzar_windows(zip_ruta: Path, app: Path, trabajo: Path, pid: int, version: 
         "PYLORE_LOG": str(trabajo / "install.log"),
     }
     (trabajo / PENDIENTE).unlink(missing_ok=True)  # si algo falla, no se reintenta en cada arranque
-    zip_ruta.unlink(missing_ok=True)
     consola_nueva, grupo_nuevo = 0x00000010, 0x00000200  # CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP
     sistema = Path(os.environ.get("SystemRoot", r"C:\Windows"))
     subprocess.Popen([str(sistema / "System32" / "cmd.exe"), "/c", str(script)],  # noqa: S603
@@ -518,16 +556,14 @@ fi
 """
 
 
-def lanzar_macos(zip_ruta: Path, app: Path, trabajo: Path, pid: int, version: str) -> Path:
-    """Descomprime la versión nueva y deja lanzado el script que la pone en lugar de `app` en cuanto el
-    proceso `pid` se cierre. Devuelve la ruta del script."""
+def lanzar_macos(nueva: Path, app: Path, trabajo: Path, pid: int, version: str) -> Path:
+    """Deja lanzado el script que pone la `PyLore.app` nueva, ya descomprimida en `nueva`, en lugar de
+    `app` en cuanto el proceso `pid` se cierre. Devuelve la ruta del script."""
     if not se_puede_escribir(app.parent):
         raise ErrorActualizacion(N_("No se puede escribir en la carpeta del programa: descarga la versión nueva desde su página."))
-    nueva = extraer_app(zip_ruta, trabajo / "new")
     script = trabajo / "install.sh"
     script.write_text(SCRIPT_MACOS, encoding="utf-8")
     (trabajo / PENDIENTE).unlink(missing_ok=True)  # si algo falla, no se reintenta en cada arranque
-    zip_ruta.unlink(missing_ok=True)
     subprocess.Popen(["/bin/sh", str(script), str(pid), str(nueva), str(app), str(trabajo / "install.log")],  # noqa: S603
                      start_new_session=True, env=entorno_limpio(), close_fds=True, cwd="/",
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -542,10 +578,13 @@ def aplicar_pendiente(tipo: str, carpeta: Path, pid: int | None = None) -> bool:
     if pendiente is None or not es_mas_nueva(pendiente["version"], __version__):
         return False
     pid = pid or os.getpid()
+    nueva = pendiente["preparada"]
+    if tipo in ("windows", "macos") and nueva is None:  # descarga de una versión anterior: se prepara ahora
+        nueva = preparar_instalacion(tipo, pendiente["archivo"], carpeta)
     if tipo == "windows":
-        lanzar_windows(pendiente["archivo"], system.carpeta_app(), carpeta, pid, pendiente["version"])
+        lanzar_windows(nueva, system.carpeta_app(), carpeta, pid, pendiente["version"])
     elif tipo == "macos" and app_macos() is not None:
-        lanzar_macos(pendiente["archivo"], app_macos(), carpeta, pid, pendiente["version"])
+        lanzar_macos(nueva, app_macos(), carpeta, pid, pendiente["version"])
     elif tipo == "appimage" and os.environ.get("APPIMAGE"):
         lanzar_appimage(pendiente["archivo"], Path(os.environ["APPIMAGE"]), pid)
         (carpeta / PENDIENTE).unlink(missing_ok=True)
@@ -675,8 +714,11 @@ class Actualizador:
         try:
             trabajo = self.carpeta()
             shutil.rmtree(trabajo, ignore_errors=True)
-            descargado = descargar(self._novedad, trabajo, self._avance)
-            guardar_pendiente(trabajo, self._novedad.version, descargado)
+            # Descargar es el 90 % de la barra y descomprimir (Windows y macOS) el 10 % final.
+            descargado = descargar(self._novedad, trabajo, lambda h, t: self._avance(h * 0.9, t))
+            preparada = preparar_instalacion(self.estado.tipo, descargado, trabajo,
+                                             lambda h, t: self._avance(0.9 * t + 0.1 * h, t))
+            guardar_pendiente(trabajo, self._novedad.version, descargado, preparada)
             with self._lock:
                 self.estado.fase, self.estado.progreso = "descargada", 1.0
             log.info("Actualización %s descargada y comprobada.", self._novedad.version)

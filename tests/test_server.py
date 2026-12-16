@@ -99,14 +99,14 @@ def test_ajustes_validacion(cliente):
     assert r.status_code == 200 and r.json()["nivel_razonamiento"] == "high"
 
 
-def test_cola_se_reanuda_tras_reiniciar(carpeta_app, fabrica_pdf):
+def test_cola_espera_al_boton_tras_reiniciar(carpeta_app, fabrica_pdf):
     from pylore.engine.pipeline import OpcionesTraduccion
 
     g1 = GestorTrabajos(carpeta_app / "data")
     t = g1.anadir(fabrica_pdf("m.pdf", ["x"]), OpcionesTraduccion(paginas="1"))
     g2 = GestorTrabajos(carpeta_app / "data")  # simula volver a abrir el programa
     reanudado = g2.obtener(t.id)
-    assert reanudado is not None and reanudado.estado.value == "en_cola"
+    assert reanudado is not None and reanudado.estado.value == "preparado" and reanudado.interrumpido
 
 
 def test_cola_pausa_mover_y_reintentar(cliente, fabrica_pdf, tmp_path):

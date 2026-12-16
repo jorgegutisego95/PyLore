@@ -235,6 +235,12 @@ def _parchear_permisos_qt() -> None:
     pagina.onFeaturePermissionRequested = denegar
 
 
+def preguntar_al_cerrar(gestor) -> bool:
+    """¿Hay que preguntar antes de cerrar la ventana? Solo si hay traducciones en marcha y el cierre no
+    lo ha pedido ya PyLore («Cerrar» o «Actualizar», que preguntan antes y paran la cola): una sola pregunta."""
+    return not gestor.detenido and gestor.ocupado()
+
+
 def _abrir_ventana(url: str, app, gestor) -> None:
     import webview
 
@@ -253,9 +259,10 @@ def _abrir_ventana(url: str, app, gestor) -> None:
         return r if isinstance(r, str) else r[0]
 
     def al_cerrar() -> bool:
-        if gestor.ocupado():
+        if preguntar_al_cerrar(gestor):
             return bool(ventana.create_confirmation_dialog(
-                tr("Cerrar PyLore"), tr("Hay traducciones en marcha. Se reanudarán donde se quedaron la próxima vez que abras PyLore. ¿Cerrar?")
+                tr("Cerrar PyLore"), tr("Hay traducciones en marcha. Lo traducido se guarda: al volver a abrir PyLore, "
+                                        "pulsa «▶ Seguir» para continuar donde se quedaron. ¿Cerrar?")
             ))
         return True
 

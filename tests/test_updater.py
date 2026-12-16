@@ -242,8 +242,14 @@ def test_pendiente_se_guarda_y_se_comprueba(tmp_path):
     zip_ruta = _zip_valido(tmp_path)
     A.guardar_pendiente(tmp_path, "9.0.0", zip_ruta)
     p = A.leer_pendiente(tmp_path)
-    assert p == {"version": "9.0.0", "archivo": zip_ruta}
+    assert p == {"version": "9.0.0", "archivo": zip_ruta, "preparada": None}
     zip_ruta.write_bytes(b"danado")  # un archivo dañado (o cambiado) nunca se instala
+    assert A.leer_pendiente(tmp_path) is None
+    # Ya descomprimida: vale la carpeta si está completa (y dentro de la carpeta de trabajo).
+    nueva = A.extraer_zip(_zip_valido(tmp_path), tmp_path / "new")
+    A.guardar_pendiente(tmp_path, "9.0.0", zip_ruta, nueva)
+    assert A.leer_pendiente(tmp_path)["preparada"] == nueva.resolve()
+    (nueva / "PyLore.exe").unlink()  # a medias: no se instala
     assert A.leer_pendiente(tmp_path) is None
     (tmp_path / A.PENDIENTE).write_text("{roto", encoding="utf-8")
     assert A.leer_pendiente(tmp_path) is None
@@ -256,14 +262,15 @@ def test_lanzar_windows(tmp_path, monkeypatch):
     trabajo = tmp_path / "update"
     trabajo.mkdir()
     zip_ruta = _zip(trabajo, {"PyLore/PyLore.exe": b"exe", "PyLore/_internal/a.dll": b"dll"})
-    A.guardar_pendiente(trabajo, "9.0.0", zip_ruta)
+    nueva = A.preparar_instalacion("windows", zip_ruta, trabajo)
+    assert nueva == trabajo / "new" / "PyLore" and (nueva / "PyLore.exe").is_file() and not zip_ruta.exists()
+    A.guardar_pendiente(trabajo, "9.0.0", zip_ruta, nueva)
     lanzados = []
     monkeypatch.setattr(A.subprocess, "Popen", lambda args, **k: lanzados.append((args, k)))
     monkeypatch.setenv("_PYI_APPLICATION_HOME_DIR", r"C:\viejo")
     monkeypatch.setenv("_MEIPASS2", r"C:\viejo")
-    script = A.lanzar_windows(zip_ruta, app, trabajo, 99, "9.0.0")
+    script = A.lanzar_windows(nueva, app, trabajo, 99, "9.0.0")
     assert script.name == "install.cmd" and "PID eq 99" in script.read_text(encoding="utf-8")
-    assert (trabajo / "new" / "PyLore" / "PyLore.exe").is_file() and not zip_ruta.exists()
     assert not (trabajo / A.PENDIENTE).exists()  # si algo falla después, no se reintenta en cada arranque
     (args, k), = lanzados
     assert args[0].endswith("cmd.exe") and args[1:] == ["/c", str(script)]
@@ -359,6 +366,41 @@ def test_actualizador_de_principio_a_fin(monkeypatch, tmp_path):
     assert actual.read_bytes() == datos and len(lanzados) == 1
 
 
+def test_windows_descomprime_al_descargar_y_al_aceptar_instala_al_instante(monkeypatch, tmp_path):
+    """Probado en Windows con la 0.5.0: tras «Sí» se descomprimían 431 MB dentro de la petición, sin aviso,
+    y daba tiempo a pulsar «Más tarde». Ahora se descomprime al descargar (con su progreso): la
+    actualización solo se ofrece cuando está lista, y aceptarla solo lanza el instalador."""
+    zip_ruta = _zip_valido(tmp_path)
+    datos = zip_ruta.read_bytes()
+    nov, rutas = _novedad(datos)
+    nov.version, nov.archivo = "99.0.0", zip_ruta.name
+    rutas["https://github.com/s"] = f"{hashlib.sha256(datos).hexdigest()}  {nov.archivo}\n".encode()
+    monkeypatch.setattr(A, "comprobar", lambda tipo=None: nov)
+    _red(monkeypatch, rutas)
+    app = tmp_path / "app"
+    app.mkdir()
+    monkeypatch.setattr(A.system, "carpeta_app", lambda: app)
+    lanzados = []
+    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **k: lanzados.append((args, k)))
+    trabajo = tmp_path / "update"
+    act = A.Actualizador(tipo="windows", carpeta_trabajo=trabajo)
+    act.comprobar(esperar=True)
+    act.descargar()
+    assert _esperar(act, {"descargada", "error"})["fase"] == "descargada"
+    assert (trabajo / "new" / "PyLore" / "PyLore.exe").read_bytes() == b"exe"  # ya descomprimida
+    assert not (trabajo / zip_ruta.name).exists()  # el zip ya no hace falta: no ocupa disco mientras espera
+    otra = A.Actualizador(tipo="windows", carpeta_trabajo=trabajo)  # «Más tarde» y volver a abrir: sigue lista
+    assert otra.publico()["fase"] == "descargada" and otra.publico()["novedad"]["version"] == "99.0.0"
+
+    def sin_descomprimir(*_a, **_k):
+        raise AssertionError("al aceptar ya no se descomprime nada")
+
+    monkeypatch.setattr(A, "extraer_zip", sin_descomprimir)
+    act.aplicar()
+    (args, k), = lanzados
+    assert args[1:] == ["/c", str(trabajo / "install.cmd")] and k["env"]["PYLORE_NUEVA"] == str(trabajo / "new" / "PyLore")
+
+
 def test_actualizador_errores(monkeypatch, tmp_path):
     def falla(tipo=None):
         raise A.ErrorActualizacion("No se pudo comprobar si hay una versión nueva (¿sin conexión?).")
@@ -446,11 +488,12 @@ def test_lanzar_macos(tmp_path, monkeypatch):
     trabajo = tmp_path / "update"
     trabajo.mkdir()
     zip_ruta = _zip(trabajo, {"PyLore.app/Contents/MacOS/PyLore": b"exe"})
-    A.guardar_pendiente(trabajo, "9.0.0", zip_ruta)
+    nueva = A.preparar_instalacion("macos", zip_ruta, trabajo)
+    A.guardar_pendiente(trabajo, "9.0.0", zip_ruta, nueva)
     lanzados = []
     monkeypatch.setattr(A.subprocess, "Popen", lambda args, **k: lanzados.append((args, k)))
     monkeypatch.setenv("_PYI_APPLICATION_HOME_DIR", "/viejo")
-    script = A.lanzar_macos(zip_ruta, app, trabajo, 99, "9.0.0")
+    script = A.lanzar_macos(nueva, app, trabajo, 99, "9.0.0")
     assert script.read_text(encoding="utf-8") == A.SCRIPT_MACOS
     assert not zip_ruta.exists() and not (trabajo / A.PENDIENTE).exists()
     (args, k), = lanzados

@@ -103,6 +103,8 @@ class Trabajo:
     # esa página se sustituye en los PDF de aquel trabajo y los archivos de esta se borran.
     sustituye: dict | None = None
     terminos: list[dict] = field(default_factory=list)  # terminología que extrajo BabelDOC (para el glosario)
+    # Se quedó a medias al cerrar PyLore: al abrirlo espera a «▶ Seguir» (nada se traduce solo al arrancar).
+    interrumpido: bool = False
 
     def publico(self) -> dict:
         d = asdict(self)
@@ -209,17 +211,20 @@ class GestorTrabajos:
             t = Trabajo.desde_dict(d)
             if t.estado in ESTADOS_FINALES:
                 continue
-            if t.estado == Estado.PREPARADO:
+            if t.estado == Estado.PREPARADO and not t.interrumpido:
                 t.etapa = N_("Pendiente de confirmar")  # sigue esperando a que el usuario lo confirme: no gasta nada
-            elif t.estado != Estado.ESPERANDO_CUOTA:
-                t.estado, t.etapa = Estado.EN_COLA, N_("En cola (se reanuda donde se quedó)")
+            else:
+                # A medias, en cola o esperando cuota: nada se traduce solo al abrir PyLore (ni gasta cuota).
+                # Espera a «▶ Seguir», que lo retoma donde se quedó.
+                t.estado, t.interrumpido, t.reanudar_en = Estado.PREPARADO, True, None
+                t.etapa, t.segundos_restantes = N_("En pausa: pulsa «▶ Seguir» para continuar"), None
             self._trabajos[t.id] = t
             self._orden.append(t.id)
-            if t.estado == Estado.PREPARADO and t.fuentes_incompletas is None:  # se cerró a mitad del análisis
+            if not t.interrumpido and t.fuentes_incompletas is None:  # se cerró a mitad del análisis
                 threading.Thread(target=self._analizar_fuentes, args=(t,), name="analisis-fuentes", daemon=True).start()
             self._cancelaciones[t.id] = threading.Event()
         if self._orden:
-            log.info("Reanudando %d trabajo(s) pendiente(s) de la sesión anterior.", len(self._orden))
+            log.info("%d trabajo(s) pendiente(s) de la sesión anterior: esperan a que se pulse «Seguir».", len(self._orden))
 
     def _guardar_cola(self) -> None:
         pendientes = [self._trabajos[i].publico() for i in self._orden if self._trabajos[i].estado not in ESTADOS_FINALES]
@@ -344,7 +349,7 @@ class GestorTrabajos:
                         self._borrar_carpeta_trabajo(t.id)
                         t.opciones = {**t.opciones, "forzar": True, "ignorar_cache": True}
                         t.ya_traducido = False
-                    t.estado, t.etapa = Estado.EN_COLA, N_("En cola")
+                    t.estado, t.etapa, t.interrumpido = Estado.EN_COLA, N_("En cola"), False
                     n += 1
             if n:
                 self._guardar_cola()
@@ -659,6 +664,14 @@ class GestorTrabajos:
             )
         except Cancelado:
             with self._lock:
+                if self._parar_todo.is_set():
+                    # Se cierra PyLore (o se actualiza): no es una cancelación. El trabajo sigue en la lista
+                    # con lo ya traducido y, al volver a abrir, espera a «▶ Seguir».
+                    self._acumular_tiempo(t)
+                    t.estado, t.interrumpido, t.segundos_restantes = Estado.PREPARADO, True, None
+                    t.etapa = N_("En pausa: pulsa «▶ Seguir» para continuar")
+                    self._guardar_cola()
+                    return
                 self._finalizar(t, Estado.CANCELADO, N_("Traducción cancelada. Lo ya traducido se conserva si lo reintentas."))
             return
         except ErrorCuota as exc:
