@@ -85,7 +85,9 @@ def test_el_icono_va_donde_queda_su_marca(tmp_path):
     with pymupdf.open(mono) as d:
         texto = d[0].get_text()
         palabras = d[0].get_text("words")
-    assert "ciertos puntos de la pista" in texto
+    # Con fuentes en las que el espacio y el espacio duro son el mismo glifo (Times New Roman en Windows,
+    # Times en macOS, Liberation Serif en Ubuntu 22.04), MuPDF extrae los espacios como U+00A0.
+    assert "ciertos puntos de la pista" in texto.replace("\xa0", " ")
     pista = next(w for w in palabras if w[4].startswith("pista"))
     nuevos = [r for r in _imagenes(mono) if r.width < 30 and r.x0 != 300]
     assert len(nuevos) == 1  # una sola vez, y no en su sitio viejo
