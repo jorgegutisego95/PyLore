@@ -15,6 +15,12 @@ antes como 2.x se retiran de GitHub.
   del libro no tiene. Ahora se escriben las dos letras por separado.
 - **Párrafos que se pisaban** (pág. 4 de *Ruins*): al volver a su tamaño, un párrafo podía crecer
   encima del hueco de una tabla o de un párrafo con iconos que se escribe después.
+- **Vista previa más rápida y sin saltos:** el zoom amplía al momento la página que ya se ve y
+  la cambia por la nítida en cuanto está lista, sin quedarse en blanco; solo se piden las páginas
+  cercanas. Las páginas llegan en JPEG (unas siete veces menos que antes) y el PDF no se vuelve a
+  abrir en cada página: cargar tarda casi la mitad.
+- **Vista previa que podía cerrar PyLore:** las páginas se dibujaban en paralelo con una librería
+  que no lo admite. Ahora se dibujan de una en una.
 - **Cierres de golpe sin pista** (vista previa): si PyLore se cierra por un fallo interno, deja en
   `crash.log` en qué estaba, y el paquete de diagnóstico lo incluye.
 

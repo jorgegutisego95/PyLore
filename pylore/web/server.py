@@ -143,6 +143,29 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     app.state.dialogo_guardar = None  # en la ventana propia: función (nombre) -> ruta elegida o None
     app.state.al_apagar = None  # en la ventana propia: cierra la ventana
     cache_paginas: dict[tuple, bytes | dict] = {}  # imágenes de página y su capa de texto
+    # PyMuPDF no admite que varios hilos lo usen a la vez (puede cerrar el programa sin aviso), y FastAPI
+    # atiende en paralelo las páginas que pide la vista previa: se dibujan de una en una.
+    cerrojo_pdf = threading.Lock()
+    abiertos: dict[str, tuple[tuple, object]] = {}  # PDF de la vista previa abiertos desde memoria
+
+    def _abierto(ruta: Path):
+        """El PDF ya abierto, si no ha cambiado desde la última petición (abrirlo costaba en cada página).
+        Se abre desde memoria: en Windows, un archivo abierto no se puede sustituir mientras se traduce.
+        Hay que llamarla con `cerrojo_pdf`."""
+        import pymupdf
+
+        estado = ruta.stat()
+        firma = (estado.st_mtime, estado.st_size)
+        guardado = abiertos.get(str(ruta))
+        if guardado and guardado[0] == firma:
+            return guardado[1]
+        if guardado:
+            guardado[1].close()
+        while len(abiertos) >= 3:
+            abiertos.pop(next(iter(abiertos)))[1].close()
+        doc = pymupdf.open(stream=ruta.read_bytes(), filetype="pdf")
+        abiertos[str(ruta)] = (firma, doc)
+        return doc
     i18n.fijar_idioma(config.cargar_ajustes().idioma_interfaz)
     from .. import updater
 
@@ -667,7 +690,8 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         clave = ("texto", str(fuente), fuente.stat().st_mtime, numero)
         if clave not in cache_paginas:
             try:
-                cache_paginas[clave] = pdftools.palabras_pagina(fuente, numero)
+                with cerrojo_pdf:
+                    cache_paginas[clave] = pdftools.palabras_pagina(fuente, numero)
             except ValueError as exc:
                 raise HTTPException(404, tr(str(exc))) from exc
             while len(cache_paginas) > 160:
@@ -843,7 +867,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         clave = ("portada", str(fuente), fuente.stat().st_mtime, ancho)
         if clave not in cache_paginas:
             try:
-                with pymupdf.open(fuente) as doc:
+                with cerrojo_pdf, pymupdf.open(fuente) as doc:
                     pag = doc[0]
                     escala = ancho / pag.rect.width
                     cache_paginas[clave] = pag.get_pixmap(matrix=pymupdf.Matrix(escala, escala), alpha=False).tobytes("jpeg", jpg_quality=80)
@@ -868,15 +892,17 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         ancho = max(200, min(2400, ancho))
         clave = (str(fuente), fuente.stat().st_mtime, numero, ancho)
         if clave not in cache_paginas:
-            with pymupdf.open(fuente) as doc:
+            with cerrojo_pdf:
+                doc = _abierto(fuente)
                 if not 1 <= numero <= doc.page_count:
                     raise HTTPException(404, N_("Esa página no existe."))
                 pag = doc[numero - 1]
                 escala = ancho / pag.rect.width
-                cache_paginas[clave] = pag.get_pixmap(matrix=pymupdf.Matrix(escala, escala), alpha=False).tobytes("png")
+                # JPEG: siete veces más ligero que PNG y la mitad de tiempo en prepararlo.
+                cache_paginas[clave] = pag.get_pixmap(matrix=pymupdf.Matrix(escala, escala), alpha=False).tobytes("jpeg", jpg_quality=90)
             while len(cache_paginas) > 80:
                 cache_paginas.pop(next(iter(cache_paginas)))
-        return Response(cache_paginas[clave], media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
+        return Response(cache_paginas[clave], media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
 
     # --- Glosario -----------------------------------------------------------------------
     @app.get("/api/glosario")

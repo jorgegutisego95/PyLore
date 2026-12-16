@@ -779,7 +779,9 @@ async function abrirVista(id, pagina = null) {
 }
 
 const anchoNatural = () => ((vista.datos && vista.datos.ancho_pagina) || 612) * 96 / 72;
-const urlPagina = (p, lado) => `/api/trabajos/${vista.id}/pagina/${p}?lado=${lado}&ancho=${Math.round(vista.ancho * window.devicePixelRatio)}`
+// Resolución de las imágenes por escalones: acercarse un poco no pide otra imagen al servidor.
+const anchoImagen = () => Math.min(2400, Math.ceil(vista.ancho * window.devicePixelRatio / 300) * 300);
+const urlPagina = (p, lado, ancho = anchoImagen()) => `/api/trabajos/${vista.id}/pagina/${p}?lado=${lado}&ancho=${ancho}`
   + (lado === "traducido" ? `&v=${vista.datos.version}.${vista.ediciones.get(p) || 0}` : "");
 
 function paginasVista() {
@@ -791,7 +793,7 @@ function paginasVista() {
 
 // Página con su imagen, la capa de texto (se pide al acercarse a la vista) y la de resaltes.
 function hojaPagina(p, lado, alt) {
-  const img = el("img", { loading: "lazy", alt, src: urlPagina(p, lado), draggable: "false" });
+  const img = el("img", { loading: "lazy", alt, src: urlPagina(p, lado), draggable: "false", "data-res": anchoImagen() });
   return el("div", { class: "vista-hoja", "data-pagina": p, "data-lado-hoja": lado },
     img, el("div", { class: "capa-texto", "aria-hidden": "true" }), el("div", { class: "capa-resaltes" }));
 }
@@ -1090,8 +1092,25 @@ const observadorPagina = new IntersectionObserver((entradas) => {
 // Capa de texto: se pide cuando la fila se acerca a la vista. Cada palabra es un <span> transparente
 // en su sitio; al seleccionarlo se ve el resaltado y al copiar sale el texto.
 const observadorTexto = new IntersectionObserver((entradas) => {
-  for (const e of entradas) if (e.isIntersecting) for (const hoja of $$(".vista-hoja", e.target)) cargarCapaTexto(hoja);
+  for (const e of entradas) if (e.isIntersecting) {
+    for (const hoja of $$(".vista-hoja", e.target)) cargarCapaTexto(hoja);
+    afinarFila(e.target);
+  }
 }, { root: cuerpoVista, rootMargin: "600px 0px" });
+
+// Si la imagen de una fila tiene menos resolución de la que pide el zoom, se pide la nítida y se cambia
+// cuando ya está lista: la página nunca se queda en blanco. Al alejarse se conserva la que hay.
+function afinarFila(fila) {
+  const ancho = anchoImagen();
+  for (const img of $$("img", fila)) {
+    if (Number(img.dataset.res) >= ancho) continue;
+    img.dataset.res = ancho;
+    const url = urlPagina(Number(fila.dataset.pagina), img.closest("[data-lado-hoja]").dataset.ladoHoja, ancho);
+    const nueva = new Image();
+    nueva.src = url;
+    nueva.decode().then(() => { if (img.dataset.res === String(ancho)) img.src = url; }, () => {});
+  }
+}
 
 async function cargarCapaTexto(hoja) {
   const capa = $(".capa-texto", hoja);
@@ -1258,8 +1277,15 @@ function fijarZoom(ancho) {
   if (nuevo === Math.round(vista.ancho)) return;
   const proporcion = cuerpoVista.scrollHeight ? (cuerpoVista.scrollTop + cuerpoVista.clientHeight / 2) / cuerpoVista.scrollHeight : 0;
   vista.ancho = nuevo;
-  for (const [n, fila] of vista.filas) $$("img", fila).forEach((img) => { img.src = urlPagina(n, img.closest("[data-lado-hoja]").dataset.ladoHoja); });
-  aplicarModoYZoom();
+  aplicarModoYZoom();  // la imagen que ya hay se amplía al momento
+  clearTimeout(vista.temporizadorNitidez);
+  vista.temporizadorNitidez = setTimeout(() => {
+    const zona = cuerpoVista.getBoundingClientRect();
+    for (const fila of vista.filas.values()) {
+      const caja = fila.getBoundingClientRect();
+      if (caja.bottom > zona.top - 600 && caja.top < zona.bottom + 600) afinarFila(fila);
+    }
+  }, 250);
   cuerpoVista.scrollTop = proporcion * cuerpoVista.scrollHeight - cuerpoVista.clientHeight / 2;
 }
 function pasoZoom(sentido) {

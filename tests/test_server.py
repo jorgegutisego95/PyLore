@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -135,8 +137,22 @@ def test_vista_previa_original(cliente, fabrica_pdf):
     v = c.get(f"/api/trabajos/{i}/vista").json()
     assert v["paginas_documento"] == 2 and v["hay_traduccion"] is False
     r = c.get(f"/api/trabajos/{i}/pagina/2", params={"lado": "original", "ancho": 300})
-    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content[:3] == b"\xff\xd8\xff"
     assert c.get(f"/api/trabajos/{i}/pagina/1", params={"lado": "traducido"}).status_code == 404
+
+
+def test_vista_previa_ve_el_pdf_nuevo_si_cambia(cliente, fabrica_pdf):
+    """El PDF se queda abierto entre páginas; si se sustituye (un tramo nuevo), se dibuja el nuevo."""
+    c, _ = cliente
+    pdf = fabrica_pdf("v.pdf", ["página uno"])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {}}).json()["anadidos"][0]
+    antes = c.get(f"/api/trabajos/{i}/pagina/1", params={"ancho": 300}).content
+    assert c.get(f"/api/trabajos/{i}/pagina/2", params={"ancho": 300}).status_code == 404
+    nuevo = fabrica_pdf("otro.pdf", ["texto distinto en la primera", "y una segunda página"])
+    pdf.write_bytes(nuevo.read_bytes())
+    os.utime(pdf, (pdf.stat().st_atime, pdf.stat().st_mtime + 5))
+    assert c.get(f"/api/trabajos/{i}/pagina/1", params={"ancho": 300}).content != antes
+    assert c.get(f"/api/trabajos/{i}/pagina/2", params={"ancho": 300}).status_code == 200
 
 
 def test_proveedores_y_enlaces(cliente):
