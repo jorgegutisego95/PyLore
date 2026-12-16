@@ -216,7 +216,10 @@ def _nombres_en_copia(pagina: pymupdf.Page, cajas: list[pymupdf.Rect]) -> set[st
     """Nombres de recurso, en la copia que se prepara, de las imágenes que están en esas cajas. Se buscan
     por su sitio (la copia puede tener otra numeración interna). Un nombre solo se devuelve si todas sus
     apariciones en la página son de esas cajas: si no, quitarlo borraría también otra imagen."""
-    nombres = {im[0]: im[7] for im in pagina.get_images(full=True) if im[9] == 0}
+    nombres: dict[int, set[str]] = {}  # una misma imagen puede tener varios nombres en la página (uno por sitio)
+    for im in pagina.get_images(full=True):
+        if im[9] == 0:
+            nombres.setdefault(im[0], set()).add(im[7])
     apariciones: dict[int, list[pymupdf.Rect]] = {}
     for info in pagina.get_image_info(xrefs=True):
         if info.get("xref") in nombres:
@@ -225,7 +228,7 @@ def _nombres_en_copia(pagina: pymupdf.Page, cajas: list[pymupdf.Rect]) -> set[st
     def es_icono(r: pymupdf.Rect) -> bool:
         return any(abs(r.x0 - c.x0) < 1 and abs(r.y0 - c.y0) < 1 and abs(r.x1 - c.x1) < 1 and abs(r.y1 - c.y1) < 1 for c in cajas)
 
-    return {nombres[x] for x, rects in apariciones.items() if rects and all(es_icono(r) for r in rects)}
+    return {n for x, rects in apariciones.items() if rects and all(es_icono(r) for r in rects) for n in nombres[x]}
 
 
 def _quitar_iconos(doc: pymupdf.Document, pagina: pymupdf.Page, nombres: set[str]) -> None:
@@ -259,16 +262,27 @@ def preparar(pdf: Path, original: Path, destino: Path, paginas: list[int], carpe
             # Lo que otro paso ya apartó (una capital, una tabla, un mapa) ya no tiene texto en la copia.
             hallados = [(lns, ics) for lns, ics in hallados
                         if doc[n - 1].get_text("text", clip=pymupdf.Rect(lns[0]["bbox"])).strip()]
-            # Un icono se puede quitar si todas sus apariciones en la página son iconos de texto.
+            # Un icono se puede quitar si todas sus apariciones en la página son iconos de texto. Las que un
+            # paso anterior ya quitó de la copia (el mismo icono en una celda de una lista) no cuentan: ese
+            # icono ya no está, y este párrafo tiene que componerlo.
+            en_copia = [pymupdf.Rect(i["bbox"]) for i in doc[n - 1].get_image_info()]
+
+            def presente(r: pymupdf.Rect, en_copia: list[pymupdf.Rect] = en_copia) -> bool:
+                return any(abs(r.x0 - c.x0) < 1 and abs(r.y0 - c.y0) < 1 and abs(r.x1 - c.x1) < 1 and abs(r.y1 - c.y1) < 1
+                           for c in en_copia)
+
             usos: dict[int, int] = {}
-            for _r, xref in _iconos_de_pagina(pagina_o):
-                usos[xref] = usos.get(xref, 0) + 1
+            for r, xref in _iconos_de_pagina(pagina_o):
+                if presente(r):
+                    usos[xref] = usos.get(xref, 0) + 1
             while True:  # quitar un párrafo puede dejar a otro con un icono compartido que ya no se puede quitar
                 en_texto: dict[int, int] = {}
                 for _l, ics in hallados:
-                    for _r, xref, _sp, _pos in ics:
-                        en_texto[xref] = en_texto.get(xref, 0) + 1
-                validos = [(lns, ics) for lns, ics in hallados if all(not x or usos[x] == en_texto[x] for _r, x, _s, _p in ics)]
+                    for r, xref, _sp, _pos in ics:
+                        if presente(r):
+                            en_texto[xref] = en_texto.get(xref, 0) + 1
+                validos = [(lns, ics) for lns, ics in hallados
+                           if all(not x or not presente(r) or usos.get(x, 0) == en_texto.get(x, 0) for r, x, _s, _p in ics)]
                 if len(validos) == len(hallados):
                     break
                 hallados = validos
@@ -374,11 +388,20 @@ def leer_traducciones(respuesta: str, parrafos: list[Parrafo]) -> dict[str, str]
 
 # ─── Después de traducir ──────────────────────────────────────────────────────────────────────────
 
+def sin_marcas(texto: str) -> str:
+    """El texto sin las marcas de los iconos (para elegir la fuente: «⟦» no es una letra del texto)."""
+    return _RE_MARCA.sub("", texto)
+
+
 def con_iconos(texto: str, p: Parrafo, tamano: float | None = None) -> tuple[str, list[Icono]]:
     """HTML con cada marca cambiada por su icono (a la altura de la letra). Devuelve también los iconos
     cuya marca se perdió (se vuelven a poner en su sitio original)."""
-    tamano = tamano or p.tamano
-    por_numero = {i.numero: i for i in p.iconos}
+    return html_con_iconos(texto, p.iconos, tamano or p.tamano)
+
+
+def html_con_iconos(texto: str, lista: list[Icono], tamano: float) -> tuple[str, list[Icono]]:
+    """Como `con_iconos`, para cualquier texto con marcas (también una celda de una lista o una tabla)."""
+    por_numero = {i.numero: i for i in lista}
     puestos: set[int] = set()
 
     def poner(m: re.Match) -> str:
@@ -392,7 +415,7 @@ def con_iconos(texto: str, p: Parrafo, tamano: float | None = None) -> tuple[str
         return f'<img src="{html.escape(i.archivo)}" width="{ancho:.2f}" height="{alto:.2f}"/>'
 
     cuerpo = _RE_MARCA.sub(poner, texto)
-    return re.sub(r"\s{2,}", " ", cuerpo).strip(), [i for i in p.iconos if i.numero not in puestos]
+    return re.sub(r"\s{2,}", " ", cuerpo).strip(), [i for i in lista if i.numero not in puestos]
 
 
 def _archivo(carpetas: list[Path]) -> pymupdf.Archive:

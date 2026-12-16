@@ -22,14 +22,40 @@ antes como 2.x se retiran de GitHub.
 - **La letra ya no se encoge sin motivo:** BabelDOC reducía los párrafos (hasta un 70 %) para que
   cupieran en el hueco del original aunque hubiera sitio libre debajo. Ahora vuelven al tamaño del
   original y crecen hacia abajo; solo se reducen si de verdad no caben.
-- **Leyendas con números en círculo, listas y párrafos estrechos:** se tomaban por tablas (41 zonas
-  en el manual del tester), con la letra encogida, en Noto Serif y con el título pegado al texto.
-  Ahora se dejan como párrafos normales; en las listas de verdad, un título en negrita va aparte y
-  una descripción partida en varias líneas es un solo elemento.
+- **Leyendas con números en círculo («① Zona de descarte / Aquí el jugador…»):** se tomaban por
+  tablas (41 zonas en el manual del tester), con la letra encogida, en Noto Serif y con el título
+  pegado al texto («Zona de descarteAquí…»). Ahora el número se queda en su círculo como en el
+  original (también los de dos cifras, que van en la misma línea que el título), el título va en su
+  línea y la descripción debajo, a su tamaño: si la traducción es más larga, crece hacia el hueco
+  libre de debajo en lugar de encogerse.
+- **Listas que no lo eran:** encabezados entre párrafos («Aumentar la dificultad») o un trozo que
+  empezaba a media frase se tomaban por una lista; el encabezado anterior se quedaba solo y se
+  fundía con su párrafo («…(Modo solitario)El jugador puede…»). Las listas de verdad tienen todas sus
+  líneas del mismo tamaño (salvo un título al principio) y no empiezan a media frase.
+- **Títulos en cintas:** un título de una línea («Lista de componentes») ya no se parte en dos y se
+  sale de su cinta por debajo; y dos títulos seguidos en cintas distintas («Cooperativo | Zonas de
+  juego») se traducen y colocan cada uno en la suya.
+- **Rótulos centrados** («39 cartas de evento») siguen centrados, y una palabra que no cabe de ancho
+  ya no se corta por el borde.
+- **Texto oculto en el original** (marcos tapados por las cartas, del color del fondo) ya no aparece
+  encima al reescribir con la fuente del original.
+- **Traducciones escritas encima de otras:** al reponer un mapa o un número en círculo se colaba,
+  invisible, el texto de toda la página original; el repaso final lo tomaba por párrafos sin traducir
+  y escribía su traducción encima de lo ya traducido. Ahora solo se repone el texto de esa zona.
+- Un elemento de lista ya no se estrecha por un icono que va dentro de su frase (solo por una
+  ilustración que tenga a la derecha).
+- **PDF más ligeros en páginas con muchas leyendas o mapas:** cada zona que se deja como en el
+  original llevaba, invisibles, todas las imágenes de la página (en el manual del tester, hasta casi
+  6000 en una sola página). Ahora solo lleva lo suyo: la página se ve igual, pesa menos y se abre antes.
+- Páginas que perdían su fondo o algún dibujo al dejar varias zonas como en el original (en el manual
+  del tester, la mitad izquierda de la página 42-43 salía sin su textura oscura).
+- Leyendas con letra diminuta o con el título cortado cuando la textura del fondo empezaba a su derecha
+  (se tomaba por una ilustración y estrechaba el título al ancho del texto original).
 - **Iconos que tapaban el texto:** los iconos pequeños dentro de una frase («al llegar a ciertos
   puntos (✋) en el marcador…») se quedaban en su sitio mientras la traducción se recolocaba, y
   acababan encima de otras palabras. Ahora el icono viaja dentro de la frase y se dibuja donde cae
-  en la traducción. Si no se puede saber dónde va, se deja donde estaba.
+  en la traducción, también en las listas y leyendas. Si no se puede saber dónde va, se deja donde
+  estaba.
 - **Páginas de reglas tomadas por mapas:** se analizaban después de quitarles el texto de las tablas,
   y quedaban con títulos en inglés, trozos de palabras sueltos y la página original pegada decenas
   de veces. Ahora se analiza el original.
@@ -44,6 +70,11 @@ antes como 2.x se retiran de GitHub.
   original al lado (o un archivo .ttf/.otf tuyo). Si no eliges, se usa la más parecida. La elección
   se recuerda. Nunca se mezclan dos fuentes en un mismo párrafo, y si la fuente original está
   instalada se usa sin preguntar.
+- **Negritas que salían finas:** en Linux reciente, archivos como «Ubuntu-B.ttf» son en realidad la
+  fuente variable de la familia, que solo se dibuja en normal, y fuentes que dicen «Regular» por
+  dentro se tomaban todas como normales. Ahora el estilo sale del nombre del archivo, una fuente
+  variable solo cuenta como su estilo normal, y la sustituta elegida por defecto es la más parecida
+  que tenga los estilos que usa el libro (negrita, cursiva).
 - **Myriad Condensed en lugar de Myriad:** las variantes estrechas o finas («Condensed», «Narrow»,
   «Light») ya no cuentan como la misma familia.
 

@@ -434,20 +434,31 @@ def html_parrafo(cuerpo: str, tamano: float, color: int, css_fuentes: str, aline
             f"text-align: {alineacion}; margin: 0; line-height: 1.2; color: rgb({r},{g},{b});\">{cuerpo}</p>")
 
 
-def crear_historia(html_texto: str, carpeta: Path | None) -> pymupdf.Story:
-    return pymupdf.Story(html=html_texto, archive=pymupdf.Archive(str(carpeta)) if carpeta else None)
+def crear_historia(html_texto: str, carpeta: Path | list[Path | None] | None) -> pymupdf.Story:
+    """Story con los archivos que usa el HTML: las fuentes y, si se pasan varias carpetas, también los
+    iconos de dentro del texto."""
+    carpetas = [c for c in (carpeta if isinstance(carpeta, list) else [carpeta]) if c]
+    if not carpetas:
+        return pymupdf.Story(html=html_texto)
+    archivo = pymupdf.Archive()
+    for c in carpetas:
+        archivo.add(str(c))
+    return pymupdf.Story(html=html_texto, archive=archivo)
 
 
-def cabe(html_texto: str, cajas: list[pymupdf.Rect], carpeta: Path | None) -> bool:
+def cabe(html_texto: str, cajas: list[pymupdf.Rect], carpeta: Path | list[Path | None] | None) -> bool:
     """¿Cabe el texto entero repartido entre las cajas? (Story solo avanza entre cajas si se dibuja,
-    así que se dibuja en un documento desechable.)"""
+    así que se dibuja en un documento desechable.) Una palabra más ancha que la caja no cabe: MuPDF no
+    la parte y se saldría por la derecha, cortada."""
     escritor = pymupdf.DocumentWriter(io.BytesIO())
     dispositivo = escritor.begin_page(pymupdf.Rect(0, 0, 2000, 3000))
     historia = crear_historia(html_texto, carpeta)
     cabe = False
     for caja in cajas:
-        mas, _ = historia.place(caja)
+        mas, lleno = historia.place(caja)
         historia.draw(dispositivo)
+        if pymupdf.Rect(lleno).x1 > caja.x1 + 0.5:
+            break
         if not mas:
             cabe = True
             break
@@ -456,7 +467,7 @@ def cabe(html_texto: str, cajas: list[pymupdf.Rect], carpeta: Path | None) -> bo
     return cabe
 
 
-def dibujar_texto(pagina: pymupdf.Page, html_texto: str, cajas: list[pymupdf.Rect], carpeta: Path | None) -> None:
+def dibujar_texto(pagina: pymupdf.Page, html_texto: str, cajas: list[pymupdf.Rect], carpeta: Path | list[Path | None] | None) -> None:
     """Compone el HTML repartido entre las cajas en una página temporal y la superpone (vectorial)."""
     memoria = io.BytesIO()
     escritor = pymupdf.DocumentWriter(memoria)

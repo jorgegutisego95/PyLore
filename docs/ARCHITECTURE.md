@@ -14,8 +14,8 @@ pylore/
 │   │                     cancelación) y agrupador de lotes en una sola petición
 │   ├── layout.py         Texto del PDF, palabras partidas y composición del PDF parcial/final
 │   ├── dropcaps.py       Capitales decoradas
-│   ├── tables.py         Tablas e índices: detección, celdas y restauración (con la fuente del original)
-│   ├── figures.py        Mapas, portadas e ilustraciones: su texto se deja como en el original
+│   ├── tables.py         Tablas, índices, listas, leyendas y títulos en cintas: detección, celdas y restauración
+│   ├── figures.py        Mapas, portadas, ilustraciones y números en círculo: su texto se deja como en el original
 │   ├── iconos.py         Iconos dentro del texto: párrafos que compone PyLore con el icono en su marca ⟦n⟧
 │   ├── lists.py          Listas numeradas que BabelDOC funde en un párrafo: una por línea otra vez
 │   ├── rescue.py         Párrafos que BabelDOC dejó sin traducir: se traducen aparte y se escriben en su sitio

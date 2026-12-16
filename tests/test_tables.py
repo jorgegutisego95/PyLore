@@ -278,8 +278,9 @@ def test_lista_de_lineas_cortas_se_traduce_por_elementos(tmp_path):
 
 def test_numeros_en_circulo_son_una_leyenda_no_una_tabla(tmp_path):
     """Ruins Death Binder, pág. 5: «① Rasgo de nivel / descripción». El número va dentro de un círculo
-    dibujado: es una llamada de una leyenda y se deja como párrafos (antes se tomaba por tabla de tirada,
-    con la letra encogida y el título pegado al texto)."""
+    dibujado: es una llamada de una leyenda, no una tabla de tirada (antes se tomaba por una, con la letra
+    encogida y el título pegado al texto). Cada elemento va como lista: el título en su línea y la
+    descripción debajo (BabelDOC los juntaba: «Rasgo de nivelEl valor…»)."""
     ruta = tmp_path / "leyenda.pdf"
     doc = pymupdf.open()
     p = doc.new_page(width=400, height=400)
@@ -292,7 +293,11 @@ def test_numeros_en_circulo_son_una_leyenda_no_una_tabla(tmp_path):
         p.insert_text((48, y), titulo, fontname="tibo", fontsize=9)
         p.insert_text((48, y + 11), texto, fontname="tiro", fontsize=9)
     doc.save(ruta)
-    assert tm.preparar(ruta, tmp_path / "p.pdf", [1]) == []
+    tablas = tm.preparar(ruta, tmp_path / "p.pdf", [1])
+    assert len(tablas) == 3 and all(t.tipo == "lista" for t in tablas)
+    titulo, descripcion = tablas[0].celdas
+    assert "<b>" in titulo.original and "Character Level Trait" in titulo.original
+    assert "The value under it" in descripcion.original and "<b>" not in descripcion.original
 
 
 def test_parrafo_de_lineas_cortas_no_es_una_lista(tmp_path):
@@ -325,3 +330,242 @@ def test_titulo_y_descripcion_partida_en_lineas_son_dos_elementos():
     assert elementos == [["Enemy Damage and Type"],
                          ["The amount and type of damage dealt", "Enemy deals. Any damage dealt by this", "Enemy is of this type."],
                          ["Publisher: Heavy Punch Games"]]
+
+
+def test_titulo_en_negrita_sin_numero_en_circulo_no_es_una_lista(tmp_path):
+    """Un encabezado normal con su párrafo debajo sigue siendo texto corrido (lo compone BabelDOC)."""
+    ruta = tmp_path / "titulo.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=400)
+    p.insert_text((48, 60), "Increase Difficulty", fontname="tibo", fontsize=9)
+    p.insert_text((48, 71), "If the player finds the game too easy, he can include a card.", fontname="tiro", fontsize=9)
+    doc.save(ruta)
+    assert tm.preparar(ruta, tmp_path / "p.pdf", [1]) == []
+
+
+def test_elemento_de_leyenda_crece_hacia_abajo_sin_encoger_la_letra(tmp_path):
+    """El tester veía descripciones diminutas (pág. 5): la traducción es más larga y la celda acababa en
+    la última línea del original. Ahora baja hasta la siguiente línea, sin pisarla, y no encoge."""
+    ruta = tmp_path / "leyenda.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=400)
+    for i, (titulo, texto) in enumerate([("Remove Area", "Area where player places Removed Action cards."),
+                                         ("Skills Area", "Area where player places acquired Skill cards.")]):
+        y = 60 + i * 40
+        p.draw_circle((36, y - 3.5), 5.5, color=None, fill=(0.9, 0.14, 0.13))
+        p.insert_text((33.5, y), str(i + 1), fontname="tiro", fontsize=8, color=(1, 1, 1))
+        p.insert_text((48, y), titulo, fontname="tibo", fontsize=9)
+        p.insert_text((48, y + 11), texto, fontname="tiro", fontsize=9)
+    doc.save(ruta)
+    tablas = tm.preparar(ruta, tmp_path / "p.pdf", [1])
+    assert len(tablas) == 2
+    largo = "Zona donde el jugador coloca las cartas de acción retiradas, boca arriba."  # dos líneas
+    traducciones = {tm._id(t, c): (largo if c.elemento else "Zona de retiradas") for t in tablas for c in t.celdas}
+    tm.restaurar(tmp_path / "p.pdf", {0: tablas}, traducciones)
+    with pymupdf.open(tmp_path / "p.pdf") as d:
+        spans = [s for b in d[0].get_text("dict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"] if "jugador" in s["text"]]
+        siguiente = min(s["bbox"][1] for b in d[0].get_text("dict")["blocks"] for ln in b.get("lines", [])
+                        for s in ln["spans"] if "Zona de retiradas" in s["text"] and s["bbox"][1] > 80)
+    primero = [s for s in spans if s["bbox"][1] < 90]
+    assert primero and min(s["size"] for s in primero) >= 8.5
+    assert max(s["bbox"][3] for s in primero) <= siguiente + 0.5  # no pisa el título siguiente
+
+
+def test_encabezados_entre_parrafos_no_son_una_lista():
+    """Ruins, pág. 9: encabezados de 12 pt entre párrafos de 8 pt, o un trozo que empieza a media frase
+    («…do the / following per level skipped:»), no son listas. Tomarlos por una dejaba el encabezado solo
+    con una línea y BabelDOC lo fundía con su párrafo («…(Modo Solo)El jugador puede…»). Un título más
+    grande al principio sí vale («Defense Token / Used on an Enemy…»)."""
+    def linea(texto: str, tamano: float) -> dict:
+        return {"bbox": (40, 0, 200, tamano), "spans": [{"text": texto, "size": tamano, "font": "Times", "flags": 0, "bbox": (40, 0, 200, tamano)}]}
+    encabezados = [linea("Just draw one card.", 8), linea("Decrease Difficulty", 12), linea("The Player can start.", 8),
+                   linea("Decrease Game Length", 12), linea("The game can be shortened:", 8)]
+    a_media_frase = [linea("following per level skipped:", 8), linea("- Remove 18 cards", 8), linea("- Spend 16 experience", 8),
+                     linea("- Remove all Enemies", 8)]
+    tarjeta = [linea("Receive Audience", 9), linea("Adventure Token", 9), linea("Indicates where the Audience", 7),
+               linea("to receive Relics reside on map.", 7)]
+    assert not tm._forma_de_lista(encabezados)
+    assert not tm._forma_de_lista(a_media_frase)
+    assert tm._forma_de_lista(tarjeta)
+
+
+def test_llamada_de_dos_cifras_en_la_linea_del_titulo(tmp_path):
+    """Ruins, pág. 16: «⑩ Player 2 Draw Area». Con dos cifras, número y título salen en una misma línea;
+    el número se aparta y el título queda en su línea, alineado con la descripción."""
+    ruta = tmp_path / "leyenda.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=400)
+    for i, (titulo, texto) in enumerate([("Player 2 Draw Area", "Area where Player 2 Draws Action cards from."),
+                                         ("Player 2 Store Area", "Area where Player 2 Stores Action cards.")]):
+        y = 60 + i * 30
+        p.draw_circle((35, y - 3), 6, color=None, fill=(0.9, 0.14, 0.13))
+        p.insert_text((31, y), str(10 + i), fontname="tiro", fontsize=7, color=(1, 1, 1))
+        p.insert_text((43, y), titulo, fontname="tibo", fontsize=7.5)
+        p.insert_text((43, y + 11), texto, fontname="tiro", fontsize=7)
+    doc.save(ruta)
+    pagina = pymupdf.open(ruta)[0]
+    lineas = [ln for b in pagina.get_text("dict")["blocks"] for ln in b.get("lines", [])]
+    assert any(tm._texto(ln).startswith("10 Player") for ln in lineas)  # MuPDF las junta, como en el manual
+    tablas = tm.preparar(ruta, tmp_path / "p.pdf", [1])
+    assert [c.original for c in tablas[0].celdas][0] == "<b>Player 2 Draw Area</b>"
+    from pylore.engine import figures
+    zonas = figures.numeros_en_insignias(pagina)
+    assert len(zonas) == 2 and all(z.x1 <= 43 for z in zonas)  # el número, sin tocar el título
+
+
+def test_la_descripcion_de_una_leyenda_es_un_solo_elemento(tmp_path):
+    """Ruins, pág. 5: «① Health Track / …increase current health by the amount / 10, add 2 to current health
+    immediately)». Una frase nueva o una línea que empieza por cifra no abren otro elemento: partida, la
+    parte de en medio no podía crecer y la letra encogía."""
+    ruta = tmp_path / "leyenda.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=400)
+    p.draw_circle((36, 56.5), 5.5, color=None, fill=(0.9, 0.14, 0.13))
+    p.insert_text((33.5, 60), "1", fontname="tiro", fontsize=8, color=(1, 1, 1))
+    p.insert_text((48, 60), "Health Track", fontname="tibo", fontsize=9)
+    for i, texto in enumerate(["Displays player's current health. When you upgrade", "the Max Health trait, increase it by the amount",
+                               "10, add 2 to current health immediately.", "Some Action cards use this value."]):
+        p.insert_text((48, 71 + i * 11), texto, fontname="tiro", fontsize=9)
+    doc.save(ruta)
+    tablas = tm.preparar(ruta, tmp_path / "p.pdf", [1])
+    assert len(tablas) == 1 and len(tablas[0].celdas) == 2
+    assert "10, add 2" in tablas[0].celdas[1].original and "Some Action" in tablas[0].celdas[1].original
+
+
+def test_leyenda_con_mas_aire_entre_titulo_y_descripcion(tmp_path):
+    """Ruins, pág. 5 («⑨ Defense Track»): el salto del título a la descripción es mayor que el de las líneas
+    de la descripción. No corta el elemento (antes la descripción se quedaba en su primera línea, diminuta,
+    y el resto iba aparte)."""
+    ruta = tmp_path / "leyenda.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=400)
+    for i, titulo in enumerate(["Defense Track", "Health Track"]):
+        y = 60 + i * 70
+        p.draw_circle((36, y - 3.5), 5.5, color=None, fill=(0.9, 0.14, 0.13))
+        p.insert_text((33.5, y), str(9 + i), fontname="tiro", fontsize=8, color=(1, 1, 1))
+        p.insert_text((48, y), titulo, fontname="tibo", fontsize=9)
+        for j, texto in enumerate(["Displays character's current defense. When it", "reaches zero, the player becomes undefended",
+                                   "and may be affected by certain abilities."]):
+            p.insert_text((48, y + 15 + j * 10), texto, fontname="tiro", fontsize=8)
+    doc.save(ruta)
+    tablas = tm.preparar(ruta, tmp_path / "p.pdf", [1])
+    assert [len(t.celdas) for t in tablas] == [2, 2]
+    assert "abilities" in tablas[0].celdas[1].original
+
+
+def test_un_icono_dentro_de_la_linea_no_estrecha_el_elemento(tmp_path):
+    """Ruins, pág. 5 («⑫ … certain points (✋) on the track»): el icono va dentro de la línea, no es una
+    ilustración a la derecha; tomarlo por una dejaba la descripción en una columna estrecha y diminuta."""
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 20, 20), False)
+    pix.set_rect(pix.irect, (200, 180, 140))
+
+    def pagina(ruta, icono: pymupdf.Rect) -> list:
+        doc = pymupdf.open()
+        p = doc.new_page(width=400, height=400)
+        p.draw_circle((36, 56.5), 5.5, color=None, fill=(0.9, 0.14, 0.13))
+        p.insert_text((33.5, 60), "1", fontname="tiro", fontsize=8, color=(1, 1, 1))
+        p.insert_text((48, 60), "Experience Track", fontname="tibo", fontsize=9)
+        p.insert_text((48, 71), "Tracks player experience as it is gained and spent. When", fontname="tiro", fontsize=8)
+        p.insert_text((48, 81), "the player reaches certain points (      ) on the experience", fontname="tiro", fontsize=8)
+        p.insert_text((48, 91), "track, draw a Skill card.", fontname="tiro", fontsize=8)
+        p.insert_image(icono, pixmap=pix)
+        doc.save(ruta)
+        return tm.preparar(ruta, ruta.with_suffix(".p.pdf"), [1])
+
+    dentro = pagina(tmp_path / "dentro.pdf", pymupdf.Rect(170, 74, 178, 82))
+    assert dentro[0].celdas[1].caja[2] > 200  # el ancho de la columna (hasta 229), no hasta el icono (167)
+    ilustracion = pagina(tmp_path / "derecha.pdf", pymupdf.Rect(290, 50, 380, 100))
+    assert ilustracion[0].celdas[1].caja[2] <= 288  # hasta la ilustración, sin invadirla
+
+
+def test_un_fondo_detras_de_la_lista_no_estrecha_el_titulo(tmp_path):
+    """Ruins, pág. 5 (leyendas ①-④): la textura roja de la doble página empieza a la derecha de los
+    títulos cortos («Max Attacks Trait») pero queda detrás de sus descripciones. Tomarla por una
+    ilustración dejaba el título en el ancho del inglés: la traducción no cabía en una línea y toda la
+    leyenda se encogía a 5 pt."""
+    fondo = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 40), False)
+    fondo.set_rect(fondo.irect, (120, 30, 30))
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=400)
+    p.insert_image(pymupdf.Rect(150, 0, 400, 300), pixmap=fondo)
+    p.draw_circle((36, 56.5), 5.5, color=None, fill=(0.9, 0.14, 0.13))
+    p.insert_text((33.5, 60), "3", fontname="tiro", fontsize=8, color=(1, 1, 1))
+    p.insert_text((48, 60), "Max Attacks Trait", fontname="tibo", fontsize=9)
+    p.insert_text((48, 71), "The tier specifies the maximum number of Action cards", fontname="tiro", fontsize=8)
+    p.insert_text((48, 81), "you can play in a Combat turn.", fontname="tiro", fontsize=8)
+    ruta = tmp_path / "fondo.pdf"
+    doc.save(ruta)
+    titulo = tm.preparar(ruta, ruta.with_suffix(".p.pdf"), [1])[0].celdas[0]
+    assert "Max Attacks Trait" in titulo.original
+    assert titulo.caja[2] > 200  # el ancho de la columna (hasta 229), no hasta el fondo (147)
+
+
+def _leyenda_con_icono(ruta, en_parrafo: bool = False) -> pymupdf.Rect:
+    """Ruins, pág. 5: «⑫ Experience Track / … certain points (✋) on the experience track…». El icono es
+    una imagen sobre un hueco de espacios de la descripción. Con `en_parrafo`, el mismo icono (la misma
+    imagen) aparece también en un párrafo normal de la página (pág. 6). Devuelve la caja del icono."""
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 20, 20), False)
+    pix.set_rect(pix.irect, (200, 180, 140))
+    doc = pymupdf.open()
+    p = doc.new_page(width=400, height=400)
+    p.draw_circle((36, 56.5), 5.5, color=None, fill=(0.9, 0.14, 0.13))
+    p.insert_text((33.5, 60), "1", fontname="tiro", fontsize=8, color=(1, 1, 1))
+    p.insert_text((48, 60), "Experience Track", fontname="tibo", fontsize=9)
+    p.insert_text((48, 71), "Tracks player experience as it is gained and spent. When", fontname="tiro", fontsize=8)
+    antes, hueco = "the player reaches certain points (", "        "
+    p.insert_text((48, 81), antes + hueco + ") on the experience", fontname="tiro", fontsize=8)
+    p.insert_text((48, 91), "track, draw a Skill card.", fontname="tiro", fontsize=8)
+    x = 48 + pymupdf.get_text_length(antes, "tiro", 8)
+    icono = pymupdf.Rect(x + 2, 74, x + pymupdf.get_text_length(hueco, "tiro", 8) - 2, 82)
+    xref = p.insert_image(icono, pixmap=pix)
+    if en_parrafo:
+        p.insert_text((48, 300), "Example: it is a success (" + hueco + ") so the Enemy loses one point.", fontname="tiro", fontsize=8)
+        x2 = 48 + pymupdf.get_text_length("Example: it is a success (", "tiro", 8)
+        p.insert_image(pymupdf.Rect(x2 + 2, 293, x2 + pymupdf.get_text_length(hueco, "tiro", 8) - 2, 301), xref=xref)
+    doc.save(ruta)
+    return icono
+
+
+def _imagenes(ruta) -> list[pymupdf.Rect]:
+    with pymupdf.open(ruta) as d:
+        return [pymupdf.Rect(i["bbox"]) for i in d[0].get_image_info()]
+
+
+def test_icono_dentro_de_un_elemento_de_lista_viaja_con_su_frase(tmp_path):
+    """Ruins, págs. 5 a 7: el icono de una frase dentro de una lista se quedaba en su sitio y tapaba la
+    traducción. Ahora va en la celda como una marca ⟦1⟧ y se dibuja donde quede en la traducción."""
+    original, copia, carpeta = tmp_path / "o.pdf", tmp_path / "t.pdf", tmp_path / "icons"
+    icono = _leyenda_con_icono(original)
+    tablas = tm.preparar(original, copia, [1], carpeta_iconos=carpeta)
+    descripcion = tablas[0].celdas[1]
+    assert "points ( ⟦1⟧ ) on the" in descripcion.original and len(descripcion.iconos) == 1
+    assert (carpeta / descripcion.iconos[0].archivo).exists()
+    assert not any(abs(r.x0 - icono.x0) < 1 and abs(r.y0 - icono.y0) < 1 for r in _imagenes(copia))  # fuera de la copia
+
+    trad = {tm._id(tablas[0], c): t for c, t in zip(tablas[0].celdas, [
+        "<b>Marcador de experiencia</b>",
+        "Registra la experiencia del jugador. Al alcanzar ciertos puntos del marcador (⟦1⟧), roba una carta de habilidad."],
+        strict=True)}
+    assert tm.restaurar(copia, {0: tablas}, trad, carpeta_iconos=carpeta) == 1
+    with pymupdf.open(copia) as d:
+        marcador = next(w for w in d[0].get_text("words") if w[4].startswith("marcador") and w[1] > 62)
+    nuevos = [r for r in _imagenes(copia) if r.width < 30]
+    assert len(nuevos) == 1  # una sola vez, junto a «marcador (», y no en su sitio viejo
+    assert nuevos[0].x0 > marcador[2] - 1 and abs(nuevos[0].y0 - marcador[1]) < 6
+    assert not (abs(nuevos[0].x0 - icono.x0) < 1 and abs(nuevos[0].y0 - icono.y0) < 1)
+
+
+def test_icono_compartido_con_un_parrafo_se_compone_en_los_dos(tmp_path):
+    """Ruins, pág. 6: la misma imagen está en una lista y en un párrafo normal. Al quitarla de la copia por
+    su nombre se van las dos; el párrafo la compone `iconos` aunque ya no esté en la copia."""
+    from pylore.engine import iconos
+    from pylore.engine.pipeline import zonas_sin_rescate
+
+    original, copia = tmp_path / "o.pdf", tmp_path / "t.pdf"
+    _leyenda_con_icono(original, en_parrafo=True)
+    tablas = tm.preparar(original, copia, [1], carpeta_iconos=tmp_path / "icons")
+    assert sum(len(c.iconos) for t in tablas for c in t.celdas) == 1
+    assert not [r for r in _imagenes(copia) if r.width < 30]  # las dos apariciones, fuera de la copia
+    parrafos = iconos.preparar(copia, original, tmp_path / "i.pdf", [1], tmp_path / "icons",
+                               zonas_sin_rescate({}, tablas))
+    assert len(parrafos) == 1 and "success ( ⟦1⟧ )" in parrafos[0].original

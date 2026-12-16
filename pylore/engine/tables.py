@@ -10,6 +10,10 @@ párrafo que se sale de la página. PyLore las trata como las capitales decorati
    del texto y quita ese texto de la copia que traduce BabelDOC (los filetes se quedan).
 2. **Después de cada tramo**: el motor traduce todas las celdas en una sola petición y `restaurar`
    escribe cada una en su celda, con la letra de la página y reduciéndola si no cabe.
+
+Un icono dentro de la frase de una celda («ciertos puntos (✋) del marcador») viaja con ella como en los
+párrafos de `iconos`: una marca ⟦n⟧ en su sitio, el icono quitado de la copia y dibujado donde quede la
+marca en la traducción.
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import layout
+from . import iconos, layout
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +49,7 @@ class Celda:
     numero: str = ""  # entrada de un índice: número de página, al que se llega con puntos guía
     fuente: str = ""  # fuente del original («BookAntiqua»): se escribe con ella o con la más parecida
     guia: str = "."  # puntos guía del índice: «.» seguidos o «. » espaciados, como en el original
+    iconos: list[iconos.Icono] = field(default_factory=list)  # iconos dentro de la frase (marcas ⟦n⟧ en `original`)
 
 
 @dataclass
@@ -423,11 +428,63 @@ def detectar_indice(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[
     return salida
 
 
+_RE_LLAMADA = re.compile(r"\d{1,3}|[A-Z]")
+
+
+def llamada_inicial(ln: dict, insignias: list[pymupdf.Rect]) -> dict | None:
+    """El fragmento con el número de una llamada en un círculo con que empieza la línea («①», «13 Supply
+    Area»: con dos cifras, número y título van en una misma línea), o None."""
+    spans = [sp for sp in ln["spans"] if sp["text"].strip()]
+    if spans and _RE_LLAMADA.fullmatch(spans[0]["text"].strip()) and _en_insignia(spans[0]["bbox"], insignias):
+        return spans[0]
+    return None
+
+
+def _sin_llamada(ln: dict, insignias: list[pymupdf.Rect]) -> dict:
+    """La línea sin el número en círculo del principio: el título se alinea con su descripción y el número
+    se deja como en el original (figures)."""
+    llamada = llamada_inicial(ln, insignias)
+    resto = [sp for sp in ln["spans"] if sp is not llamada] if llamada is not None else []
+    if not any(sp["text"].strip() for sp in resto):
+        return ln
+    while not resto[0]["text"].strip():
+        resto.pop(0)
+    caja = pymupdf.Rect(resto[0]["bbox"])
+    for sp in resto[1:]:
+        caja |= pymupdf.Rect(sp["bbox"])
+    return {**ln, "spans": resto, "bbox": tuple(caja)}
+
+
+def _elemento_de_leyenda(racha: list[dict], insignias: list[pymupdf.Rect]) -> bool:
+    """«① Discard Area / Here the player will place…»: un título corto en negrita con un número en círculo
+    a su izquierda y su descripción debajo. BabelDOC junta título y descripción en un párrafo
+    («Área de descarteAquí el jugador…»); como lista, el título va en su línea."""
+    if len(racha) < 2 or not _negrita(racha[0]) or any(_negrita(r) for r in racha[1:]) or len(_texto(racha[0]).split()) > 8:
+        return False
+    titulo = pymupdf.Rect(racha[0]["bbox"])
+    return any(r.x1 <= titulo.x0 + 1 and r.x1 >= titulo.x0 - 20 and r.y0 < titulo.y1 and r.y1 > titulo.y0 for r in insignias)
+
+
+def _forma_de_lista(racha: list[dict]) -> bool:
+    """Las líneas de una lista son de un mismo tamaño, salvo un título más grande al principio («Defense
+    Token / Used on an Enemy…»): encabezados de 12 pt entre párrafos de 8 pt son texto corrido. Y la
+    primera no sigue la frase de la línea de encima («…speed up the game do the / following per level…»)."""
+    if not racha or _texto(racha[0])[:1].islower():
+        return False
+    tamanos = [layout.tamano_dominante(r["spans"]) for r in racha]
+    minimo = min(tamanos)
+    i = 0
+    while i < len(tamanos) and tamanos[i] > minimo * 1.15:
+        i += 1
+    return all(t <= minimo * 1.15 for t in tamanos[i:])
+
+
 def detectar_listas(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[dict]:
     """Listas de líneas cortas (bibliografías, créditos, enumeraciones sin viñeta): BabelDOC las junta
     en un párrafo corrido. Hacen falta al menos cuatro líneas seguidas, alineadas a la izquierda y que
     en su mayoría no llegan al borde derecho de su columna; cada elemento se traduce por separado."""
-    lineas = [ln for ln in layout.lineas(pagina) if _texto(ln)
+    insignias = _insignias(pagina)
+    lineas = [_sin_llamada(ln, insignias) for ln in layout.lineas(pagina) if _texto(ln)
               and not any(pymupdf.Rect(ln["bbox"]).intersects(o) for o in ocupadas)]
     if len(lineas) < 4:
         return []
@@ -440,17 +497,22 @@ def detectar_listas(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[
         x = inicio["bbox"][0]
         # Columna: líneas que empiezan en la misma x, y su borde derecho habitual (el de los párrafos).
         columna = sorted((ln for ln in lineas if abs(ln["bbox"][0] - x) <= TOLERANCIA), key=lambda ln: ln["bbox"][1])
-        if len(columna) < 4:
+        if len(columna) < 2:
             continue
         borde = max(ln["bbox"][2] for ln in columna)
         ancho = borde - x
-        if ancho < 60:
+        if ancho < 60 and not insignias:
             continue
         alto = statistics.median(ln["bbox"][3] - ln["bbox"][1] for ln in columna)
         racha: list[dict] = []
         for ln in columna + [None]:
             seguida = ln is not None and racha and ln["bbox"][1] - racha[-1]["bbox"][3] <= alto * 1.2
-            if seguida and len(racha) >= 2:
+            # El salto de un título en negrita a su descripción no marca el interlineado («Defense Track / …»).
+            # Tras título y primera línea, otra en negrita es ya el título siguiente.
+            titulo_y_texto = len(racha) == 2 and _negrita(racha[0]) and not _negrita(racha[1])
+            if seguida and titulo_y_texto and _negrita(ln):
+                seguida = False
+            if seguida and len(racha) >= 2 and not titulo_y_texto:
                 # Mismo interlineado: un párrafo (12 pt) seguido de una lista (18 pt) son dos cosas.
                 paso, nuevo = racha[-1]["bbox"][1] - racha[-2]["bbox"][1], ln["bbox"][1] - racha[-1]["bbox"][1]
                 seguida = abs(nuevo - paso) <= paso * 0.25
@@ -461,15 +523,59 @@ def detectar_listas(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[
             # Un párrafo de líneas cortas (columna estrecha, texto sin justificar) no es una lista: sus
             # líneas siguen la frase de la anterior y muchas empiezan en minúscula.
             siguen = sum(_texto(r)[:1].islower() for r in racha[1:])
-            if (len(racha) >= 4 and len(cortas) >= len(racha) * 0.75 and not any(_texto(r).endswith("-") for r in racha)
-                    and siguen < max(2, (len(racha) - 1) * 0.3)
-                    and not any(id(r) in usadas for r in racha)):
+            lista = (len(racha) >= 4 and len(cortas) >= len(racha) * 0.75 and not any(_texto(r).endswith("-") for r in racha)
+                     and siguen < max(2, (len(racha) - 1) * 0.3) and ancho >= 60 and _forma_de_lista(racha))
+            leyenda = _elemento_de_leyenda(racha, insignias)
+            if (lista or leyenda) and not any(id(r) in usadas for r in racha):
                 usadas.update(id(r) for r in racha)
                 limites = [r["bbox"][1] - 1 for r in racha] + [racha[-1]["bbox"][3] + 1]
                 celdas = {(0, 0): racha}
                 salida.append({"caja": (x, limites[0], borde, limites[-1]), "limites": [limites[0], limites[-1]],
-                               "columnas": [x], "borde_derecho": borde, "celdas": celdas, "lineas": racha, "lista": True})
+                               "columnas": [x], "borde_derecho": borde, "celdas": celdas, "lineas": racha, "lista": True,
+                               "leyenda": leyenda})
             racha = [ln] if ln is not None else []
+    return salida
+
+
+def detectar_rotulos(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[dict]:
+    """Títulos cortos uno al lado del otro en la misma línea, cada uno en su cinta («Co-op | Areas of
+    play»). BabelDOC los junta en un párrafo que cruza las dos cintas; como una fila de tabla, cada uno se
+    traduce y se coloca en su sitio."""
+    bloques = pagina.get_text("dict")["blocks"]
+    sueltas = []  # líneas que son un bloque entero (un rótulo, no parte de un párrafo)
+    tamanos = []
+    for b in bloques:
+        lns = [ln for ln in b.get("lines", []) if _texto(ln) and abs(ln["dir"][1]) <= 0.01]
+        for ln in lns:
+            tamanos += [sp["size"] for sp in ln["spans"] if sp["text"].strip()] * len(_texto(ln))
+        if len(lns) == 1 and not any(pymupdf.Rect(lns[0]["bbox"]).intersects(o) for o in ocupadas):
+            sueltas.append(lns[0])
+    if len(sueltas) < 2 or not tamanos:
+        return []
+    cuerpo = statistics.median(tamanos)
+    # Con palabras (no números de un mapa ni llamadas) y más grandes que el texto corrido.
+    titulos = [ln for ln in sueltas if len(_texto(ln).split()) <= 4 and sum(c.isalpha() for c in _texto(ln)) >= 3
+               and layout.tamano_dominante(ln["spans"]) >= cuerpo * 1.2]
+    salida = []
+    usadas: set[int] = set()
+    for ln in sorted(titulos, key=lambda ln: ln["bbox"][0]):
+        if id(ln) in usadas:
+            continue
+        fila = [ln]
+        tamano = layout.tamano_dominante(ln["spans"])
+        for otra in sorted(titulos, key=lambda o: o["bbox"][0]):
+            previa = fila[-1]
+            if (id(otra) not in usadas and otra["bbox"][0] > previa["bbox"][2] and abs(otra["bbox"][3] - previa["bbox"][3]) < 1.5
+                    and abs(layout.tamano_dominante(otra["spans"]) - tamano) < 0.6
+                    and tamano <= otra["bbox"][0] - previa["bbox"][2] <= tamano * 6):
+                fila.append(otra)
+        usadas.update(id(x) for x in fila)
+        if len(fila) != 2:  # una cinta y su compañera; más rótulos en fila son una ilustración (REMOVE | SKILLS | …)
+            continue
+        y0, y1 = min(x["bbox"][1] for x in fila) - 1, max(x["bbox"][3] for x in fila) + 1
+        borde = fila[-1]["bbox"][2] + tamano * 2  # el último puede alargarse un poco por su cinta
+        salida.append({"caja": (fila[0]["bbox"][0], y0, borde, y1), "limites": [y0, y1], "columnas": [x["bbox"][0] for x in fila],
+                       "borde_derecho": borde, "celdas": {(0, i): [x] for i, x in enumerate(fila)}, "lineas": fila})
     return salida
 
 
@@ -536,22 +642,106 @@ def _fuente_dominante(spans: list[dict]) -> str:
     return max(pesos, key=pesos.get) if pesos else ""
 
 
-def tablas_de_pagina(pagina: pymupdf.Page, n: int) -> tuple[list[Tabla], list[dict]]:
+def _hueco_lista(grupo: list[dict], todas: list[dict], propias: list[dict], x0: float, x1: float) -> float:
+    """Hasta dónde puede bajar el último elemento de una lista: la traducción suele ser más larga y, sin
+    sitio, la letra se encogía al 70 %. Hasta la siguiente línea de texto de debajo (como mucho tres
+    líneas más), sin pisarla."""
+    fondo = grupo[-1]["bbox"][3]
+    alto = grupo[-1]["bbox"][3] - grupo[-1]["bbox"][1]
+    ids = {id(ln) for ln in propias}
+    debajo = [ln["bbox"][1] for ln in todas if id(ln) not in ids and ln["bbox"][1] >= fondo - 0.5
+              and ln["bbox"][0] < x1 and ln["bbox"][2] > x0]
+    return min(min(debajo, default=fondo + alto * 3) - 2, fondo + alto * 3)
+
+
+def _clave_fragmento(sp: dict) -> tuple[float, ...]:
+    return tuple(round(v, 1) for v in sp["bbox"])
+
+
+def huecos_de_iconos(pagina: pymupdf.Page) -> dict[tuple[float, ...], list[tuple[pymupdf.Rect, int, list[int], str]]]:
+    """Iconos dentro de una frase, por fragmento de línea (su caja): [(caja del icono, xref, posiciones de
+    los espacios que tapa, texto del fragmento)]. Solo los que se pueden quitar de la copia sin perder
+    nada: los de trazos, y las imágenes que en toda la página solo aparecen en huecos del texto (al
+    quitarlas se quitan todas sus apariciones; las de fuera de las listas las compone `iconos`)."""
+    candidatos = iconos._iconos_de_pagina(pagina)
+    if not candidatos:
+        return {}
+    lineas = [ln for bloque in iconos._lineas_con_texto(pagina) for ln in bloque]
+    hallados: list[tuple[pymupdf.Rect, int, dict, list[int]]] = []
+    for r, xref in candidatos:  # de menor a mayor: un candidato que pisa uno ya elegido es el mismo icono
+        if any(r.intersects(h[0]) for h in hallados):
+            continue
+        for ln in lineas:
+            hueco = iconos._hueco(ln, r)
+            if hueco:
+                hallados.append((r, xref, *hueco))
+                break
+    apariciones: dict[int, int] = {}
+    for info in pagina.get_image_info(xrefs=True):
+        apariciones[info.get("xref", 0)] = apariciones.get(info.get("xref", 0), 0) + 1
+    en_hueco: dict[int, int] = {}
+    for _r, xref, _sp, _pos in hallados:
+        en_hueco[xref] = en_hueco.get(xref, 0) + 1
+    salida: dict[tuple[float, ...], list] = {}
+    for r, xref, sp, posiciones in hallados:
+        if xref and apariciones.get(xref, 0) != en_hueco[xref]:
+            continue
+        salida.setdefault(_clave_fragmento(sp), []).append((r, xref, posiciones, sp["text"]))
+    return salida
+
+
+def _con_marcas(grupo: list[dict], huecos: dict, n: int) -> tuple[list[dict], list[iconos.Icono]]:
+    """Las líneas de un elemento con una marca ⟦n⟧ en el sitio de cada icono, y esos iconos."""
+    encontrados = []
+    for ln in grupo:
+        for sp in ln["spans"]:
+            for r, xref, posiciones, texto in huecos.get(_clave_fragmento(sp), []):
+                if sp["text"] == texto:  # el mismo fragmento que se midió (si no, sin marca: como antes)
+                    encontrados.append((r, xref, sp, posiciones))
+    if not encontrados:
+        return grupo, []
+    lista: list[iconos.Icono] = []
+    cambios: dict[int, list[tuple[list[int], int]]] = {}
+    for numero, (r, xref, sp, posiciones) in enumerate(sorted(encontrados, key=lambda e: (e[0].y0, e[0].x0)), 1):
+        archivo = f"tabla-icono-{xref}.png" if xref else f"tabla-icono-p{n}-{round(r.x0)}-{round(r.y0)}.png"
+        lista.append(iconos.Icono(numero, xref, tuple(round(v, 2) for v in r), archivo))
+        cambios.setdefault(id(sp), []).append((posiciones, numero))
+
+    def marcado(sp: dict) -> dict:
+        texto = sp["text"]
+        for posiciones, numero in sorted(cambios.get(id(sp), []), reverse=True):  # de derecha a izquierda
+            texto = f"{texto[:posiciones[0]].rstrip()} {iconos.marca(numero)} {texto[posiciones[-1] + 1:].lstrip()}"
+        return dict(sp, text=texto) if id(sp) in cambios else sp
+
+    return [dict(ln, spans=[marcado(sp) for sp in ln["spans"]]) for ln in grupo], lista
+
+
+def tablas_de_pagina(pagina: pymupdf.Page, n: int, con_iconos: bool = False) -> tuple[list[Tabla], list[dict]]:
     """Tablas, índices y listas de una página con la caja de cada celda (donde PyLore escribe su
-    traducción). Devuelve también lo detectado en bruto, con las líneas de texto que ocupan."""
+    traducción). Devuelve también lo detectado en bruto, con las líneas de texto que ocupan. Con
+    `con_iconos`, los iconos dentro de la frase de una celda quedan como marcas en su texto."""
     halladas = detectar(pagina)
-    for detector in (detectar_sin_filetes, detectar_indice, detectar_listas):
+    for detector in (detectar_sin_filetes, detectar_indice, detectar_listas, detectar_rotulos):
         halladas += detector(pagina, [pymupdf.Rect(h["caja"]) for h in halladas])
+    huecos = huecos_de_iconos(pagina) if con_iconos and halladas else {}
     tablas = []
+    todas = [ln for ln in layout.lineas(pagina) if _texto(ln)] if any(h.get("lista") for h in halladas) else []
     for h in halladas:
         tipo = "lista" if h.get("lista") else "indice" if h.get("numeros") else "tabla"
         t = Tabla(pagina=n, caja=tuple(h["caja"]), tipo=tipo)
         lim, cols = h["limites"], h["columnas"]
         imagenes = [pymupdf.Rect(i["bbox"]) for i in pagina.get_image_info()] if h.get("lista") else []
+        # Una imagen que queda detrás de alguna línea de la lista es un fondo (la textura de la página), no
+        # una ilustración al lado: no estrecha ningún elemento.
+        imagenes = [im for im in imagenes if not any(im.intersects(pymupdf.Rect(ln["bbox"])) for ln in h["lineas"])]
         for (fila, col), lns in sorted(h["celdas"].items()):
             derecha = cols[col + 1] - 3 if col + 1 < len(cols) else h["borde_derecho"]
             # En una lista cada línea es un elemento salvo las que continúan el anterior.
-            elementos = (_elementos_de_lista(lns) if h.get("lista") else _elementos(lns, derecha, derecha - cols[col]))
+            if h.get("leyenda"):  # título y descripción: la descripción es un solo párrafo (así puede crecer hacia abajo)
+                ordenadas = sorted(lns, key=lambda ln: ln["bbox"][1])
+                elementos = [ordenadas[:1], ordenadas[1:]]
+            else:
+                elementos = (_elementos_de_lista(lns) if h.get("lista") else _elementos(lns, derecha, derecha - cols[col]))
             vecinas = h["celdas"].get((fila, col + 1), [])
             for e, grupo in enumerate(elementos):
                 der = derecha
@@ -559,48 +749,96 @@ def tablas_de_pagina(pagina: pymupdf.Page, n: int) -> tuple[list[Tabla], list[di
                 if col + 1 < len(cols) and any(ln["bbox"][2] > cols[col + 1] + TOLERANCIA for ln in grupo) and not any(
                         ln["bbox"][1] < y1g - 1 and ln["bbox"][3] > y0g + 1 for ln in vecinas):
                     der = h["borde_derecho"]  # texto que ocupa varias columnas («Level: 2  Range: …»)
-                # Un elemento de lista no invade la ilustración que tenga a la derecha.
+                # Un elemento de lista no invade la ilustración que tenga a la derecha (no un icono dentro de
+                # sus líneas, como la mano de «certain points (✋) on the track»).
+                fin_texto = max(ln["bbox"][2] for ln in grupo)
                 for im in imagenes:
-                    if im.x0 > grupo[0]["bbox"][0] + 20 and im.y0 < y1g and im.y1 > y0g:
+                    if im.x0 >= fin_texto - 2 and im.y0 < y1g and im.y1 > y0g:
                         der = min(der, im.x0 - 3)
                 # Cada elemento empieza a la altura de su primera línea (no en el filete de la fila):
                 # así no pisa un título de la misma fila que vaya encima.
                 arriba = max(lim[fila] + 0.5, grupo[0]["bbox"][1] - 2) if e == 0 else grupo[0]["bbox"][1] - 0.5
                 abajo = elementos[e + 1][0]["bbox"][1] - 0.5 if e + 1 < len(elementos) else lim[fila + 1] - 1.5
+                if h.get("lista") and e + 1 == len(elementos):
+                    abajo = max(abajo, _hueco_lista(grupo, todas, h["lineas"], x0=cols[col], x1=der))
                 spans = [sp for ln in grupo for sp in ln["spans"]]
+                marcado, iconos_celda = (grupo, []) if h.get("numeros") else _con_marcas(grupo, huecos, n)
                 x0 = h.get("sangrias", {}).get(fila, cols[col])
                 t.celdas.append(Celda(
                     fila=fila, columna=col, caja=(x0, arriba, der, max(abajo, arriba + 4)),
                     numero=h.get("numeros", {}).get(fila, ""), guia=h.get("guias", {}).get(fila, "."),
                     fuente=_fuente_dominante(spans),
-                    original=layout.a_html(grupo), tamano=round(layout.tamano_dominante(spans), 1),
-                    color=statistics.mode(sp["color"] for sp in spans), elemento=e,
+                    original=layout.a_html(marcado), tamano=round(layout.tamano_dominante(spans), 1),
+                    color=statistics.mode(sp["color"] for sp in spans), elemento=e, iconos=iconos_celda,
                 ))
         tablas.append(t)
     return tablas, halladas
 
 
-def preparar(pdf: Path, destino: Path, paginas: list[int]) -> list[Tabla]:
+def preparar(pdf: Path, destino: Path, paginas: list[int], carpeta_iconos: Path | None = None) -> list[Tabla]:
     """Copia de `pdf` sin el texto de sus tablas, índices y listas (los traduce y compone PyLore).
-    Devuelve lo encontrado; si no hay nada, no se escribe `destino`."""
+    Con `carpeta_iconos`, los iconos dentro de la frase de una celda se guardan ahí y se quitan también
+    de la copia (los dibuja PyLore dentro de la traducción). Devuelve lo encontrado; si no hay nada, no
+    se escribe `destino`."""
     tablas: list[Tabla] = []
     doc = pymupdf.open(pdf)
     try:
         for n in paginas:
             pagina = doc[n - 1]
-            halladas_t, halladas = tablas_de_pagina(pagina, n)
+            halladas_t, halladas = tablas_de_pagina(pagina, n, con_iconos=carpeta_iconos is not None)
+            con_icono = [i for t in halladas_t for c in t.celdas for i in c.iconos]
+            if con_icono and carpeta_iconos is not None:
+                con_icono = _guardar_iconos(doc, n, halladas_t, carpeta_iconos)
             for h in halladas:
                 for ln in h["lineas"]:
                     pagina.add_redact_annot(pymupdf.Rect(ln["bbox"]))
             tablas += halladas_t
             if halladas:
                 pagina.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+            if con_icono:
+                _quitar_iconos(doc, pagina, con_icono)
         if tablas:
             doc.save(destino, garbage=4, deflate=True)
             log.info("Tablas: %d (PyLore las traduce por celdas).", len(tablas))
         return tablas
     finally:
         doc.close()
+
+
+def _guardar_iconos(doc: pymupdf.Document, n: int, tablas: list[Tabla], carpeta: Path) -> list[iconos.Icono]:
+    """Guarda el PNG de cada icono de las celdas (antes de tocar la página). Un icono que no se puede
+    guardar se queda en su sitio: se quita su marca, como si no se hubiera encontrado."""
+    guardados = []
+    for t in tablas:
+        for c in t.celdas:
+            for i in list(c.iconos):
+                try:
+                    if i.xref:
+                        iconos._guardar_png(doc, i.xref, carpeta / i.archivo)
+                    else:
+                        iconos._guardar_vectorial(doc, n, pymupdf.Rect(i.caja), carpeta / i.archivo)
+                    guardados.append(i)
+                except Exception:  # noqa: BLE001 - sin su imagen, el icono se queda donde estaba (como antes)
+                    log.exception("No se pudo guardar el icono de una lista de la página %d.", n)
+                    c.iconos.remove(i)
+                    c.original = re.sub(r"\s*" + re.escape(iconos.marca(i.numero)) + r"\s*", " ", c.original)
+    return guardados
+
+
+def _quitar_iconos(doc: pymupdf.Document, pagina: pymupdf.Page, lista: list[iconos.Icono]) -> None:
+    """Quita de la copia los iconos de las celdas: los de trazos tapándolos (solo lo que cae entero dentro)
+    y las imágenes por su nombre (con todas sus apariciones en la página: `huecos_de_iconos` solo acepta
+    las que aparecen únicamente en huecos del texto)."""
+    vectoriales = [i for i in lista if not i.xref]
+    for i in vectoriales:
+        pagina.add_redact_annot(iconos._zona_vectorial(pagina, pymupdf.Rect(i.caja)))
+    if vectoriales:
+        pagina.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
+                                text=pymupdf.PDF_REDACT_TEXT_NONE)
+    xrefs = {i.xref for i in lista if i.xref}  # del mismo documento: se detectaron en esta copia
+    if xrefs:
+        todas = [pymupdf.Rect(info["bbox"]) for info in pagina.get_image_info(xrefs=True) if info.get("xref") in xrefs]
+        iconos._quitar_iconos(doc, pagina, iconos._nombres_en_copia(pagina, todas))
 
 
 def guardar(tablas: list[Tabla], ruta: Path) -> None:
@@ -610,7 +848,9 @@ def guardar(tablas: list[Tabla], ruta: Path) -> None:
 def cargar(ruta: Path) -> list[Tabla]:
     try:
         return [Tabla(pagina=d["pagina"], caja=tuple(d["caja"]), tipo=d.get("tipo", "tabla"),
-                      celdas=[Celda(**{**c, "caja": tuple(c["caja"])}) for c in d["celdas"]])
+                      celdas=[Celda(**{**c, "caja": tuple(c["caja"]),
+                                       "iconos": [iconos.Icono(**{**i, "caja": tuple(i["caja"])}) for i in c.get("iconos", [])]})
+                              for c in d["celdas"]])
                 for d in json.loads(ruta.read_text(encoding="utf-8"))]
     except (OSError, ValueError, TypeError, KeyError):
         return []
@@ -627,7 +867,10 @@ def prompt_traduccion(tablas: list[Tabla], nombre_destino: str) -> str:
         f"Translate each item's 'input' into {nombre_destino}, following all the rules above. The items are the cells "
         "of a table (a header row and rows such as 'roll | result'; a cell holding a list has one item per entry); translate each item on its own, keep it as short "
         "as the original, and keep the <i> and <b> tags around the same words. "
-        'Return only a JSON array: [{"id": "...", "output": "..."}, ...], one item per input, same ids.\n\n'
+        + ("Some items have small icons inside the text, written as markers like ⟦1⟧ or ⟦2⟧: keep every marker exactly "
+           "once, unchanged, placed where the icon belongs in the translated sentence (next to the same words as in the original). "
+           if any(c.iconos for t in tablas for c in t.celdas) else "")
+        + 'Return only a JSON array: [{"id": "...", "output": "..."}, ...], one item per input, same ids.\n\n'
         + json.dumps(entradas, ensure_ascii=False)
     )
 
@@ -686,11 +929,27 @@ def _contenido(c: Celda, texto: str, tamano: float, letra: _Letra | None) -> str
     return f"{texto} {(guia * max(3, int(libre / paso))).strip()} {c.numero}"
 
 
-def _cabe_celda(c: Celda, texto: str, tamano: float, letra: _Letra) -> bool:
+def _con_iconos(c: Celda, texto: str, tamano: float, carpeta_iconos: Path | None) -> tuple[str, list[iconos.Icono]]:
+    """El texto de la celda con sus iconos dentro (a la altura de la letra) y los que perdieron su marca.
+    Sin la carpeta de los iconos, el texto sin marcas."""
+    if not c.iconos:
+        return texto, []
+    if carpeta_iconos is None:
+        return re.sub(r"\s{2,}", " ", iconos.sin_marcas(texto)).strip(), []
+    return iconos.html_con_iconos(texto, c.iconos, tamano)
+
+
+def _carpetas(c: Celda, letra: _Letra, carpeta_iconos: Path | None) -> Path | list[Path | None] | None:
+    return [letra.carpeta, carpeta_iconos] if c.iconos and carpeta_iconos is not None else letra.carpeta
+
+
+def _cabe_celda(c: Celda, texto: str, tamano: float, letra: _Letra, carpeta_iconos: Path | None = None) -> bool:
     if c.numero:  # una entrada de índice va en una sola línea, con sitio para tres puntos y el número
         ancho = c.caja[2] - c.caja[0]
         return _ancho_texto(f"{texto} ... {c.numero}", tamano, letra) <= ancho
-    return layout.cabe(layout.html_parrafo(texto, tamano, c.color, letra.css, alineacion="left"), [pymupdf.Rect(c.caja)], letra.carpeta)
+    cuerpo = _con_iconos(c, texto, tamano, carpeta_iconos)[0]
+    return layout.cabe(layout.html_parrafo(cuerpo, tamano, c.color, letra.css, alineacion="left"), [pymupdf.Rect(c.caja)],
+                       _carpetas(c, letra, carpeta_iconos))
 
 
 def _letra_de(t: Tabla, textos: list[str], del_pdf: dict, sistema: dict, carpeta: Path | None, plan: dict | None = None) -> _Letra | None:
@@ -716,10 +975,12 @@ def _letra_de(t: Tabla, textos: list[str], del_pdf: dict, sistema: dict, carpeta
 
 
 def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], traducciones: dict[str, str],
-              original: Path | None = None, carpeta_fuentes: Path | None = None, plan: dict | None = None) -> int:
+              original: Path | None = None, carpeta_fuentes: Path | None = None, plan: dict | None = None,
+              carpeta_iconos: Path | None = None) -> int:
     """Escribe las celdas traducidas de cada tabla en el PDF traducido. Si falta la traducción de una
     celda se escribe la original (nunca queda vacía). Con `original` y `carpeta_fuentes`, cada tabla se
-    escribe con la fuente del original (o la más parecida del equipo). Devuelve cuántas se componen."""
+    escribe con la fuente del original (o la más parecida del equipo); con `carpeta_iconos`, los iconos
+    de dentro de la frase van donde quede su marca. Devuelve cuántas se componen."""
     if not tablas_por_indice:
         return 0
     from . import fonts
@@ -747,7 +1008,7 @@ def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], tr
                     letra = noto
                     if del_pdf or sistema:
                         try:
-                            letra = _letra_de(t, textos, del_pdf, sistema, carpeta_fuentes, plan) or noto
+                            letra = _letra_de(t, [iconos.sin_marcas(x) for x in textos], del_pdf, sistema, carpeta_fuentes, plan) or noto
                         except Exception:  # noqa: BLE001
                             log.exception("No se pudo elegir la fuente de la tabla de la página %d", t.pagina)
                     # Tamaño que cabe en cada celda; luego toda la tabla usa la menor reducción, para que
@@ -755,13 +1016,20 @@ def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], tr
                     escala = 1.0
                     for c, texto in zip(t.celdas, textos, strict=True):
                         tamano = c.tamano
-                        while tamano > c.tamano * REDUCCION_MAXIMA and not _cabe_celda(c, texto, tamano, letra):
+                        while tamano > c.tamano * REDUCCION_MAXIMA and not _cabe_celda(c, texto, tamano, letra, carpeta_iconos):
                             tamano -= 0.25
                         escala = min(escala, tamano / c.tamano)
                     for c, texto in zip(t.celdas, textos, strict=True):
                         tamano = round(c.tamano * escala, 2)
-                        layout.dibujar_texto(pagina, layout.html_parrafo(_contenido(c, texto, tamano, letra), tamano, c.color, letra.css,
-                                                                         alineacion="left"), [pymupdf.Rect(c.caja)], letra.carpeta)
+                        cuerpo, perdidos = _con_iconos(c, texto, tamano, carpeta_iconos)
+                        layout.dibujar_texto(pagina, layout.html_parrafo(_contenido(c, cuerpo, tamano, letra), tamano, c.color, letra.css,
+                                                                         alineacion="left"), [pymupdf.Rect(c.caja)],
+                                             _carpetas(c, letra, carpeta_iconos))
+                        for i in perdidos:  # sin su marca: en su sitio, como estaba
+                            pagina.insert_image(pymupdf.Rect(i.caja), filename=str(carpeta_iconos / i.archivo), overlay=True)
+                        if perdidos:
+                            log.warning("Tabla %s: %d icono(s) sin marca en la traducción; se dejan en su sitio original.",
+                                        t.clave, len(perdidos))
                     hechas += 1
                 except Exception:  # noqa: BLE001 - una tabla que falla no estropea la página
                     log.exception("No se pudo componer la tabla de la página %d", t.pagina)

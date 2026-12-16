@@ -223,6 +223,43 @@ def carpetas_sistema() -> list[Path]:
             Path.home() / ".fonts"]
 
 
+# Estilo por la terminación del archivo («Ubuntu-B.ttf», «DejaVuSans-BoldOblique.ttf»). Hay familias cuyos
+# archivos dicen todos «Regular» por dentro; sin esto se tomaba el primero (la negrita) por el normal.
+_ESTILO_ARCHIVO = {
+    "r": "regular", "regular": "regular", "roman": "regular", "book": "regular",
+    "b": "bold", "bd": "bold", "bold": "bold",
+    "i": "italic", "ri": "italic", "it": "italic", "italic": "italic", "oblique": "italic",
+    "bi": "bolditalic", "z": "bolditalic", "boldit": "bolditalic", "bolditalic": "bolditalic", "boldoblique": "bolditalic",
+}
+# Otros pesos y anchuras: no son ninguno de los cuatro estilos (una «-L» no puede pasar por la normal).
+_OTRO_PESO_ARCHIVO = {"l", "li", "m", "mi", "c", "th", "thi", "light", "medium", "thin", "black", "heavy", "condensed",
+                      "lightitalic", "mediumitalic", "thinitalic", "semibold", "extrabold", "extralight", "narrow"}
+
+
+def es_variable(ruta: Path) -> bool:
+    """¿Fuente variable (con tabla «fvar»)? MuPDF solo dibuja su estilo por defecto: en Ubuntu reciente
+    «Ubuntu-B.ttf» es un enlace a «Ubuntu[wdth,wght].ttf» y la «negrita» salía en normal."""
+    try:
+        with open(ruta, "rb") as f:
+            cabecera = f.read(12)
+            if len(cabecera) < 12:
+                return False
+            tablas = f.read(16 * int.from_bytes(cabecera[4:6], "big"))
+    except OSError:
+        return False
+    return any(tablas[i:i + 4] == b"fvar" for i in range(0, len(tablas), 16))
+
+
+def _estilo_por_archivo(ruta: Path) -> str | None:
+    """El estilo que dice el nombre del archivo; «» si es otro peso; None si no dice nada."""
+    if "-" not in ruta.stem:
+        return None
+    sufijo = re.sub(r"\[.*\]$", "", ruta.stem.rsplit("-", 1)[1]).lower()
+    if sufijo in _OTRO_PESO_ARCHIVO:
+        return ""
+    return _ESTILO_ARCHIVO.get(sufijo)
+
+
 @functools.lru_cache(maxsize=4)
 def indice_sistema(carpetas: tuple[Path, ...] | None = None) -> dict[str, Familia]:
     """Familias de fuentes instaladas (solo TrueType/OpenType de un único estilo por archivo)."""
@@ -236,7 +273,11 @@ def indice_sistema(carpetas: tuple[Path, ...] | None = None) -> dict[str, Famili
             fuente = _fuente(str(ruta))
             if fuente is None or not fuente.name:
                 continue
-            estilo = estilo_de(fuente.name, bool(fuente.is_bold), bool(fuente.is_italic))
+            # Una fuente variable da solo su estilo por defecto, diga lo que diga el nombre del archivo.
+            por_archivo = None if es_variable(ruta) else _estilo_por_archivo(ruta)
+            if por_archivo == "":
+                continue
+            estilo = por_archivo or estilo_de(fuente.name, bool(fuente.is_bold), bool(fuente.is_italic))
             claves = {normalizar(fuente.name)}
             if "-" in ruta.stem:  # «P052-Roman.otf», «LiberationSerif-Bold.ttf»: también por el nombre del archivo
                 claves.add(normalizar(ruta.stem))
@@ -426,8 +467,8 @@ def _referencia(doc: pymupdf.Document, xrefs: list[int]) -> pymupdf.Font | None:
 
 
 def familias_del_original(doc: pymupdf.Document, paginas: list[int]) -> dict[str, dict]:
-    """Familias usadas por el texto de esas páginas: {clave: {nombre, letras, texto, xrefs (regular primero),
-    ejemplo ({pagina, caja, texto} de un trozo escrito con ella, o None)}}."""
+    """Familias usadas por el texto de esas páginas: {clave: {nombre, letras, texto, estilos, xrefs (regular
+    primero), ejemplo ({pagina, caja, texto} de un trozo escrito con ella, o None)}}."""
     salida: dict[str, dict] = {}
     for n in paginas:
         if not 1 <= n <= doc.page_count:
@@ -443,9 +484,11 @@ def familias_del_original(doc: pymupdf.Document, paginas: list[int]) -> dict[str
                     nombre = re.sub(r"^[A-Z]{6}\+", "", s["font"])
                     if not texto or nombre.startswith(("Noto", "NotoS")):
                         continue
-                    datos = salida.setdefault(normalizar(nombre), {"nombre": nombre, "letras": 0, "texto": set(), "xrefs": [], "ejemplo": None})
+                    datos = salida.setdefault(normalizar(nombre), {"nombre": nombre, "letras": 0, "texto": set(), "estilos": set(),
+                                                                   "xrefs": [], "ejemplo": None})
                     datos["letras"] += len(texto)
                     datos["texto"].update(texto)
+                    datos["estilos"].add(estilo_de(nombre, bool(s["flags"] & 16), bool(s["flags"] & 2)))
                     regular = estilo_de(nombre, False, False) == "regular"
                     # Un trozo del original escrito con ella, para enseñarla junto a las sustitutas.
                     if regular and 12 <= len(texto) <= 40 and (datos["ejemplo"] is None or len(texto) > len(datos["ejemplo"]["texto"])):
@@ -505,7 +548,9 @@ def planificar(original: Path, paginas: list[int], lang_out: str, carpeta: Path,
                 continue
             e.opciones = parecidas(_referencia(doc, datos["xrefs"]), sistema, necesarias)
             if e.familia is None and e.opciones:
-                e.origen, e.familia = "parecida", sistema[e.opciones[0][0]]
+                # La más parecida que tenga los estilos que usa el original: sin negrita, los títulos saldrían finos.
+                completas = [o for o in e.opciones if datos.get("estilos", set()) <= set(sistema[o[0]].archivos)]
+                e.origen, e.familia = "parecida", sistema[(completas or e.opciones)[0][0]]
     log.info("Fuentes: %s", "; ".join(f"{e.nombre} → {e.familia.nombre if e.familia else 'Noto'} ({e.origen})" for e in plan.values()))
     return plan
 
@@ -564,9 +609,29 @@ def plan_a_json(plan: dict[str, Familia | None]) -> dict:
             for clave, f in plan.items()}
 
 
-def plan_desde_json(datos: dict) -> dict[str, Familia | None]:
-    return {clave: None if d is None else Familia(d["nombre"], {e: Path(r) for e, r in d["archivos"].items()}, bool(d.get("recortada")))
-            for clave, d in datos.items()}
+def plan_desde_json(datos: dict, sistema: dict[str, Familia] | None = None) -> dict[str, Familia | None]:
+    """Plan guardado. Las familias del equipo se vuelven a buscar en el índice actual: los planes de
+    versiones anteriores podían guardar la negrita como normal (familias cuyos archivos dicen todos
+    «Regular» por dentro, como Ubuntu). Las sacadas del PDF y los archivos elegidos se usan tal cual."""
+    por_nombre: dict[str, Familia] = {}
+    if any(d and not d.get("recortada") for d in datos.values()):
+        try:
+            por_nombre = {f.nombre: f for f in (sistema if sistema is not None else indice_sistema()).values()}
+        except Exception:  # noqa: BLE001 - sin índice se usa lo guardado, como antes
+            por_nombre = {}
+    salida: dict[str, Familia | None] = {}
+    for clave, d in datos.items():
+        if d is None:
+            salida[clave] = None
+            continue
+        archivos = {e: Path(r) for e, r in d["archivos"].items()}
+        actual = por_nombre.get(d["nombre"]) if not d.get("recortada") else None
+        # Solo si es la misma familia instalada (sus archivos están en la misma carpeta): un archivo de
+        # letra elegido por el usuario con el mismo nombre no se cambia.
+        if actual is not None and {r.parent for r in archivos.values()} & {r.parent for r in actual.archivos.values()}:
+            archivos = dict(actual.archivos)
+        salida[clave] = Familia(d["nombre"], archivos, bool(d.get("recortada")))
+    return salida
 
 
 def de_plan(plan: dict[str, Familia | None] | None, nombre_original: str, texto: str, estilos: set[str],
@@ -633,12 +698,18 @@ class Original:
     fuente: str | None  # la fuente con más letras
     entrada: str = ""  # arranque en negrita («Monster wolf:», «Area 1-1d – … Guile:»), si lo había
     tamano: float = 0.0  # tamaño de letra más habitual del original ahí (0: no se sabe)
+    centrado: pymupdf.Rect | None = None  # si sus líneas iban centradas: el ancho que ocupaban
+    una_linea: bool = False  # el texto de ahí ocupaba una sola línea (un título en una cinta, un rótulo)
 
 
 def _original_en(bloques: list[dict], caja: pymupdf.Rect, grosor: dict[str, float], grosor_cuerpo: float) -> Original:
     cuenta: Counter = Counter()
     spans = []
+    con_texto: set[int] = set()  # líneas del original con texto dentro de la caja
+    lineas = []  # las del bloque o bloques del original donde cae el párrafo (BabelDOC encoge la letra y a
+    # veces solo ocupa la primera línea del original: con una sola no se sabe si iba centrado)
     for bloque in bloques:
+        dentro = False
         for ln in bloque.get("lines", []):
             if abs(ln["dir"][1]) > 0.01:
                 continue
@@ -647,6 +718,11 @@ def _original_en(bloques: list[dict], caja: pymupdf.Rect, grosor: dict[str, floa
                 if s["text"].strip() and caja.contains((r.tl + r.br) * 0.5):
                     cuenta[s["font"]] += len(s["text"].strip())
                     spans.append(s)
+                    con_texto.add(id(ln))
+                    dentro = True
+        if dentro:
+            lineas += [pymupdf.Rect(ln["bbox"]) for ln in bloque["lines"]
+                       if abs(ln["dir"][1]) <= 0.01 and any(s["text"].strip() for s in ln["spans"])]
     entrada = ""
     for s in spans:  # en orden de lectura: el arranque son los primeros fragmentos en negrita
         if not es_negrita(s, grosor, grosor_cuerpo):
@@ -656,7 +732,21 @@ def _original_en(bloques: list[dict], caja: pymupdf.Rect, grosor: dict[str, floa
     if not entrada or entrada[-1] not in ":." or len(entrada) > 120 or len(spans) < 2:
         entrada = ""
     tamano = layout.tamano_dominante(spans) if spans else 0.0
-    return Original(cuenta.most_common(1)[0][0] if cuenta else None, entrada, tamano)
+    return Original(cuenta.most_common(1)[0][0] if cuenta else None, entrada, tamano, _centrado(lineas), len(con_texto) == 1)
+
+
+def _centrado(lineas: list[pymupdf.Rect]) -> pymupdf.Rect | None:
+    """Si las líneas del original iban centradas (varias, de distinto largo y con el mismo centro), la caja
+    que ocupaban; si no, None. Con una sola línea no se puede saber."""
+    if len(lineas) < 2 or max(r.width for r in lineas) - min(r.width for r in lineas) < 2:
+        return None
+    centros = [(r.x0 + r.x1) / 2 for r in lineas]
+    if max(centros) - min(centros) > 1.5:
+        return None
+    caja = pymupdf.Rect(lineas[0])
+    for r in lineas[1:]:
+        caja |= r
+    return caja
 
 
 def poner_entrada_en_negrita(html_texto: str, entrada: str) -> str:
@@ -708,6 +798,48 @@ def _reescribible(spans: list[dict]) -> bool:
     return True
 
 
+class TextoVisible:
+    """¿Se ve el texto del original en una zona? Hay texto tapado por imágenes o del color del fondo (marcos
+    ocultos de InDesign, como «PLAYER 2 HAND AREA» bajo las cartas). Reescrito en una capa encima se
+    vería, así que se compara la página dibujada con y sin su texto: si apenas cambia, estaba oculto."""
+
+    ESCALA = 1.5
+    UMBRAL = 48  # diferencia de color (0-255) a partir de la cual un punto ha cambiado
+    PROPORCION = 0.05  # medido en el manual del tester: lo visible cambia un 7 % o más; lo oculto, menos de un 2,5 %
+
+    def __init__(self, original: pymupdf.Page) -> None:
+        self.original = original
+        self._con: pymupdf.Pixmap | None = None
+        self._sin: pymupdf.Pixmap | None = None
+
+    def _pixmaps(self) -> tuple[pymupdf.Pixmap, pymupdf.Pixmap]:
+        if self._con is None or self._sin is None:
+            matriz = pymupdf.Matrix(self.ESCALA, self.ESCALA)
+            self._con = self.original.get_pixmap(matrix=matriz, alpha=False)
+            with pymupdf.open() as copia:
+                copia.insert_pdf(self.original.parent, from_page=self.original.number, to_page=self.original.number)
+                pagina = copia[0]
+                pagina.add_redact_annot(pagina.rect, fill=False)
+                pagina.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+                self._sin = pagina.get_pixmap(matrix=matriz, alpha=False)
+        return self._con, self._sin
+
+    def __call__(self, caja: pymupdf.Rect) -> bool:
+        import numpy as np
+
+        con, sin = self._pixmaps()
+        if (con.width, con.height) != (sin.width, sin.height):
+            return True
+        r = (pymupdf.Rect(caja) * self.ESCALA) & pymupdf.Rect(0, 0, con.width, con.height)
+        x0, y0, x1, y1 = (int(v) for v in r)
+        if x1 - x0 < 2 or y1 - y0 < 2:
+            return True
+        a = np.frombuffer(con.samples, np.uint8).reshape(con.height, con.width, con.n)[y0:y1, x0:x1].astype(np.int16)
+        b = np.frombuffer(sin.samples, np.uint8).reshape(sin.height, sin.width, sin.n)[y0:y1, x0:x1].astype(np.int16)
+        cambiados = (np.abs(a - b).max(axis=2) > self.UMBRAL).mean()
+        return bool(cambiados >= self.PROPORCION)
+
+
 def respetar_pagina(pagina: pymupdf.Page, original: pymupdf.Page, del_pdf: dict[str, Familia],
                     sistema: dict[str, Familia], carpeta: Path, plan: dict[str, Familia | None] | None = None) -> int:
     """Reescribe con la fuente del original los párrafos que BabelDOC dejó en Noto, y les devuelve el
@@ -723,6 +855,7 @@ def respetar_pagina(pagina: pymupdf.Page, original: pymupdf.Page, del_pdf: dict[
                 letras[re.sub(r"^[A-Z]{6}\+", "", s["font"])] += len(s["text"].strip())
     cuerpo = letras.most_common(1)[0][0] if letras else ""
     grosor_cuerpo = grosor.get(cuerpo, 0.0)
+    visible = TextoVisible(original)
     planes = []
     for lineas in corrections._parrafos(pagina):
         spans = [s for ln in lineas for s in ln["spans"] if s["chars"]]
@@ -736,8 +869,9 @@ def respetar_pagina(pagina: pymupdf.Page, original: pymupdf.Page, del_pdf: dict[
         html_texto = poner_entrada_en_negrita(html_original, orig.entrada)
         familia = de_plan(plan, orig.fuente, corrections.texto_plano(html_texto), _estilos_html(html_texto), del_pdf, sistema)
         encogido = orig.tamano and statistics.median(s["size"] for s in spans) < orig.tamano * ENCOGIDO
-        if familia is not None or html_texto != html_original or encogido:
-            planes.append((lineas, caja, html_texto, familia, orig.tamano))
+        # Lo que estaba oculto en el original (tapado o del color del fondo) no se toca: encima se vería.
+        if (familia is not None or html_texto != html_original or encogido) and visible(caja):
+            planes.append((lineas, caja, html_texto, familia, orig.tamano, orig.centrado, orig.una_linea and len(lineas) == 1))
     return _reescribir(pagina, planes, carpeta)
 
 
@@ -762,7 +896,7 @@ def _reescribir(pagina: pymupdf.Page, planes: list, carpeta: Path) -> int:
     dibujos = [d["rect"] for d in pagina.get_drawings() if d["rect"].width > 2 and d["rect"].height > 2]
     listos: dict[Path | None, list[tuple[pymupdf.Rect, str]]] = {}
     borrar = []
-    for lineas, caja, html_texto, familia, tamano_original in planes:
+    for lineas, caja, html_texto, familia, tamano_original, centrado, una_linea in planes:
         spans = [s for ln in lineas for s in ln["spans"] if s["chars"]]
         if familia is None:  # sin fuente del original: en Noto, la misma letra (con o sin remates) de BabelDOC
             sans = sum(len(s["chars"]) for s in spans if "sans" in s["font"].lower()) * 2 > sum(len(s["chars"]) for s in spans)
@@ -778,10 +912,18 @@ def _reescribir(pagina: pymupdf.Page, planes: list, carpeta: Path) -> int:
         minimo = min(tamano_babeldoc, tamano * REDUCCION_MINIMA)
         color = statistics.mode(s["color"] for s in spans)
         alineacion = corrections._alineacion(lineas, caja, tamano_babeldoc)
+        if centrado is not None:  # BabelDOC lo deja a la izquierda: se centra en el ancho del original
+            alineacion = "center"
+            caja = pymupdf.Rect(min(caja.x0, centrado.x0), caja.y0, max(caja.x1, centrado.x1), caja.y1)
         obstaculos = otras + [d for d in dibujos if not d.contains(caja)]
         abajo = layout._hueco_debajo(pagina, caja, obstaculos)
         crecer = max(tamano * 3, caja.height * 0.6)
         destino = pymupdf.Rect(caja.x0, caja.y0, caja.x1 + 0.5, max(caja.y1 + 1, min(abajo, caja.y1 + crecer)))
+        if una_linea:
+            # Un título de una línea (en una cinta, un rótulo) sigue en una línea: si creciera hacia abajo se
+            # saldría de su cinta. Se reduce la letra hasta que quepa; si ni así, se queda como estaba.
+            centro = (caja.y0 + caja.y1) / 2  # sitio para una línea al tamaño del original, no para dos
+            destino = pymupdf.Rect(caja.x0, centro - tamano * 0.65, caja.x1 + 0.5, centro + tamano * 0.65)
         t = tamano
         while not layout.cabe(layout.html_parrafo(html_texto, t, color, reglas, alineacion=alineacion), [destino], carpeta_fuentes):
             t -= 0.25

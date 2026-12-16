@@ -375,7 +375,7 @@ class MotorBabelDOC:
                 lista_tablas = tables.cargar(info_tablas)
             elif not info_tablas.exists():
                 try:
-                    lista_tablas = tables.preparar(pdf_a_traducir, pdf_tablas, paginas)
+                    lista_tablas = tables.preparar(pdf_a_traducir, pdf_tablas, paginas, carpeta_iconos=cw / "icons")
                 except Exception:  # noqa: BLE001 - sin este paso se traduce como antes
                     log.exception("No se pudieron preparar las tablas; se traducen como texto normal.")
                     lista_tablas = []
@@ -658,7 +658,7 @@ class MotorBabelDOC:
         por_indice: dict[int, list] = {}
         for t in pendientes:
             por_indice.setdefault(tramo.index(t.pagina), []).append(t)
-        tables.restaurar(mono_k, por_indice, traducciones, original, cw / "fonts", plan_fuentes)
+        tables.restaurar(mono_k, por_indice, traducciones, original, cw / "fonts", plan_fuentes, carpeta_iconos=cw / "icons")
         hechas_ruta.write_text(json.dumps(sorted(hechas | {t.clave for t in pendientes})), encoding="utf-8")
 
     def _componer_iconos(self, mono_k: Path, original: Path, tramo: list[int], lista: list, cw: Path, traductor, opciones,

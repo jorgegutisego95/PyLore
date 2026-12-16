@@ -91,6 +91,54 @@ def test_indice_del_sistema(tmp_path):
     assert set(indice["nimbusroman"].archivos) == {"regular", "bold"}
 
 
+def test_indice_con_estilo_solo_en_el_nombre_del_archivo(tmp_path):
+    """Archivos que dicen todos «Regular» por dentro («Fam-B.ttf», «-L», «-M», «-R»): se tomaba el primero
+    por orden (la negrita) como normal y no había negrita. El estilo sale del nombre del archivo."""
+    carpeta = tmp_path / "fuentes"
+    carpeta.mkdir()
+    regular = pymupdf.Font("tiro").buffer
+    for nombre in ("Fam-B.ttf", "Fam-BI.ttf", "Fam-C.ttf", "Fam-L.ttf", "Fam-R.ttf", "Fam-RI.ttf"):
+        (carpeta / nombre).write_bytes(regular)  # el mismo nombre interno en todas
+    archivos = fonts.indice_sistema((carpeta,))["fam"].archivos
+    assert {e: r.name for e, r in archivos.items()} == {
+        "regular": "Fam-R.ttf", "bold": "Fam-B.ttf", "italic": "Fam-RI.ttf", "bolditalic": "Fam-BI.ttf"}
+
+
+def test_una_fuente_variable_no_cuenta_como_negrita(tmp_path, monkeypatch):
+    """Ubuntu reciente: «Ubuntu-B.ttf» y «Ubuntu-R.ttf» enlazan con la misma fuente variable y MuPDF la dibuja
+    siempre en normal. Esa familia queda sin negrita (el plan busca otra que sí la tenga)."""
+    carpeta = tmp_path / "fuentes"
+    carpeta.mkdir()
+    for nombre in ("Fam-B.ttf", "Fam-R.ttf", "Fam-RI.ttf"):
+        (carpeta / nombre).write_bytes(pymupdf.Font("tiro").buffer)
+    monkeypatch.setattr(fonts, "es_variable", lambda ruta: ruta.name in ("Fam-B.ttf", "Fam-R.ttf"))
+    archivos = fonts.indice_sistema((carpeta,))["fam"].archivos
+    assert "bold" not in archivos and archivos["regular"].name in ("Fam-B.ttf", "Fam-R.ttf")
+
+
+def test_es_variable_lee_la_tabla_fvar(tmp_path):
+    estatica = tmp_path / "e.ttf"
+    estatica.write_bytes(pymupdf.Font("tiro").buffer)
+    variable = tmp_path / "v.ttf"
+    registros = b"".join(etiqueta + bytes(12) for etiqueta in (b"cmap", b"fvar", b"glyf"))
+    variable.write_bytes(b"\x00\x01\x00\x00" + (3).to_bytes(2, "big") + bytes(6) + registros)
+    assert not fonts.es_variable(estatica) and fonts.es_variable(variable)
+    assert not fonts.es_variable(tmp_path / "no-existe.ttf")
+
+
+def test_un_plan_guardado_con_la_negrita_como_normal_se_corrige(tmp_path):
+    carpeta = tmp_path / "fuentes"
+    carpeta.mkdir()
+    for nombre in ("Fam-B.ttf", "Fam-R.ttf"):
+        (carpeta / nombre).write_bytes(pymupdf.Font("tiro").buffer)
+    sistema = fonts.indice_sistema((carpeta,))
+    viejo = {"myriadpro": {"nombre": sistema["fam"].nombre, "recortada": False, "archivos": {"regular": str(carpeta / "Fam-B.ttf")}},
+             "otra": {"nombre": sistema["fam"].nombre, "recortada": False, "archivos": {"regular": str(tmp_path / "mia.ttf")}}}
+    plan = fonts.plan_desde_json(viejo, sistema)
+    assert plan["myriadpro"].archivos["regular"].name == "Fam-R.ttf" and plan["myriadpro"].archivos["bold"].name == "Fam-B.ttf"
+    assert plan["otra"].archivos == {"regular": tmp_path / "mia.ttf"}  # archivo elegido por el usuario: no se toca
+
+
 def test_css_copia_los_archivos(tmp_path):
     familia = _familia(tmp_path, "P052")
     reglas = fonts.css(familia, tmp_path / "trabajo")
@@ -258,3 +306,111 @@ def test_al_crecer_no_pisa_el_parrafo_siguiente(tmp_path, monkeypatch):
     segundo = [ln for ln in lineas if ln["bbox"][1] >= 94]
     assert primero and segundo
     assert max(ln["bbox"][3] for ln in primero) <= min(ln["bbox"][1] for ln in segundo) + 1
+
+
+def _etiqueta(tmp_path, monkeypatch, espanol: str):
+    """Etiqueta estrecha y centrada bajo una ilustración («39 Event / cards»), traducida y encogida por
+    BabelDOC (a la izquierda). Devuelve los fragmentos de la página tras aplicar las fuentes."""
+    original_ruta, mono_ruta = tmp_path / "o.pdf", tmp_path / "m.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=300, height=300)
+    for texto, y in (("39 Event", 60), ("cards", 72)):
+        ancho = pymupdf.get_text_length(texto, "tiro", 10)
+        p.insert_text((100 - ancho / 2, y), texto, fontname="tiro", fontsize=10)
+    doc.save(original_ruta)
+    doc = pymupdf.open()
+    p = doc.new_page(width=300, height=300)
+    assert p.insert_textbox(pymupdf.Rect(78, 51, 122, 76), espanol, fontname="helv", fontsize=5) >= 0
+    doc.save(mono_ruta)
+    familia = _familia(tmp_path, "Times")
+    monkeypatch.setattr(layout, "_es_babeldoc", lambda fuente: fuente.startswith(("Helvetica", "Noto")))
+    monkeypatch.setattr(fonts, "indice_sistema", lambda *a: {"times": familia})
+    fonts.respetar(mono_ruta, original_ruta, [1], tmp_path / "f")
+    with pymupdf.open(mono_ruta) as d:
+        return [s for b in d[0].get_text("dict")["blocks"] for ln in b["lines"] for s in ln["spans"] if s["text"].strip()]
+
+
+def test_una_palabra_que_no_cabe_de_ancho_no_se_corta(tmp_path, monkeypatch):
+    """Lo que vio el tester («arta», «14 r a s treador»): al volver al tamaño del original, una palabra
+    más ancha que la etiqueta se salía por la derecha, cortada. O cabe entera o se queda como estaba."""
+    spans = _etiqueta(tmp_path, monkeypatch, "39 cartas de Superespecialización")
+    texto = " ".join(s["text"] for s in spans)
+    assert "Superespecialización" in texto.replace(" ", "")
+    assert max(s["bbox"][2] for s in spans) <= 122.5
+
+
+def test_una_etiqueta_centrada_sigue_centrada(tmp_path, monkeypatch):
+    spans = _etiqueta(tmp_path, monkeypatch, "39 cartas de evento y de encuentro")  # dos líneas en BabelDOC
+    assert max(s["size"] for s in spans) > 7  # se ha reescrito a un tamaño cercano al original
+    lineas = {}
+    for s in spans:
+        lineas.setdefault(round(s["bbox"][1]), []).append(s["bbox"])
+    centros = [(min(b[0] for b in bs) + max(b[2] for b in bs)) / 2 for bs in lineas.values()]
+    assert len(centros) >= 2 and all(abs(c - 100) < 2 for c in centros)
+
+
+def test_el_texto_oculto_en_el_original_no_se_saca_encima(tmp_path, monkeypatch):
+    """«PLAYER 2 HAND AREA» del tester: en el original el texto queda debajo de una imagen. Reescrito en
+    una capa encima se vería; no se toca. El párrafo visible de al lado sí se reescribe."""
+    original_ruta, mono_ruta = tmp_path / "o.pdf", tmp_path / "m.pdf"
+    tapa = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 20, 20), False)
+    tapa.set_rect(tapa.irect, (40, 40, 160))
+    for ruta, texto, fuente, tamano in ((original_ruta, "PLAYER 2 HAND AREA", "tiro", 10),
+                                        (mono_ruta, "ZONA DE MANO DEL JUGADOR 2", "helv", 6)):
+        doc = pymupdf.open()
+        p = doc.new_page(width=300, height=300)
+        p.insert_text((40, 60), "Visible rules text." if fuente == "tiro" else "Texto visible de reglas.", fontname=fuente, fontsize=tamano)
+        p.insert_text((40, 160), texto, fontname=fuente, fontsize=tamano)
+        p.insert_image(pymupdf.Rect(30, 140, 260, 175), pixmap=tapa)  # la imagen va encima del texto
+        doc.save(ruta)
+    familia = _familia(tmp_path, "Times")
+    monkeypatch.setattr(layout, "_es_babeldoc", lambda fuente: fuente.startswith(("Helvetica", "Noto")))
+    monkeypatch.setattr(fonts, "indice_sistema", lambda *a: {"times": familia})
+    assert fonts.respetar(mono_ruta, original_ruta, [1], tmp_path / "f") == 1  # solo el visible
+    with pymupdf.open(mono_ruta) as d:
+        oculto = [s for b in d[0].get_text("dict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"] if "MANO" in s["text"]]
+    assert oculto and all(s["font"].startswith("Helvetica") for s in oculto)
+
+
+def test_un_titulo_de_una_linea_no_se_parte_en_dos(tmp_path, monkeypatch):
+    """Títulos en cintas («Component List» → «Lista de componentes»): BabelDOC lo encoge para que quepa en
+    una línea; al volver al tamaño del original se partía en dos y se salía de la cinta por debajo."""
+    original_ruta, mono_ruta = tmp_path / "o.pdf", tmp_path / "m.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=300, height=300)
+    p.insert_text((40, 60), "Component List", fontname="tiro", fontsize=14)
+    doc.save(original_ruta)
+    doc = pymupdf.open()
+    p = doc.new_page(width=300, height=300)
+    ancho = pymupdf.get_text_length("Component List", "tiro", 14)
+    tamano = 14 * ancho / pymupdf.get_text_length("Lista de componentes", "helv", 14)
+    p.insert_text((40, 60), "Lista de componentes", fontname="helv", fontsize=tamano)
+    doc.save(mono_ruta)
+    familia = _familia(tmp_path, "Times")
+    monkeypatch.setattr(layout, "_es_babeldoc", lambda fuente: fuente.startswith(("Helvetica", "Noto")))
+    monkeypatch.setattr(fonts, "indice_sistema", lambda *a: {"times": familia})
+    fonts.respetar(mono_ruta, original_ruta, [1], tmp_path / "f")
+    with pymupdf.open(mono_ruta) as d:
+        lineas = [ln for b in d[0].get_text("dict")["blocks"] for ln in b.get("lines", []) if "".join(s["text"] for s in ln["spans"]).strip()]
+    assert len(lineas) == 1 and "componentes" in "".join(s["text"] for s in lineas[0]["spans"])
+
+
+def test_la_sustituta_por_defecto_tiene_los_estilos_del_original(tmp_path, monkeypatch):
+    """Si el original usa negrita, la sustituta elegida por defecto es la más parecida que tenga negrita
+    (una sin ella dejaba los títulos finos)."""
+    original = tmp_path / "o.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page()
+    p.insert_text((50, 60), "Discard Area", fontname="hebo", fontsize=9)
+    p.insert_text((50, 80), "Here the players will place all resolved event cards.", fontname="helv", fontsize=9)
+    doc.save(original)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    sin_negrita = _familia(tmp_path / "a", "Alfa")
+    sin_negrita.archivos.pop("bold", None)
+    con_negrita = _familia(tmp_path / "b", "Beta")
+    assert "bold" in con_negrita.archivos
+    sistema = {"alfa": sin_negrita, "beta": con_negrita}
+    monkeypatch.setattr(fonts, "parecidas", lambda *a, **k: [("alfa", "Alfa", 0.9), ("beta", "Beta", 0.8)])
+    plan = fonts.planificar(original, [1], "es", tmp_path / "f", sistema=sistema)
+    assert plan["helvetica"].familia is con_negrita
