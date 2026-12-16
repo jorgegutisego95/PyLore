@@ -32,6 +32,20 @@ def _version(etiqueta, pre=False, draft=False, assets=("PyLore-{v}-Windows-x64.z
                         "size": 123} for a in assets]}
 
 
+def test_version_publicada_sin_el_archivo_de_mac_todavia():
+    """Windows y Linux se publican sin esperar al Mac (GitHub a veces no tiene Mac libres). Mientras el zip
+    de Mac no esté, en Mac se avisa de la versión con su página, sin intentar instalar nada; y si llega el
+    zip antes que su suma, tampoco se instala."""
+    sin_mac = _version("v0.7.0")
+    nov = A.elegir_version([sin_mac], "0.6.2", "macos")
+    assert nov.version == "0.7.0" and nov.archivo == "" and nov.publico()["instalable"] is False
+    with pytest.raises(A.ErrorActualizacion):
+        A.descargar(nov, Path("no-se-usa"))
+    con_mac = _version("v0.7.0", assets=("PyLore-{v}-Windows-x64.zip", "PyLore-{v}-macOS-arm64.zip", "SHA256SUMS.txt"))
+    nov = A.elegir_version([con_mac], "0.6.2", "macos")
+    assert nov.archivo == "PyLore-0.7.0-macOS-arm64.zip" and nov.publico()["instalable"] is True
+
+
 def test_elegir_version_estable_beta_y_borradores():
     versiones = [_version("v0.4.0-beta.1", pre=True), _version("v0.3.1"), _version("v0.5.0", draft=True), _version("v0.3.0"), {"tag_name": "nightly"}]
     nov = A.elegir_version(versiones, "0.3.0", "appimage")

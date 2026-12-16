@@ -42,3 +42,9 @@ Antes de publicar conviene compilar y probar en local con `./pylore.sh build` (L
 
 Pasos para publicar: actualizar `CHANGELOG.md`, la versión en `pylore/__init__.py`, escribir `docs/releases/vX.Y.Z.md`, hacer commit y crear la etiqueta
 `vX.Y.Z`.
+
+Windows y Linux se publican en cuanto compilan, sin esperar al Mac: GitHub a veces no tiene Mac libres
+y cancela ese trabajo («The job was not acquired by Runner»). Cuando el Mac compila, el trabajo
+`publicar-macos` añade su zip a la misma versión y rehace `SHA256SUMS.txt`. Si se cancela, abre la
+ejecución en *Actions* y pulsa **Re-run failed jobs** (no recompila Windows ni Linux). Mientras falte el
+zip, PyLore en Mac avisa de la versión nueva con el enlace a su página, sin intentar instalarla.

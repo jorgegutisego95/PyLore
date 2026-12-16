@@ -85,3 +85,17 @@ def test_grupos_y_versiones_antiguas(tmp_path, monkeypatch):
 
 def test_legible():
     assert limpiar.legible(500) == "500 B" and limpiar.legible(1536) == "1,5 KB" and limpiar.legible(3 * 1024**3) == "3,0 GB"
+
+
+def test_la_publicacion_no_espera_al_mac():
+    """GitHub a veces no tiene Mac libres y cancela ese trabajo: Windows y Linux se publican igual, y el zip
+    de Mac se añade después a la misma versión, con su suma en SHA256SUMS.txt antes que el zip."""
+    yaml = pytest.importorskip("yaml")
+    raiz = Path(__file__).resolve().parents[1]
+    trabajos = yaml.safe_load((raiz / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))["jobs"]
+    assert set(trabajos["publicar"]["needs"]) == {"windows", "linux"}
+    assert set(trabajos["publicar-macos"]["needs"]) == {"macos", "publicar"}
+    pasos = [p.get("run", "") for p in trabajos["publicar-macos"]["steps"]]
+    suma = next(i for i, r in enumerate(pasos) if "SHA256SUMS.txt --clobber" in r)
+    zip_mac = next(i for i, r in enumerate(pasos) if "macOS-arm64.zip --clobber" in r)
+    assert suma < zip_mac
