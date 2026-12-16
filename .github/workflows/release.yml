@@ -115,8 +115,7 @@ jobs:
           generate_release_notes: true  # añade debajo la lista de cambios y el enlace «Full Changelog»
 
   publicar-macos:
-    # Añade el zip de Mac a la versión ya publicada. Primero la suma y luego el zip: así ningún Mac ve el
-    # zip sin su suma (el actualizador no instalaría nada, pero avisaría de un error).
+    # Añade el zip de Mac a la versión ya publicada (primero su suma y luego el zip).
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [macos, publicar]
     runs-on: ubuntu-latest
@@ -126,18 +125,10 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: PyLore-macOS
           path: mac
-      - name: Añadir la suma del zip de Mac a SHA256SUMS.txt
-        run: |
-          zip=$(ls mac/PyLore-*-macOS-arm64.zip)
-          nombre=$(basename "$zip")
-          gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS.txt --dir sumas
-          grep -v "  $nombre\$" sumas/SHA256SUMS.txt > SHA256SUMS.txt || true
-          (cd mac && sha256sum "$nombre") >> SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --clobber
-      - name: Subir el zip de Mac
-        run: gh release upload "$GITHUB_REF_NAME" mac/PyLore-*-macOS-arm64.zip --clobber
+      - name: Subir el zip de Mac y su suma
+        run: sh packaging/subir_mac.sh "$GITHUB_REF_NAME" mac

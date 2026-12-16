@@ -95,7 +95,42 @@ def test_la_publicacion_no_espera_al_mac():
     trabajos = yaml.safe_load((raiz / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))["jobs"]
     assert set(trabajos["publicar"]["needs"]) == {"windows", "linux"}
     assert set(trabajos["publicar-macos"]["needs"]) == {"macos", "publicar"}
-    pasos = [p.get("run", "") for p in trabajos["publicar-macos"]["steps"]]
-    suma = next(i for i, r in enumerate(pasos) if "SHA256SUMS.txt --clobber" in r)
-    zip_mac = next(i for i, r in enumerate(pasos) if "macOS-arm64.zip --clobber" in r)
-    assert suma < zip_mac
+    assert any("packaging/subir_mac.sh" in p.get("run", "") for p in trabajos["publicar-macos"]["steps"])
+    # «Compilar Mac» (a mano, para una versión ya publicada) sube con el mismo script.
+    manual = yaml.safe_load((raiz / ".github" / "workflows" / "macos.yml").read_text(encoding="utf-8"))
+    assert any("packaging/subir_mac.sh" in p.get("run", "") for p in manual["jobs"]["subir"]["steps"])
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="el script corre en Linux (GitHub Actions)")
+def test_subir_mac_pone_la_suma_antes_que_el_zip(tmp_path):
+    """El script con un `gh` de mentira: cambia la línea de Mac de SHA256SUMS.txt (si la había) por la
+    suma del zip nuevo, conserva las demás y sube la suma antes que el zip."""
+    import hashlib
+    import os
+    import subprocess
+
+    mac = tmp_path / "mac"
+    mac.mkdir()
+    zip_mac = mac / "PyLore-0.7.0-macOS-arm64.zip"
+    zip_mac.write_bytes(b"zip de mac")
+    llamadas, subida = tmp_path / "llamadas.txt", tmp_path / "subida.txt"
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(f"""#!/bin/sh
+echo "$*" >> "{llamadas}"
+if [ "$2" = download ]; then
+  printf 'aaa  PyLore-0.7.0-Windows-x64.zip\nviejo  PyLore-0.7.0-macOS-arm64.zip\n' > "$7/SHA256SUMS.txt"
+fi
+case "$4" in *SHA256SUMS.txt) cp "$4" "{subida}";; esac
+""", encoding="utf-8")
+    gh.chmod(0o755)
+    raiz = Path(__file__).resolve().parents[1]
+    entorno = {**os.environ, "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}"}
+    subprocess.run(["sh", str(raiz / "packaging" / "subir_mac.sh"), "v0.7.0", str(mac)], env=entorno, check=True,
+                   capture_output=True, timeout=30)
+    suma = hashlib.sha256(b"zip de mac").hexdigest()
+    assert subida.read_text().splitlines() == ["aaa  PyLore-0.7.0-Windows-x64.zip", f"{suma}  PyLore-0.7.0-macOS-arm64.zip"]
+    ordenes = llamadas.read_text().splitlines()
+    assert ordenes[0].startswith("release download v0.7.0 --pattern SHA256SUMS.txt")
+    assert ordenes[1].startswith("release upload v0.7.0 ") and ordenes[1].endswith("SHA256SUMS.txt --clobber")
+    assert ordenes[2] == f"release upload v0.7.0 {zip_mac} --clobber"

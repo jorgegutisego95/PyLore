@@ -46,5 +46,8 @@ Pasos para publicar: actualizar `CHANGELOG.md`, la versión en `pylore/__init__.
 Windows y Linux se publican en cuanto compilan, sin esperar al Mac: GitHub a veces no tiene Mac libres
 y cancela ese trabajo («The job was not acquired by Runner»). Cuando el Mac compila, el trabajo
 `publicar-macos` añade su zip a la misma versión y rehace `SHA256SUMS.txt`. Si se cancela, abre la
-ejecución en *Actions* y pulsa **Re-run failed jobs** (no recompila Windows ni Linux). Mientras falte el
+ejecución en *Actions* y pulsa **Re-run failed jobs** (no recompila Windows ni Linux). Si sigue sin haber
+Mac, usa *Actions → Compilar Mac → Run workflow* con la etiqueta (`v0.6.2`) y, si hace falta, otra
+máquina (`macos-14`, `macos-latest`): compila esa versión y añade su zip y su suma con el mismo script
+(`packaging/subir_mac.sh`). Mientras falte el
 zip, PyLore en Mac avisa de la versión nueva con el enlace a su página, sin intentar instalarla.
