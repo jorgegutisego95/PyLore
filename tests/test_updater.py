@@ -505,7 +505,9 @@ def test_lanzar_macos(tmp_path, monkeypatch):
 @pytest.mark.parametrize("nueva_existe", [True, False])
 def test_script_macos_cambia_la_app_o_deja_la_vieja(tmp_path, nueva_existe):
     """El script de verdad (con sh): espera a que se cierre PyLore, pone la app nueva en su sitio y, si
-    no puede, deja la vieja tal cual. `open` y `xattr` solo existen en macOS: aquí fallan sin más."""
+    no puede, deja la vieja tal cual; en los dos casos vuelve a abrir la app. `open` y `xattr` se cambian
+    por imitaciones que solo anotan: en Linux `/usr/bin/open` es `xdg-open` y abría la carpeta en el
+    explorador."""
     import subprocess
 
     proceso = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
@@ -518,13 +520,21 @@ def test_script_macos_cambia_la_app_o_deja_la_vieja(tmp_path, nueva_existe):
         (nueva / "Contents").mkdir(parents=True)
         (nueva / "Contents" / "version").write_text("nueva")
     script = tmp_path / "install.sh"
-    script.write_text(A.SCRIPT_MACOS, encoding="utf-8")
+    llamadas = tmp_path / "llamadas.txt"
+    for orden in ("open", "xattr"):
+        imitacion = tmp_path / orden
+        imitacion.write_text(f'#!/bin/sh\necho "{orden} $*" >> "{llamadas}"\n', encoding="utf-8")
+        imitacion.chmod(0o755)
+    texto_script = A.SCRIPT_MACOS.replace("/usr/bin/open", str(tmp_path / "open")).replace("/usr/bin/xattr", str(tmp_path / "xattr"))
+    assert "/usr/bin/" not in texto_script
+    script.write_text(texto_script, encoding="utf-8")
     registro = tmp_path / "install.log"
     subprocess.run(["/bin/sh", str(script), str(proceso.pid), str(nueva), str(app), str(registro)], timeout=30, check=False)
     texto = registro.read_text(encoding="utf-8")
     assert (app / "Contents" / "version").read_text() == ("nueva" if nueva_existe else "vieja")
     assert not (tmp_path / "PyLore.app.anterior").exists()
     assert ("Actualización instalada." in texto) == nueva_existe and ("No se pudo" in texto) != nueva_existe
+    assert f"open {app}" in llamadas.read_text(encoding="utf-8").splitlines()
 
 
 def _zip_con_enlace(tmp_path, nombre: str, objetivo: str, extra: dict[str, bytes] | None = None) -> Path:
