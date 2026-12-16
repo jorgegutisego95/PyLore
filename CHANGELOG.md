@@ -5,7 +5,9 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
-## [0.6.1] — 2026-12-16
+## [0.6.2] — 2026-12-16
+
+La 0.6.1 no llegó a publicarse (GitHub no encontró un Mac libre para compilarla): todo lo suyo va en esta.
 
 ### Corregido
 - **Windows: no salía la ventana de elegir fuente** y el texto acababa en Noto o Segoe UI. Una
