@@ -5,6 +5,10 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+## [0.5.1] — 2026-12-16
+Versión de mantenimiento sin cambios visibles: sirve para probar la actualización desde la 0.5.0
+(sobre todo en Windows, cuyo actualizador se rehízo en la 0.5.0).
+
 ## [0.5.0] — 2026-12-14
 Arreglos del tercer informe del tester.
 
