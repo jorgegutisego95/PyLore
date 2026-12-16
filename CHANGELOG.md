@@ -5,6 +5,19 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+### Corregido
+- **Windows: no salía la ventana de elegir fuente** y el texto acababa en Noto o Segoe UI. Una
+  fuente instalada que no se puede incrustar en un PDF cortaba la búsqueda de fuentes parecidas;
+  ahora se descarta y la búsqueda sigue con las demás.
+- **Párrafos con iconos que desaparecían** (en Windows, sin plan de fuentes): si su letra no se
+  puede escribir, el párrafo se compone con la letra de reserva en vez de quedar en blanco.
+- **«Modi cador», «di cultad»:** el traductor copiaba la ligadura «ﬁ» del original, que la letra
+  del libro no tiene. Ahora se escriben las dos letras por separado.
+- **Párrafos que se pisaban** (pág. 4 de *Ruins*): al volver a su tamaño, un párrafo podía crecer
+  encima del hueco de una tabla o de un párrafo con iconos que se escribe después.
+- **Cierres de golpe sin pista** (vista previa): si PyLore se cierra por un fallo interno, deja en
+  `crash.log` en qué estaba, y el paquete de diagnóstico lo incluye.
+
 ## [0.6.0] — 2026-12-16
 
 ### macOS

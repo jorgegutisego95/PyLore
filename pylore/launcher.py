@@ -129,6 +129,7 @@ def main(abrir_navegador: bool = True, ventana: bool = True) -> int:
 
     system.configurar_cache_modelos()
     logs.configurar_registro(system.ruta_log(), consola=sys.stdout.isatty())
+    logs.activar_volcado_fallos(system.ruta_log())
     log.info("=== %s %s (%s) ===", NOMBRE_APP, __version__, sys.platform)
 
     puerto, en_marcha = elegir_puerto()

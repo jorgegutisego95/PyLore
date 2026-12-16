@@ -76,3 +76,24 @@ def test_diagnostico_sin_claves_ni_datos_personales(tmp_path, monkeypatch):
     assert CLAVE not in todo and "anagarcia" not in todo and "ana.garcia@ejemplo.com" not in todo
     assert "secreto.pdf" not in todo  # los trabajos se resumen sin nombres de archivo
     assert "~/Documentos/manual.pdf" in todo and "gemini-x" in todo
+
+
+def test_un_cierre_de_golpe_deja_rastro_en_el_diagnostico(tmp_path):
+    """Un fallo dentro de MuPDF o de la ventana cierra PyLore sin pasar por Python: el registro se
+    cortaba sin pistas (la vista previa del tester). Ahora faulthandler lo vuelca en crash.log, que
+    viaja en el paquete de diagnóstico."""
+    import faulthandler
+    import sys
+    import zipfile
+
+    registro = tmp_path / "pylore.log"
+    registro.write_text("arranque\n", encoding="utf-8")
+    try:
+        volcado = logs.activar_volcado_fallos(registro)
+        assert faulthandler.is_enabled() and volcado == tmp_path / "crash.log"
+        faulthandler.dump_traceback(file=logs._VOLCADO)  # lo mismo que escribe al caerse
+        logs._VOLCADO.flush()
+    finally:
+        faulthandler.enable(file=sys.stderr)
+    with zipfile.ZipFile(logs.crear_diagnostico(tmp_path / "d.zip", registro, {}, {}, [], "0.6.0")) as z:
+        assert "test_un_cierre_de_golpe_deja_rastro" in z.read("crash.log").decode("utf-8")

@@ -435,8 +435,12 @@ def parecidas(referencia: pymupdf.Font | None, sistema: dict[str, Familia], nece
             continue
         if bool(candidata.is_monospaced) != monoespaciada:
             continue  # una de máquina de escribir no sustituye a una normal (ni al revés)
+        try:
+            valor = parecido(referencia, candidata, muestra) if muestra else 0.0
+        except Exception:  # noqa: BLE001 - MuPDF no sabe escribirla en un PDF: tampoco serviría de sustituta
+            log.info("Fuente del equipo descartada (no se puede escribir en el PDF): %s", ruta)
+            continue
         nombres.add(familia.nombre.lower())
-        valor = parecido(referencia, candidata, muestra) if muestra else 0.0
         salida.append((clave, familia.nombre, round(valor, 4)))
     salida.sort(key=lambda x: (-x[2], x[1].lower()))
     _PARECIDAS[memoria] = salida
@@ -447,8 +451,12 @@ _PARECIDAS: dict[tuple, list[tuple[str, str, float]]] = {}
 
 
 def _muestra(fuente: pymupdf.Font) -> str:
-    """Las letras de `LETRAS_MUESTRA` que la fuente dibuja de verdad."""
-    return "".join(c for c in LETRAS_MUESTRA if fuente.has_glyph(ord(c)) and _mascara(fuente, c, 24.0)[0])
+    """Las letras de `LETRAS_MUESTRA` que la fuente dibuja de verdad (ninguna si MuPDF no sabe dibujarla:
+    entonces las parecidas se ordenan por nombre)."""
+    try:
+        return "".join(c for c in LETRAS_MUESTRA if fuente.has_glyph(ord(c)) and _mascara(fuente, c, 24.0)[0])
+    except Exception:  # noqa: BLE001 - fuente del original que no se puede dibujar
+        return ""
 
 
 def _referencia(doc: pymupdf.Document, xrefs: list[int]) -> pymupdf.Font | None:
@@ -841,9 +849,11 @@ class TextoVisible:
 
 
 def respetar_pagina(pagina: pymupdf.Page, original: pymupdf.Page, del_pdf: dict[str, Familia],
-                    sistema: dict[str, Familia], carpeta: Path, plan: dict[str, Familia | None] | None = None) -> int:
+                    sistema: dict[str, Familia], carpeta: Path, plan: dict[str, Familia | None] | None = None,
+                    reservadas: list | None = None) -> int:
     """Reescribe con la fuente del original los párrafos que BabelDOC dejó en Noto, y les devuelve el
-    arranque en negrita si lo perdieron. Devuelve cuántos párrafos ha reescrito."""
+    arranque en negrita si lo perdieron. `reservadas`: cajas que PyLore compone después (tablas, párrafos
+    con iconos); ahora están vacías, pero un párrafo no puede crecer encima. Devuelve cuántos reescribe."""
     from .. import corrections
 
     grosor = grosores(original.parent, original)
@@ -872,7 +882,7 @@ def respetar_pagina(pagina: pymupdf.Page, original: pymupdf.Page, del_pdf: dict[
         # Lo que estaba oculto en el original (tapado o del color del fondo) no se toca: encima se vería.
         if (familia is not None or html_texto != html_original or encogido) and visible(caja):
             planes.append((lineas, caja, html_texto, familia, orig.tamano, orig.centrado, orig.una_linea and len(lineas) == 1))
-    return _reescribir(pagina, planes, carpeta)
+    return _reescribir(pagina, planes, carpeta, [pymupdf.Rect(r) for r in reservadas or []])
 
 
 # BabelDOC encoge la letra para que la traducción (más larga) quepa en el hueco del original, aunque haya
@@ -882,7 +892,7 @@ ENCOGIDO = 0.95
 REDUCCION_MINIMA = 0.8  # como mucho se reduce al 80 % del original (o al tamaño de BabelDOC si era menor)
 
 
-def _reescribir(pagina: pymupdf.Page, planes: list, carpeta: Path) -> int:
+def _reescribir(pagina: pymupdf.Page, planes: list, carpeta: Path, reservadas: list[pymupdf.Rect] | None = None) -> int:
     """Reescribe todos los párrafos de `planes` de una vez: un borrado y una capa por carpeta de fuentes
     (párrafo a párrafo, una página costaba segundos). Cada párrafo conserva tamaño, color y alineación;
     puede crecer hacia el hueco libre de debajo y, si no cabe, reducir la letra hasta el 80 %."""
@@ -893,6 +903,7 @@ def _reescribir(pagina: pymupdf.Page, planes: list, carpeta: Path) -> int:
     propias = {id(ln) for lineas, *_r in planes for ln in lineas}
     otras = [pymupdf.Rect(ln["bbox"]) for b in layout._lineas(pagina) for ln in b if id(ln) not in propias]
     otras += [pymupdf.Rect(im["bbox"]) for im in pagina.get_image_info()]
+    otras += reservadas or []
     dibujos = [d["rect"] for d in pagina.get_drawings() if d["rect"].width > 2 and d["rect"].height > 2]
     listos: dict[Path | None, list[tuple[pymupdf.Rect, str]]] = {}
     borrar = []
@@ -956,16 +967,17 @@ def _reescribir(pagina: pymupdf.Page, planes: list, carpeta: Path) -> int:
     return hechos
 
 
-def respetar(mono: Path, original: Path, paginas: list[int], carpeta: Path, plan: dict[str, Familia | None] | None = None) -> int:
+def respetar(mono: Path, original: Path, paginas: list[int], carpeta: Path, plan: dict[str, Familia | None] | None = None,
+             reservadas: dict[int, list] | None = None) -> int:
     """Aplica `respetar_pagina` a `mono` (su página i es la `paginas[i]` del original), con las fuentes
-    del `plan` del documento si lo hay."""
+    del `plan` del documento si lo hay. `reservadas`: {página del original: cajas que se componen después}."""
     total = 0
     with pymupdf.open(mono) as doc, pymupdf.open(original) as orig:
         del_pdf = extraer_del_pdf(orig, paginas, carpeta / "pdf")
         sistema = indice_sistema()
         for i, n in enumerate(paginas):
             if i < doc.page_count and 1 <= n <= orig.page_count:
-                total += respetar_pagina(doc[i], orig[n - 1], del_pdf, sistema, carpeta, plan)
+                total += respetar_pagina(doc[i], orig[n - 1], del_pdf, sistema, carpeta, plan, (reservadas or {}).get(n))
         if total:
             temporal = mono.with_name(mono.name + ".fonts.tmp")
             doc.save(temporal, garbage=4, deflate=True)

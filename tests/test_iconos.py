@@ -105,6 +105,33 @@ def test_sin_marca_el_icono_vuelve_a_su_sitio(tmp_path):
     assert any(abs(r.x0 - icono.x0) < 1 and abs(r.y0 - icono.y0) < 1 for r in _imagenes(mono))
 
 
+def test_si_su_letra_no_se_puede_escribir_el_parrafo_sale_en_noto(tmp_path, monkeypatch):
+    """En Windows, una fuente del equipo que MuPDF no sabe escribir en un PDF («substitute font creation
+    is not implemented yet») dejaba el párrafo en blanco: se compone con la letra de reserva."""
+    from pylore.engine import fonts
+
+    original = tmp_path / "o.pdf"
+    _pdf(original)
+    parrafos = iconos.preparar(original, original, tmp_path / "p.pdf", [1], tmp_path / "ic")
+    mono = tmp_path / "m.pdf"
+    (tmp_path / "p.pdf").replace(mono)
+    rota = tmp_path / "Rota.ttf"
+    rota.write_bytes(pymupdf.Font("tiro").buffer)
+    monkeypatch.setattr(fonts, "de_plan", lambda *a: fonts.Familia("Rota", {"regular": rota}))
+    dibujar = iconos._dibujar
+
+    def falla_con_la_rota(pagina, html_texto, caja, carpetas):
+        if "rota-regular" in html_texto:
+            raise RuntimeError("code=6: substitute font creation is not implemented yet")
+        dibujar(pagina, html_texto, caja, carpetas)
+
+    monkeypatch.setattr(iconos, "_dibujar", falla_con_la_rota)
+    trad = {parrafos[0].clave: "Al llegar a ciertos puntos de la pista (⟦1⟧), roba una carta."}
+    assert iconos.restaurar(mono, {0: parrafos}, trad, original, tmp_path / "ic", tmp_path / "f") == 1
+    with pymupdf.open(mono) as d:
+        assert "ciertos puntos de la pista" in d[0].get_text().replace("\xa0", " ")
+
+
 def test_marcas_repetidas_o_desconocidas_no_duplican():
     p = iconos.Parrafo(1, 0, (0, 0, 100, 20), "a ⟦1⟧ b", "Times", 10.0, 0, "left",
                        [iconos.Icono(1, 5, (0, 0, 12, 12), "i.png")])

@@ -473,11 +473,18 @@ def restaurar(pdf_traducido: Path, por_indice: dict[int, list[Parrafo]], traducc
                 continue
             pagina = doc[indice]
             for p in parrafos:
+                texto = traducciones.get(p.clave) or p.original
                 try:
-                    hechos += _componer(pagina, p, traducciones.get(p.clave) or p.original, carpeta_iconos, carpeta_fuentes,
-                                        del_pdf, sistema, plan, fonts)
+                    hechos += _componer(pagina, p, texto, carpeta_iconos, carpeta_fuentes, del_pdf, sistema, plan, fonts)
                 except Exception:  # noqa: BLE001 - un párrafo que falla no debe tumbar la página
-                    log.exception("No se pudo componer el párrafo con iconos %s.", p.clave)
+                    # Casi siempre es su letra (en Windows hay fuentes que MuPDF no sabe escribir en un
+                    # PDF): se compone con la de reserva para que el párrafo no quede en blanco.
+                    log.exception("No se pudo componer el párrafo con iconos %s con su letra; se usa la de reserva.", p.clave)
+                    try:
+                        hechos += _componer(pagina, p, texto, carpeta_iconos, carpeta_fuentes, del_pdf, sistema, plan, fonts,
+                                            con_su_letra=False)
+                    except Exception:  # noqa: BLE001
+                        log.exception("No se pudo componer el párrafo con iconos %s.", p.clave)
         if hechos:
             temporal = pdf_traducido.with_name(pdf_traducido.name + ".icons.tmp")
             doc.save(temporal, garbage=4, deflate=True)
@@ -487,10 +494,11 @@ def restaurar(pdf_traducido: Path, por_indice: dict[int, list[Parrafo]], traducc
 
 
 def _componer(pagina: pymupdf.Page, p: Parrafo, texto: str, carpeta_iconos: Path, carpeta_fuentes: Path,
-              del_pdf: dict, sistema: dict, plan: dict | None, fonts) -> int:
+              del_pdf: dict, sistema: dict, plan: dict | None, fonts, con_su_letra: bool = True) -> int:
     perdidos = con_iconos(texto, p)[1]
     plano = html.unescape(re.sub(r"<[^>]+>", "", _RE_MARCA.sub("", texto)))
-    familia = fonts.de_plan(plan, p.fuente, plano, fonts._estilos_html(texto), del_pdf, sistema) if p.fuente else None
+    familia = (fonts.de_plan(plan, p.fuente, plano, fonts._estilos_html(texto), del_pdf, sistema)
+               if p.fuente and con_su_letra else None)
     if familia is not None:
         carpeta_letra, reglas = carpeta_fuentes, fonts.css(familia, carpeta_fuentes)
     else:

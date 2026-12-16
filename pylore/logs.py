@@ -6,6 +6,7 @@ No hay ninguna variable que activar: se lee del número de versión."""
 
 from __future__ import annotations
 
+import faulthandler
 import json
 import logging
 import os
@@ -100,6 +101,24 @@ def configurar_registro(ruta_log: Path, consola: bool = False, detallado: bool =
         "exhaustivo (versión beta)" if exhaustivo else "normal")
 
 
+_VOLCADO = None  # archivo abierto mientras dure el programa: faulthandler escribe en él al caerse
+
+
+def activar_volcado_fallos(ruta_log: Path) -> Path:
+    """Si PyLore se cierra de golpe (un fallo dentro de MuPDF o de la ventana, que Python no puede
+    capturar), deja en `crash.log`, junto al registro, en qué estaba cada hilo. Sin esto, el registro
+    se corta sin ninguna pista. Devuelve la ruta del archivo."""
+    global _VOLCADO
+    ruta = ruta_log.with_name("crash.log")
+    if _VOLCADO is not None:
+        _VOLCADO.close()
+    _VOLCADO = open(ruta, "a", encoding="utf-8")  # noqa: SIM115 - abierto hasta que se cierre el programa
+    _VOLCADO.write(f"--- {datetime.now().isoformat(timespec='seconds')}: PyLore iniciado ---\n")
+    _VOLCADO.flush()
+    faulthandler.enable(file=_VOLCADO, all_threads=True)
+    return ruta
+
+
 # ─── Paquete de diagnóstico ─────────────────────────────────────────────────────────────────────
 _RE_CORREO = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _CAMPOS_SECRETOS = re.compile(r"(?i)(clave|key|token|secret|password|contrase)")
@@ -154,4 +173,7 @@ def crear_diagnostico(destino: Path, ruta_log: Path, ajustes: dict, uso: dict, t
             ruta = ruta_log if i == 0 else ruta_log.with_name(f"{ruta_log.name}.{i}")
             if ruta.is_file():
                 z.writestr(ruta.name, anonimizar(ruta.read_text(encoding="utf-8", errors="replace")))
+        volcado = ruta_log.with_name("crash.log")
+        if volcado.is_file():
+            z.writestr(volcado.name, anonimizar(volcado.read_text(encoding="utf-8", errors="replace")[-200_000:]))
     return destino

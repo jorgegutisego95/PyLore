@@ -506,7 +506,11 @@ class MotorBabelDOC:
                 if k not in ya_fuentes:
                     try:
                         # La fuente del original (o la más parecida del equipo) y las negritas de arranque.
-                        fonts.respetar(mono_k, pdf, tramo, cw / "fonts", plan_fuentes)
+                        # Las tablas y los párrafos con iconos se escriben después: su hueco no está libre.
+                        reservadas: dict[int, list] = {}
+                        for t in [*lista_tablas, *(lista_iconos or [])]:
+                            reservadas.setdefault(t.pagina, []).append(list(t.caja))
+                        fonts.respetar(mono_k, pdf, tramo, cw / "fonts", plan_fuentes, reservadas)
                     except Exception:  # noqa: BLE001 - sin este paso el texto se queda en Noto, como antes
                         log.exception("No se pudieron aplicar las fuentes del original.")
                     hechas_fuentes.write_text(json.dumps(sorted(ya_fuentes | {k})), encoding="utf-8")

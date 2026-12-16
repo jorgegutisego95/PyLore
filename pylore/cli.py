@@ -65,6 +65,7 @@ def cli(args: argparse.Namespace) -> int:
 
     system.configurar_cache_modelos()
     logs.configurar_registro(system.ruta_log(), consola=True, detallado=args.detallado)
+    logs.activar_volcado_fallos(system.ruta_log())
     log = logging.getLogger(__name__)
 
     ajustes = config.cargar_ajustes()

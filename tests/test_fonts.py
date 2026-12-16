@@ -251,6 +251,24 @@ def test_plan_usa_la_instalada_y_si_no_la_mas_parecida(tmp_path, monkeypatch):
     assert _plan(tmp_path, monkeypatch, {"times": times}, lang="ja").familia is None
 
 
+def test_una_fuente_del_equipo_que_no_se_puede_dibujar_no_tumba_el_plan(tmp_path, monkeypatch):
+    """En Windows hay fuentes que MuPDF abre pero no sabe escribir en un PDF («substitute font creation
+    is not implemented yet»): esa se descarta y las demás se siguen comparando (antes no había plan,
+    no salía la ventana de elegir fuente y el texto acababa con otra letra)."""
+    times, rota = _sola(tmp_path, "Times", "tiro"), _sola(tmp_path, "Rota", "helv")
+    mascara = fonts._mascara
+
+    def falla_con_la_rota(fuente, letras, tamano=32.0):
+        if fuente.name.startswith("Nimbus Sans"):
+            raise RuntimeError("code=6: substitute font creation is not implemented yet")
+        return mascara(fuente, letras, tamano)
+
+    monkeypatch.setattr(fonts, "_mascara", falla_con_la_rota)
+    e = _plan(tmp_path, monkeypatch, {"rota": rota, "times": times}, con_opciones=True)
+    assert e.origen == "parecida" and e.familia is times
+    assert [o[1] for o in e.opciones] == ["Times"]
+
+
 def test_de_plan_no_mezcla_fuentes(tmp_path):
     times = _sola(tmp_path, "Times", "tiro")
     plan = {"marcellus": times, "myriad": None}
@@ -306,6 +324,28 @@ def test_al_crecer_no_pisa_el_parrafo_siguiente(tmp_path, monkeypatch):
     segundo = [ln for ln in lineas if ln["bbox"][1] >= 94]
     assert primero and segundo
     assert max(ln["bbox"][3] for ln in primero) <= min(ln["bbox"][1] for ln in segundo) + 1
+
+
+def test_al_crecer_no_pisa_lo_que_se_compone_despues(tmp_path, monkeypatch):
+    """Pág. 4 de Ruins: debajo del párrafo está el hueco de un párrafo con icono (o de una tabla), que se
+    escribe después. Al reescribir el de arriba ese hueco parecía libre, crecía encima y se pisaban."""
+    original_ruta, mono_ruta = tmp_path / "o.pdf", tmp_path / "m.pdf"
+    ingles = "The tier specifies the maximum number of Action cards you can play in a Combat turn."
+    espanol = ("El nivel indica el número máximo de cartas de Acción que puedes jugar en un turno de Combate, "
+               "contando también las cartas mejoradas por el jugador. ") * 2
+    caja = pymupdf.Rect(40, 50, 360, 92)
+    for ruta, texto, fuente, tamano in ((original_ruta, ingles, "tiro", 10), (mono_ruta, espanol, "helv", 7)):
+        doc = pymupdf.open()
+        assert doc.new_page(width=400, height=400).insert_textbox(caja, texto, fontname=fuente, fontsize=tamano) >= 0
+        doc.save(ruta)
+    familia = _familia(tmp_path, "Times")
+    monkeypatch.setattr(layout, "_es_babeldoc", lambda fuente: fuente.startswith(("Helvetica", "Noto")))
+    monkeypatch.setattr(fonts, "indice_sistema", lambda *a: {"times": familia})
+    reservada = pymupdf.Rect(40, 96, 360, 138)
+    fonts.respetar(mono_ruta, original_ruta, [1], tmp_path / "f", reservadas={1: [tuple(reservada)]})
+    lineas = [ln for b in pymupdf.open(mono_ruta)[0].get_text("dict")["blocks"] for ln in b["lines"]
+              if "".join(s["text"] for s in ln["spans"]).strip()]
+    assert lineas and max(ln["bbox"][3] for ln in lineas) <= reservada.y0 + 1
 
 
 def _etiqueta(tmp_path, monkeypatch, espanol: str):

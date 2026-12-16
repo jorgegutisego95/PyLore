@@ -276,6 +276,14 @@ def _traductor(respuestas, **kw):
     return TraductorRolLLM(ClienteFalso(respuestas), "SISTEMA", "en", ignore_cache=True, **kw)
 
 
+def test_deshace_las_ligaduras_que_copia_el_modelo():
+    """El PDF trae «Modiﬁer» con la ligadura «ﬁ» (un solo carácter) y el modelo la copia en
+    «Modiﬁcador»: la letra del original recortada no la tiene y salía «Modi cador»."""
+    t = _traductor(["Cartas de Modiﬁcador: aumenta la diﬁcultad", '[{"id": 0, "output": "Aﬄicción ﬂuida"}]'])
+    assert t.do_llm_translate("prompt") == "Cartas de Modificador: aumenta la dificultad"
+    assert t.traducir_aparte("prompt") == '[{"id": 0, "output": "Afflicción fluida"}]'
+
+
 def test_sonda_llm_de_babeldoc():
     assert _traductor([]).do_llm_translate(None) is None
 

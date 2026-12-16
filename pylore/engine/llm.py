@@ -77,6 +77,16 @@ def sin_control(texto: str) -> str:
     return _RE_CONTROL.sub("", texto) if texto else texto
 
 
+# Ligaduras tipográficas («ﬁ» de «Modiﬁer» es un solo carácter): el modelo las copia al traducir y la
+# letra del original recortada no las suele tener («Modi cador»). Se escriben como letras sueltas.
+_LIGADURAS = str.maketrans({"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl",
+                            "\ufb05": "st", "\ufb06": "st"})
+
+
+def sin_ligaduras(texto: str) -> str:
+    return texto.translate(_LIGADURAS) if texto else texto
+
+
 _RE_MAYUSCULAS = re.compile(r"\b[A-ZÁÉÍÓÚÑÀÈÇÄÖÜ]{4,}\b")  # «LANGUAGES OF NEHWON»: un título, no un nombre
 _RE_CABECERA = re.compile(r"^[A-ZÁÉÍÓÚ][a-záéíóúñ]{2,}\.?\s+[\dIVXLC]")  # «Page 8», «Table 4-3», «Chapter IV»
 
@@ -783,7 +793,7 @@ class TraductorRolLLM(BaseTranslator):
             self.token_count.inc(r.tokens_entrada + r.tokens_salida + r.tokens_razonamiento)
             if r.tokens_cache:
                 self.cache_hit_prompt_token_count.inc(r.tokens_cache)
-            return r.texto
+            return sin_ligaduras(r.texto)
 
     def traducir_aparte(self, prompt: str) -> str:
         """Petición propia de PyLore (no de BabelDOC), con las mismas reglas, ritmo, reintentos,
