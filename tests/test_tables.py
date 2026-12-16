@@ -569,3 +569,132 @@ def test_icono_compartido_con_un_parrafo_se_compone_en_los_dos(tmp_path):
     parrafos = iconos.preparar(copia, original, tmp_path / "i.pdf", [1], tmp_path / "icons",
                                zonas_sin_rescate({}, tablas))
     assert len(parrafos) == 1 and "success ( ⟦1⟧ )" in parrafos[0].original
+
+
+def test_lista_con_su_titulo_encima_se_reconoce_sin_el_titulo(tmp_path):
+    """Pág. 2 de Ruins: «70 Tokens (see page 21…):» y debajo, con otro interlineado, «3 x Stun / 6 x Target
+    / …». El título rompía la lista y BabelDOC lo juntaba todo en un párrafo. La lista se reconoce y el
+    título se queda para BabelDOC."""
+    ruta = tmp_path / "fichas.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=420, height=300)
+    p.insert_text((60, 60), "70 Tokens (see page 21 for which is which):", fontname="helv", fontsize=8)
+    for i, t in enumerate(["3 x Stun", "6 x Target (for Co-op)", "6 x Vulnerability", "15 x Wound"]):
+        p.insert_text((60, 76 + i * 10.7), t, fontname="helv", fontsize=8)
+    doc.save(ruta)
+    ts = tm.preparar(ruta, tmp_path / "p.pdf", [1])
+    assert [c.original for t in ts for c in t.celdas] == ["3 x Stun", "6 x Target (for Co-op)", "6 x Vulnerability", "15 x Wound"]
+    with pymupdf.open(tmp_path / "p.pdf") as d:
+        assert "70 Tokens" in d[0].get_text()
+
+
+def _pies_de_ilustracion(ruta):
+    """Págs. 2 y 27 de Ruins: dos ilustraciones (una imagen y un dibujo, como un QR) con su pie centrado
+    debajo, los dos pies en la misma línea. Devuelve el centro de cada pie."""
+    doc = pymupdf.open()
+    p = doc.new_page(width=420, height=300)
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 20, 20), False)
+    pix.set_rect(pix.irect, (90, 90, 90))
+    p.insert_image(pymupdf.Rect(30, 40, 170, 150), pixmap=pix)
+    p.draw_rect(pymupdf.Rect(220, 40, 360, 150), color=(0, 0, 0), fill=(0, 0, 0))
+    centros = []
+    for x0, x1, texto in ((30, 170, "1 Map Board (double sided)"), (220, 360, "3 Player Boards (1 Solo and 2 Co-op)")):
+        ancho = pymupdf.get_text_length(texto, "helv", 8)
+        p.insert_text(((x0 + x1 - ancho) / 2, 165), texto, fontname="helv", fontsize=8)
+        centros.append((x0 + x1) / 2)
+    p.insert_textbox(pymupdf.Rect(30, 200, 390, 280), "Some running text in the body of the page, long enough to be the "
+                     "body size of the page and to set the median size of its letters. " * 2, fontname="helv", fontsize=8)
+    doc.save(ruta)
+    return centros
+
+
+def test_pies_de_ilustracion_en_la_misma_linea_se_traducen_por_separado(tmp_path):
+    """BabelDOC juntaba «1 Map Board (double sided)» y «3 Player Boards…» en un párrafo que cruzaba las
+    dos ilustraciones. Cada pie se traduce aparte y se escribe centrado bajo la suya."""
+    ruta = tmp_path / "pies.pdf"
+    centros = _pies_de_ilustracion(ruta)
+    destino = tmp_path / "p.pdf"
+    ts = tm.preparar(ruta, destino, [1])
+    pies = [c for t in ts for c in t.celdas]
+    assert [c.original for c in pies] == ["1 Map Board (double sided)", "3 Player Boards (1 Solo and 2 Co-op)"]
+    with pymupdf.open(destino) as d:
+        assert "Map Board" not in d[0].get_text() and "running text" in d[0].get_text()
+    traducciones = {f"{ts[0].clave}-f0-c0": "1 tablero de mapa (de doble cara)",
+                    f"{ts[0].clave}-f0-c1": "3 tableros de jugador (1 en solitario y 2 cooperativos)"}
+    assert tm.restaurar(destino, {0: ts}, traducciones) == 1
+    with pymupdf.open(destino) as d:
+        lineas = [ln for b in d[0].get_text("dict")["blocks"] for ln in b.get("lines", [])
+                  if "tablero" in "".join(s["text"] for s in ln["spans"])]
+    assert len(lineas) == 2
+    for ln, centro in zip(sorted(lineas, key=lambda ln: ln["bbox"][0]), centros, strict=True):
+        assert abs((ln["bbox"][0] + ln["bbox"][2]) / 2 - centro) < 3  # centrado bajo su ilustración
+    assert sorted(lineas, key=lambda ln: ln["bbox"][0])[0]["bbox"][2] < 220  # sin invadir la de al lado
+
+
+def test_el_pie_no_se_sale_del_recuadro_que_lo_contiene(tmp_path):
+    """Pág. 27 de Ruins: los pies de los QR están dentro de un recuadro blanco que acaba justo debajo. La
+    traducción, más larga, bajaba a una segunda línea fuera del recuadro: se queda dentro, más pequeña."""
+    ruta = tmp_path / "qr.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=420, height=300)
+    p.draw_rect(pymupdf.Rect(10, 30, 410, 182), color=None, fill=(1, 1, 1))  # el recuadro blanco
+    for x0, texto in ((20, "Watch How to Play Video"), (150, "Play the Online Scenario"), (280, "Read Player Guide")):
+        p.draw_rect(pymupdf.Rect(x0, 40, x0 + 120, 160), color=(0, 0, 0), fill=(0, 0, 0))  # el QR
+        ancho = pymupdf.get_text_length(texto, "hebo", 9)
+        p.insert_text((x0 + 60 - ancho / 2, 175), texto, fontname="hebo", fontsize=9)
+    doc.save(ruta)
+    destino = tmp_path / "p.pdf"
+    ts = tm.preparar(ruta, destino, [1])
+    assert [c.original for t in ts for c in t.celdas] == ["<b>Watch How to Play Video</b>", "<b>Play the Online Scenario</b>",
+                                                          "<b>Read Player Guide</b>"]
+    assert all(c.caja[3] <= 182 for t in ts for c in t.celdas)
+    largo = {f"{ts[0].clave}-f0-c{i}": t for i, t in enumerate(["Ver el vídeo de cómo se juega", "Jugar el escenario en línea",
+                                                                  "Leer la guía del jugador"])}
+    tm.restaurar(destino, {0: ts}, largo)
+    with pymupdf.open(destino) as d:
+        palabras = [w for w in d[0].get_text("words") if w[1] > 160]
+    assert palabras and max(w[3] for w in palabras) <= 180
+
+
+def test_indice_con_intervalos_de_paginas(tmp_path):
+    """Pág. 3 de Ruins: entradas con intervalo («Setup ….. 18-19»). No se reconocían como índice y BabelDOC
+    juntaba de «Solo Play» a «Boss Encounter Example» en un párrafo sin puntos guía."""
+    ruta = tmp_path / "indice.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=320, height=300)
+    entradas = [("Intro", "17"), ("Setup", "18-19"), ("Areas of Play", "20-21"), ("Boss Encounter Example", "41-43")]
+    for i, (titulo, n) in enumerate(entradas):
+        texto = titulo + "...."
+        while pymupdf.get_text_length(texto + "." + f" {n}", fontname="helv", fontsize=8) < 250:
+            texto += "."
+        fin = 286 - pymupdf.get_text_length(f"{texto} {n}", fontname="helv", fontsize=8)
+        p.insert_text((fin, 40 + i * 16), f"{texto} {n}", fontname="helv", fontsize=8)
+    doc.save(ruta)
+    ts = tm.preparar(ruta, tmp_path / "p.pdf", [1])
+    assert [(c.original, c.numero) for t in ts for c in sorted(t.celdas, key=lambda c: c.fila)] == entradas
+
+
+def test_los_apartados_sin_numero_entre_entradas_son_parte_del_indice(tmp_path):
+    """Pág. 3 de Ruins: «Solo Play» (sin número) agrupa las entradas de debajo. Fuera del índice, BabelDOC
+    lo escribía con otra letra, diminuto y partido en dos líneas encima de la entrada siguiente."""
+    ruta = tmp_path / "indice.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=320, height=300)
+    filas = [("Combat", "15", 30), ("Game Modes", "16", 30), ("Solo Play", "", 30), ("Intro", "17", 44), ("Setup", "18-19", 44),
+             ("Co-op Play", "", 30), ("Intro", "26-27", 44)]
+    for i, (titulo, n, x) in enumerate(filas):
+        if not n:
+            p.insert_text((x, 40 + i * 16), titulo, fontname="hebo", fontsize=10)
+            continue
+        texto = titulo + "...."
+        while pymupdf.get_text_length(texto + "." + f" {n}", fontname="helv", fontsize=8) < 286 - x:
+            texto += "."
+        fin = 286 - pymupdf.get_text_length(f"{texto} {n}", fontname="helv", fontsize=8)
+        p.insert_text((fin, 40 + i * 16), f"{texto} {n}", fontname="helv", fontsize=8)
+    doc.save(ruta)
+    ts = tm.preparar(ruta, tmp_path / "p.pdf", [1])
+    assert [(c.original, c.numero) for t in ts for c in sorted(t.celdas, key=lambda c: c.fila)] == [
+        ("Combat", "15"), ("Game Modes", "16"), ("<b>Solo Play</b>", ""), ("Intro", "17"), ("Setup", "18-19"),
+        ("<b>Co-op Play</b>", ""), ("Intro", "26-27")]
+    with pymupdf.open(tmp_path / "p.pdf") as d:
+        assert "Solo Play" not in d[0].get_text()

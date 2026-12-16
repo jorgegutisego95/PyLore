@@ -50,6 +50,7 @@ class Celda:
     fuente: str = ""  # fuente del original («BookAntiqua»): se escribe con ella o con la más parecida
     guia: str = "."  # puntos guía del índice: «.» seguidos o «. » espaciados, como en el original
     iconos: list[iconos.Icono] = field(default_factory=list)  # iconos dentro de la frase (marcas ⟦n⟧ en `original`)
+    alineacion: str = "left"  # «center» en el pie de una ilustración: la traducción va centrada bajo ella
 
 
 @dataclass
@@ -375,7 +376,8 @@ def detectar_sin_filetes(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> 
 
 
 # Entrada de índice: «Chapter One: An Overview of Nehwon.......... 3».
-_RE_INDICE = re.compile(r"^(.*?[^.\s])\s*(?:\.\s*){4,}(\d{1,4})\s*$")
+# Entrada de índice: título, puntos guía y el número de página o un intervalo («… 17», «… 18-19»).
+_RE_INDICE = re.compile(r"^(.*?[^.\s])\s*(?:\.\s*){4,}(\d{1,4}(?:\s*[-\u2013]\s*\d{1,4})?)\s*$")
 
 
 def _recortar(f: dict, largo: int) -> dict:
@@ -413,10 +415,21 @@ def detectar_indice(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[
         g.sort(key=lambda f: f["bbox"][1])
         alto = statistics.median(f["bbox"][3] - f["bbox"][1] for f in g)
         derecha = max(f["bbox"][2] for f in g)
+        # Los apartados sin número entre las entradas («Solo Play», «Component Overview») son del índice:
+        # sueltos, BabelDOC los escribía con otra letra, diminutos y encima de la entrada siguiente.
+        izquierda = min(f["bbox"][0] for f in g)
+        apartados = [f for f in frs if not any(f is e for e in g) and not _RE_INDICE.match(_texto(f))
+                     and g[0]["bbox"][1] < (f["bbox"][1] + f["bbox"][3]) / 2 < g[-1]["bbox"][3]
+                     and f["bbox"][0] >= izquierda - TOLERANCIA and f["bbox"][2] <= derecha and len(_texto(f)) <= 60
+                     and not any(e["bbox"][1] < f["bbox"][3] - 1 and e["bbox"][3] > f["bbox"][1] + 1 for e in g)]
+        g = sorted(g + apartados, key=lambda f: f["bbox"][1])
         limites = [f["bbox"][1] - 1 for f in g] + [g[-1]["bbox"][3] + alto * 0.5]
         celdas, numeros, guias = {}, {}, {}
         for i, f in enumerate(g):
             m = _RE_INDICE.match(_texto(f))
+            if m is None:  # un apartado: solo su título
+                celdas[(i, 0)] = [f]
+                continue
             titulo = m.group(1)
             celdas[(i, 0)] = [_recortar(f, len(_texto(f)) - len(_texto(f).lstrip()) + len(titulo))]
             numeros[i] = m.group(2)
@@ -519,6 +532,12 @@ def detectar_listas(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[
             if ln is not None and (not racha or seguida):
                 racha.append(ln)
                 continue
+            if (ln is not None and len(racha) == 2 and not titulo_y_texto and ln["bbox"][1] - racha[-1]["bbox"][3] <= alto * 1.2
+                    and not _elemento_de_leyenda(racha, insignias)):
+                # Otro interlineado entre la primera y la segunda: la primera es un título («70 Tokens (see
+                # page 21…):») y la lista empieza en la segunda. El título se queda para BabelDOC.
+                racha = [racha[-1], ln]
+                continue
             cortas = [r for r in racha if r["bbox"][2] < borde - ancho * 0.25]
             # Un párrafo de líneas cortas (columna estrecha, texto sin justificar) no es una lista: sus
             # líneas siguen la frase de la anterior y muchas empiezan en minúscula.
@@ -550,8 +569,9 @@ def detectar_rotulos(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list
             tamanos += [sp["size"] for sp in ln["spans"] if sp["text"].strip()] * len(_texto(ln))
         if len(lns) == 1 and not any(pymupdf.Rect(lns[0]["bbox"]).intersects(o) for o in ocupadas):
             sueltas.append(lns[0])
+    lineas = [ln for b in bloques for ln in b.get("lines", []) if _texto(ln)]
     if len(sueltas) < 2 or not tamanos:
-        return []
+        return _pies_de_ilustracion(pagina, lineas, ocupadas)
     cuerpo = statistics.median(tamanos)
     # Con palabras (no números de un mapa ni llamadas) y más grandes que el texto corrido.
     titulos = [ln for ln in sueltas if len(_texto(ln).split()) <= 4 and sum(c.isalpha() for c in _texto(ln)) >= 3
@@ -576,6 +596,89 @@ def detectar_rotulos(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list
         borde = fila[-1]["bbox"][2] + tamano * 2  # el último puede alargarse un poco por su cinta
         salida.append({"caja": (fila[0]["bbox"][0], y0, borde, y1), "limites": [y0, y1], "columnas": [x["bbox"][0] for x in fila],
                        "borde_derecho": borde, "celdas": {(0, i): [x] for i, x in enumerate(fila)}, "lineas": fila})
+    return salida + _pies_de_ilustracion(pagina, lineas, ocupadas + [pymupdf.Rect(h["caja"]) for h in salida])
+
+
+def _figuras(pagina: pymupdf.Page) -> list[pymupdf.Rect]:
+    """Ilustraciones de la página (imágenes y dibujos), sin los fondos que la cubren casi entera."""
+    ancho = pagina.rect.width * 0.6
+    cajas = [pymupdf.Rect(i["bbox"]) for i in pagina.get_image_info()] + [d["rect"] for d in pagina.get_drawings()]
+    return [r for r in cajas if 20 <= r.width <= ancho and r.height >= 20]
+
+
+def _ilustracion_encima(ln: dict, figuras: list[pymupdf.Rect]) -> pymupdf.Rect | None:
+    """La ilustración justo encima de una línea y centrada con ella, si la línea es su pie."""
+    caja = pymupdf.Rect(ln["bbox"])
+    centro = (caja.x0 + caja.x1) / 2
+    candidatas = [f for f in figuras if caja.y0 - caja.height * 3 <= f.y1 <= caja.y0 + 2 and f.x0 < centro < f.x1
+                  and abs((f.x0 + f.x1) / 2 - centro) <= max(caja.height, f.width * 0.15)]
+    return max(candidatas, key=lambda f: f.y1, default=None)
+
+
+def _pies_de_ilustracion(pagina: pymupdf.Page, lineas: list[dict], ocupadas: list[pymupdf.Rect]) -> list[dict]:
+    """Pies de ilustraciones puestas una al lado de la otra («1 Map Board (double sided)» bajo un tablero y
+    «3 Player Boards…» bajo el siguiente; «Watch How to Play Video» bajo un QR…). BabelDOC junta los pies de
+    la misma línea en un párrafo que cruza las ilustraciones: cada uno se traduce aparte y se escribe
+    centrado bajo la suya, con el ancho de la ilustración (sin llegar al pie de al lado)."""
+    figuras = _figuras(pagina)
+    pies = []
+    for ln in lineas:
+        texto = _texto(ln)
+        caja = pymupdf.Rect(ln["bbox"])
+        # Un pie de una sola línea: sin otra línea de texto pegada encima o debajo (eso es un párrafo).
+        pegada = any(o is not ln and o["bbox"][0] < caja.x1 and o["bbox"][2] > caja.x0
+                     and (abs(o["bbox"][1] - caja.y1) < caja.height * 0.6 or abs(caja.y0 - o["bbox"][3]) < caja.height * 0.6)
+                     for o in lineas)
+        if (sum(c.isalpha() for c in texto) >= 3 and abs(ln["dir"][1]) <= 0.01 and not pegada
+                and not any(caja.intersects(o) for o in ocupadas)):
+            figura = _ilustracion_encima(ln, figuras)
+            if figura is not None:
+                pies.append((ln, figura))
+    salida = []
+    usados: set[int] = set()
+    recuadros: list[pymupdf.Rect] | None = None
+    for ln, figura in sorted(pies, key=lambda x: x[0]["bbox"][0]):
+        if id(ln) in usados:
+            continue
+        tamano = layout.tamano_dominante(ln["spans"])
+        fila = [(ln, figura)]
+        for otra, f in sorted(pies, key=lambda x: x[0]["bbox"][0]):
+            previa = fila[-1][0]
+            if (id(otra) not in usados and otra is not previa and otra["bbox"][0] >= previa["bbox"][2] + tamano
+                    and abs(otra["bbox"][3] - previa["bbox"][3]) < 1.5 and abs(layout.tamano_dominante(otra["spans"]) - tamano) < 0.6
+                    and f != fila[-1][1]):
+                fila.append((otra, f))
+        if len(fila) < 2:
+            continue
+        usados.update(id(x) for x, _f in fila)
+        lineas = [x for x, _f in fila]
+        propias = {id(x) for x in lineas}
+        otras = [pymupdf.Rect(o["bbox"]) for o in layout.lineas(pagina) if id(o) not in propias and _texto(o)]
+        if recuadros is None:
+            recuadros = [d["rect"] for d in pagina.get_drawings() if d["rect"].height < pagina.rect.height * 0.6]
+        cajas = {}
+        for i, (x, f) in enumerate(fila):
+            caja = pymupdf.Rect(x["bbox"])
+            centro = (caja.x0 + caja.x1) / 2
+            izquierda = (lineas[i - 1]["bbox"][2] + caja.x0) / 2 if i else 0.0
+            derecha = (caja.x1 + lineas[i + 1]["bbox"][0]) / 2 if i + 1 < len(lineas) else pagina.rect.width
+            mitad = min(max(f.width / 2, caja.width / 2 + 2), centro - izquierda, derecha - centro)
+            # Puede bajar una línea más (la traducción suele ser más larga) si debajo no hay otro texto.
+            abajo = caja.y1 + caja.height * 1.3
+            for o in otras:
+                if o.y0 >= caja.y1 - 1 and o.x0 < centro + mitad and o.x1 > centro - mitad:
+                    abajo = min(abajo, o.y0 - 1)
+            # Ni del recuadro que lo contiene (el panel blanco de los QR, el marco de un esquema).
+            for r in recuadros:
+                if r.contains(caja):
+                    abajo = min(abajo, r.y1 - max(2.5, caja.height * 0.25))  # sin tocar el trazo del marco
+            cajas[(0, i)] = (centro - mitad, caja.y0 - 1, centro + mitad, max(abajo, caja.y1 + 1))
+        y0 = min(c[1] for c in cajas.values())
+        y1 = max(c[3] for c in cajas.values())
+        salida.append({"caja": (cajas[(0, 0)][0], y0, cajas[(0, len(fila) - 1)][2], y1), "limites": [y0, y1],
+                       "columnas": [c[0] for c in cajas.values()], "borde_derecho": cajas[(0, len(fila) - 1)][2],
+                       "celdas": {(0, i): [x] for i, x in enumerate(lineas)}, "lineas": lineas, "cajas": cajas,
+                       "alineacion": "center"})
     return salida
 
 
@@ -764,8 +867,9 @@ def tablas_de_pagina(pagina: pymupdf.Page, n: int, con_iconos: bool = False) -> 
                 spans = [sp for ln in grupo for sp in ln["spans"]]
                 marcado, iconos_celda = (grupo, []) if h.get("numeros") else _con_marcas(grupo, huecos, n)
                 x0 = h.get("sangrias", {}).get(fila, cols[col])
+                caja = h["cajas"][(fila, col)] if "cajas" in h else (x0, arriba, der, max(abajo, arriba + 4))
                 t.celdas.append(Celda(
-                    fila=fila, columna=col, caja=(x0, arriba, der, max(abajo, arriba + 4)),
+                    fila=fila, columna=col, caja=caja, alineacion=h.get("alineacion", "left"),
                     numero=h.get("numeros", {}).get(fila, ""), guia=h.get("guias", {}).get(fila, "."),
                     fuente=_fuente_dominante(spans),
                     original=layout.a_html(marcado), tamano=round(layout.tamano_dominante(spans), 1),
@@ -948,7 +1052,7 @@ def _cabe_celda(c: Celda, texto: str, tamano: float, letra: _Letra, carpeta_icon
         ancho = c.caja[2] - c.caja[0]
         return _ancho_texto(f"{texto} ... {c.numero}", tamano, letra) <= ancho
     cuerpo = _con_iconos(c, texto, tamano, carpeta_iconos)[0]
-    return layout.cabe(layout.html_parrafo(cuerpo, tamano, c.color, letra.css, alineacion="left"), [pymupdf.Rect(c.caja)],
+    return layout.cabe(layout.html_parrafo(cuerpo, tamano, c.color, letra.css, alineacion=c.alineacion), [pymupdf.Rect(c.caja)],
                        _carpetas(c, letra, carpeta_iconos))
 
 
@@ -1023,7 +1127,7 @@ def restaurar(pdf_traducido: Path, tablas_por_indice: dict[int, list[Tabla]], tr
                         tamano = round(c.tamano * escala, 2)
                         cuerpo, perdidos = _con_iconos(c, texto, tamano, carpeta_iconos)
                         layout.dibujar_texto(pagina, layout.html_parrafo(_contenido(c, cuerpo, tamano, letra), tamano, c.color, letra.css,
-                                                                         alineacion="left"), [pymupdf.Rect(c.caja)],
+                                                                         alineacion=c.alineacion), [pymupdf.Rect(c.caja)],
                                              _carpetas(c, letra, carpeta_iconos))
                         for i in perdidos:  # sin su marca: en su sitio, como estaba
                             pagina.insert_image(pymupdf.Rect(i.caja), filename=str(carpeta_iconos / i.archivo), overlay=True)
