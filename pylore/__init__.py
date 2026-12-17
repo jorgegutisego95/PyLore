@@ -1,6 +1,6 @@
 """PyLore: traductor de manuales de juegos de rol en PDF a cualquier idioma."""
 
-__version__ = "0.6.3"
+__version__ = "0.7.0"
 NOMBRE_APP = "PyLore"
 DESCRIPCION_APP = "Traductor de manuales de rol a cualquier idioma"
 ID_APP = "pylore"

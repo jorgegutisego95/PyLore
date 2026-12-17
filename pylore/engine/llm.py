@@ -610,6 +610,9 @@ class TraductorRolLLM(BaseTranslator):
         cliente = self.clientes[0]
         self.model = cliente.modelo
         self.prompt_sistema = prompt_sistema
+        # (original, traducción) del glosario. BabelDOC lleva el suyo en sus lotes; esto es para las
+        # peticiones propias de PyLore.
+        self.terminos: list[tuple[str, str]] = []
         self.limitador = LimitadorRPM(rpm)
         self.freno = Freno(concurrencia, self.PACIENCIA_SATURACION)
         self.parar = parar or threading.Event()
@@ -822,7 +825,15 @@ class TraductorRolLLM(BaseTranslator):
     def traducir_aparte(self, prompt: str) -> str:
         """Petición propia de PyLore (no de BabelDOC), con las mismas reglas, ritmo, reintentos,
         respaldo y contador de consumo. Responde en JSON."""
-        return self._llamar(prompt, sistema=self.prompt_sistema, formato_json=True, avisar=True)
+        return self._llamar(prompt, sistema=self.prompt_sistema + self._glosario_para(prompt), formato_json=True, avisar=True)
+
+    def _glosario_para(self, prompt: str) -> str:
+        """Los términos del glosario que salen en la petición (también en plural), para añadir a las reglas."""
+        presentes = [f"- {original} => {traduccion}" for original, traduccion in self.terminos
+                     if re.search(rf"(?<!\w){re.escape(original)}(?:e?s)?(?!\w)", prompt, re.IGNORECASE)]
+        if not presentes:
+            return ""
+        return "\n\nGlossary: always use these translations, adapting number and gender as needed:\n" + "\n".join(presentes)
 
     def do_llm_translate(self, text, rate_limit_params: dict | None = None):
         if text is None:  # sonda de BabelDOC: «sí, soy un traductor LLM»

@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pymupdf
+import pytest
 
 from pylore.engine import scanned
 from pylore.engine.scanned import Linea, PaginaEscaneada, Parrafo
@@ -223,15 +224,15 @@ def test_un_rotulo_leido_a_medias_se_reconoce():
     medio = Linea((20.0, 68.0, 20.0 + ancho, 110.0), "HOW TO")
     entero = Linea((20.0, 68.0, 20.0 + pymupdf.get_text_length("HOW TO PLAY", fontsize=40), 110.0), "HOW TO PLAY")
     resto = Linea((medio.caja[2], 68.0, entero.caja[2], 110.0), "PLAY")
-    assert scanned.cortada(imagen, medio)
-    assert not scanned.cortada(imagen, entero)
-    assert not scanned.cortada(imagen, medio, [resto])  # la otra mitad sí se ha leído
+    assert scanned.extension(imagen, medio)[1] > entero.caja[2] - 20  # las letras llegan hasta el final de «PLAY»
+    assert scanned.extension(imagen, entero) == (entero.caja[0], entero.caja[2])
+    assert scanned.extension(imagen, medio, [resto]) == (medio.caja[0], medio.caja[2])  # la otra mitad sí se ha leído
 
 
 def test_el_borde_de_una_barra_no_es_una_letra_cortada():
     ancho = pymupdf.get_text_length("WHITE STAR", fontsize=40)
     imagen = _con_texto(((60, 100), "WHITE STAR"), barra=pymupdf.Rect(50, 60, 70 + ancho, 118))
-    assert not scanned.cortada(imagen, Linea((60.0, 68.0, 60.0 + ancho, 110.0), "WHITE STAR"))
+    assert scanned.extension(imagen, Linea((60.0, 68.0, 60.0 + ancho, 110.0), "WHITE STAR")) == (60.0, 60.0 + ancho)
 
 
 def test_las_referencias_de_pagina_se_quedan_como_estan():
@@ -354,3 +355,157 @@ def test_la_traduccion_no_pasa_bajo_un_codigo_junto_al_ultimo_renglon():
         with scanned.rehacer_pagina(pagina, [par], ["Texto con un código junto al último renglón, más largo. " * 4]) as nuevo:
             palabras = nuevo[0].get_text("words")
     assert not [p for p in palabras if p[3] > 86 and p[2] > 230]
+
+
+def test_un_rotulo_a_medias_se_sustituye_por_el_entero_si_se_consigue_leer():
+    imagen = _con_texto(((20, 100), "HOW TO PLAY"))
+    ancho = pymupdf.get_text_length("HOW TO", fontsize=40)
+    cuerpo = [Linea((20.0, 150.0 + 14 * i, 200.0, 162.0 + 14 * i), "body text line") for i in range(3)]
+    pedidas = []
+
+    def releer(caja, trozos):
+        pedidas.append((caja, trozos))
+        return "HOW TO PLAY"
+
+    lineas = scanned._sin_rotulos_cortados(imagen, [Linea((20.0, 68.0, 20.0 + ancho, 110.0), "HOW TO"), *cuerpo], releer)
+    assert [ln.texto for ln in lineas] == ["body text line"] * 3 + ["HOW TO PLAY"]
+    assert pedidas[0][1] == ["HOW TO"] and pedidas[0][0][2] > 20 + ancho + 80  # el recorte llega hasta «PLAY»
+
+
+@pytest.mark.parametrize(("leido", "puntuacion", "esperado"), [
+    ("HOW TO PLAY", 0.99, "HOW TO PLAY"),
+    ("HOW TO PLAY", 0.5, None),  # reconocido con dudas
+    ("SOMETHING ELSE", 0.99, None),  # no contiene lo que ya se había leído
+    ("HOW TO", 0.99, "HOW TO"),  # lo confirma: no estaba cortado
+    ("HOW TO", 0.92, None),  # ni añade nada ni lo confirma con claridad
+])
+def test_la_relectura_de_un_rotulo_solo_vale_si_completa_lo_leido(leido, puntuacion, esperado):
+    class Resultado:
+        boxes = [[(0, 0), (100, 0), (100, 40), (0, 40)]]
+        txts = [leido]
+        scores = [puntuacion]
+
+    with pymupdf.open() as doc:
+        assert scanned.releer_rotulo(doc.new_page(), lambda _png, **_: Resultado(), (20, 20, 200, 60), ["HOW TO"]) == esperado
+
+
+def test_una_pagina_de_componentes_o_iconos_tiene_texto_que_traducir():
+    etiquetas = ["CREDITS", "Page 13", "PILOT", "OUTPOST", "Pages 12", "BASE", "Page 14", "MINING", "HUBS", "NEDS"] * 3
+    frases = ["Use this page to look up information quickly and find each icon"] * 10
+    assert scanned.es_pagina_de_texto(_lineas(etiquetas + frases))
+
+
+def test_un_aviso_a_toda_pagina_se_traduce_y_una_portada_no():
+    assert scanned.es_pagina_de_texto(_lineas(["STOP! DON'T READ", "ANY FURTHER", "UNTIL INSTRUCTED", "TO DO SO!", "24"]))
+    assert not scanned.es_pagina_de_texto(_lineas(["AR", "175", "LEGAOY", "COGITO", "ERGO MEEPLE"]))
+    assert not scanned.es_pagina_de_texto(_lineas(["CRYPT OF THE", "DEVIL LICH", "GOODMAN GAMES",
+                                                   "A VICIOUS DCC RPG DUNGEON CRAWL!"]))
+
+
+def test_de_un_titulo_que_no_se_lee_entero_no_se_traduce_ninguna_pieza():
+    imagen = _con_texto(((20, 100), "BOX CONTENTS"))
+    ancho = pymupdf.get_text_length("BOX", fontsize=40)
+    inicio = 20 + pymupdf.get_text_length("BOX ", fontsize=40)
+    fin = 20 + pymupdf.get_text_length("BOX CONT", fontsize=40)
+    cuerpo = [Linea((20.0, 150.0 + 14 * i, 200.0, 162.0 + 14 * i), "body text line") for i in range(3)]
+    lineas = [Linea((20.0, 68.0, 20.0 + ancho, 110.0), "BOX"), Linea((inicio, 68.0, fin, 110.0), "CONT"), *cuerpo]
+    assert [ln.texto for ln in scanned._sin_rotulos_cortados(imagen, lineas, lambda _caja, _trozos: None)] == ["body text line"] * 3
+
+
+def test_las_flechas_de_un_icono_no_se_traducen_con_el_renglon():
+    lineas = [Linea((88.0, 40.0, 700.0, 54.0), "Whenever you move a worker you may switch the tokens"),
+              Linea((42.0, 54.0, 700.0, 71.0), "O→worker from a HUB to another HUB")]
+    [par] = scanned.parrafos(lineas)
+    assert par.texto.endswith("tokens worker from a HUB to another HUB")
+    assert par.lineas[1][0] == 88.0
+
+
+@pytest.mark.parametrize(("leido", "puntuacion", "esperado"), [
+    ("And would suffice", 0.98, "And would suffice"),
+    ("And would suffice", 0.7, "Andf d fce"),
+    ("Robert Frost", 0.99, "Andf d fce"),  # no se parece a lo que había
+])
+def test_un_renglon_dudoso_solo_cambia_si_la_nueva_lectura_es_clara_y_parecida(leido, puntuacion, esperado):
+    class Resultado:
+        boxes = [[(0, 0), (100, 0), (100, 40), (0, 40)]]
+        txts = [leido]
+        scores = [puntuacion]
+
+    with pymupdf.open() as doc:
+        assert scanned.releer_renglon(doc.new_page(), lambda _png, **_: Resultado(), (20, 20, 120, 40), "Andf d fce") == esperado
+
+
+def test_el_texto_no_crece_sobre_una_flecha():
+    with pymupdf.open() as doc:
+        pagina = doc.new_page(width=400, height=200)
+        pagina.draw_rect(pymupdf.Rect(150, 66, 162, 90), fill=(0, 0, 0))
+        limpia = scanned._imagen(pagina)
+    par = Parrafo((20.0, 40.0, 380.0, 64.0), "Two lines of text over an arrow", 12.0, [(20.0, 40.0, 380.0, 52.0)] * 2)
+    assert scanned.hueco_disponible(par, [par], pymupdf.Rect(0, 0, 400, 200), limpia).y1 <= 66
+
+
+def test_lo_que_el_ocr_saca_de_un_dibujo_no_se_traduce():
+    lineas = [Linea((40.0, 40.0, 300.0, 52.0), "A real line of text to translate"),
+              Linea((522.0, 100.0, 548.0, 160.0), "SOLAR SOLAR"),  # en vertical
+              Linea((40.0, 200.0, 200.0, 212.0), "¿vics ics ics ics ics"),
+              Linea((40.0, 300.0, 90.0, 312.0), "大HUB")]
+    assert [p.texto for p in scanned.parrafos(lineas)] == ["A real line of text to translate"]
+
+
+def test_un_manual_en_chino_conserva_sus_lineas():
+    lineas = [Linea((40.0, 40.0 + 40 * i, 300.0, 52.0 + 40 * i), "这是一行需要翻译的文字") for i in range(3)]
+    assert len(scanned.parrafos(lineas)) == 3
+    vertical = [Linea((500.0, 40.0, 514.0, 300.0), "这是一行竖排的文字")]
+    assert [p.texto for p in scanned.parrafos(vertical)] == ["这是一行竖排的文字"]
+
+
+def test_un_rotulo_que_resulta_estar_entero_se_queda_como_estaba():
+    imagen = _con_texto(((20, 100), "HOW TO PLAY"))
+    ancho = pymupdf.get_text_length("HOW TO", fontsize=40)
+    cuerpo = [Linea((20.0, 150.0 + 14 * i, 200.0, 162.0 + 14 * i), "body text line") for i in range(3)]
+    rotulo = Linea((20.0, 68.0, 20.0 + ancho, 110.0), "HOW TO")
+    lineas = scanned._sin_rotulos_cortados(imagen, [rotulo, *cuerpo], lambda _caja, _trozos: "HOW TO")
+    assert [(ln.texto, ln.caja) for ln in lineas] == [(ln.texto, ln.caja) for ln in [rotulo, *cuerpo]]
+
+
+def test_releer_un_renglon_no_deja_al_ocr_sin_deteccion():
+    """RapidOCR se queda con las opciones de la última llamada: la página siguiente saldría sin detectar."""
+    class Motor:
+        use_det = use_cls = True
+
+        def __call__(self, _png, **ajustes):
+            self.update_params(**ajustes)
+            return None
+
+        def update_params(self, **ajustes):
+            for nombre, valor in ajustes.items():
+                setattr(self, nombre, valor)
+
+    motor = Motor()
+    with pymupdf.open() as doc:
+        pagina = doc.new_page()
+        assert scanned.releer_renglon(pagina, motor, (20, 20, 120, 40), "Andf d fce") == "Andf d fce"
+        assert scanned.releer_rotulo(pagina, motor, (20, 20, 200, 60), ["HOW TO"]) is None
+    assert motor.use_det and motor.use_cls
+
+
+def test_una_referencia_de_pagina_no_se_relee_como_titulo():
+    def motor(_png, **_):
+        raise AssertionError("no hace falta leer nada")
+
+    with pymupdf.open() as doc:
+        assert scanned.releer_rotulo(doc.new_page(), motor, (20, 20, 200, 60), ["Pg 11", "Pg 16"]) is None
+
+
+@pytest.mark.parametrize(("leido", "trozos", "esperado"), [
+    ("ZONE 4", ["ZONE"], "ZONE 4"),  # algo añadido al final
+    ("ACTONS", ["CT", "TIONS"], "ACTONS"),  # las piezas unidas, con una letra perdida
+    ("QHENSLER", ["HENSLER"], None),  # un icono pegado delante no completa nada
+])
+def test_una_lectura_clara_con_poco_nuevo(leido, trozos, esperado):
+    class Resultado:
+        txts = [leido]
+        scores = [0.99]
+
+    with pymupdf.open() as doc:
+        assert scanned.releer_rotulo(doc.new_page(), lambda _png, **_: Resultado(), (20, 20, 200, 60), trozos) == esperado

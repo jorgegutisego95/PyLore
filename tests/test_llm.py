@@ -623,3 +623,13 @@ def test_una_peticion_propia_lenta_dice_que_esta_esperando_la_respuesta(monkeypa
     t = TraductorRolLLM(Lento(["ok"]), "S", "en", ignore_cache=True, al_esperar=avisos.append)
     t.traducir_aparte("x")
     assert avisos and "Esperando la respuesta" in avisos[0] and avisos[-1] == ""
+
+
+def test_las_peticiones_propias_llevan_los_terminos_del_glosario_que_aparecen():
+    t = _traductor(["[]", "[]"])
+    t.terminos = [("Megastructure", "Megaestructura"), ("Hub", "Centro")]
+    t.traducir_aparte('Translate: "Two megastructures" and "GitHub"')
+    t.traducir_aparte("Translate: nothing here")
+    (peticion, sistema, _), (_, sin_terminos, _) = t.clientes[0].llamadas
+    assert sistema.startswith("SISTEMA") and "- Megastructure => Megaestructura" in sistema and "Hub" not in sistema
+    assert peticion == 'Translate: "Two megastructures" and "GitHub"' and sin_terminos == "SISTEMA"

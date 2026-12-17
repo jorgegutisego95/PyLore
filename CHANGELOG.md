@@ -5,6 +5,8 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+## [0.7.0] — 2026-12-17
+
 ### Corregido
 - **La traducción parecía colgada** en los pasos que PyLore hace por su cuenta (páginas escaneadas, tablas,
   iconos, repaso…): la pantalla se quedaba en el último paso del motor. Ahora dice qué está haciendo, cuánto
@@ -18,7 +20,15 @@ antes como 2.x se retiran de GitHub.
   tocan, lo que la IA devuelve igual (nombres propios) conserva su imagen y el texto no se sale de su bocadillo o
   recuadro. El texto que rodeaba un icono o un dibujo lo sigue rodeando y la sigla «AI» leída como «Al»
   se traduce («IA»).
+- **PDF escaneados, más texto traducido:** los títulos dentro de una barra ya no se toman por leídos a medias
+  y los que de verdad lo están se vuelven a leer enteros; también se traducen las páginas de componentes o
+  iconos (mucha etiqueta suelta), los avisos a toda página y los renglones que el OCR había leído mal. Las
+  flechas de un icono no se mezclan con la frase y el texto no crece encima de un dibujo estrecho.
+- Lo que el OCR saca de un dibujo (rótulos en vertical, palabras repetidas, caracteres chinos sueltos) ya no
+  se reescribe encima de la imagen, y los titulares en mayúsculas se piden traducidos.
 - El PDF traducido de un escaneado pesaba mucho más que el original.
+- **El glosario no se aplicaba** a las tablas, los párrafos con iconos, las páginas escaneadas ni el repaso de
+  párrafos sin traducir: un mismo término podía salir de varias formas.
 
 ### Añadido
 - **Instalador para Windows** (`PyLore-x.y.z-Windows-x64-Setup.exe`): se instala para tu usuario sin pedir

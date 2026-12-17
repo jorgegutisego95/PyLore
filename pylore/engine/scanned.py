@@ -18,6 +18,8 @@ escaneadas, después de cada tramo:
 
 from __future__ import annotations
 
+import difflib
+import functools
 import io
 import itertools
 import json
@@ -38,6 +40,9 @@ ESCALA = 2.0  # ~144 ppp para el OCR y para la imagen limpia
 MIN_CARACTERES_TEXTO = 50  # con más texto real, la página no es escaneada
 MIN_LINEAS = 6
 MIN_PALABRAS_PROSA = 30
+MUCHAS_LINEAS_LARGAS = 10
+MIN_LINEAS_AVISO = 3
+MIN_PALABRAS_AVISO = 6
 PROPORCION_LINEAS_LARGAS = 0.5  # parte de las líneas con 3 palabras o más
 CONFIANZA_MINIMA = 0.6
 REDUCCION_MAXIMA = 0.6  # hasta aquí se reduce la letra sin más; si aún no cabe, se sigue hasta TAMANO_MINIMO
@@ -48,6 +53,12 @@ UMBRAL_ROTULO = 36  # lo mismo en un rótulo sobre un fondo con textura
 INCLINACION_MAXIMA = 8.0  # grados
 SANGRIA_DE_ICONO = 1.5  # en altos de línea: cuánto se mete un renglón que rodea un dibujo
 RENGLON_CORTO = 0.6  # de ancho: dos seguidos así dentro de un párrafo tienen un dibujo al lado
+PARED = 0.85  # de una columna: con tanto de otro color ya no es una letra, es un borde
+ESCALAS_ROTULO = (1.0, 2.0)  # a las que se vuelve a leer un rótulo cortado
+CONFIANZA_ROTULO = 0.9
+CONFIANZA_DUDOSA = 0.8  # por debajo, el renglón se vuelve a leer a solas
+CONFIANZA_CLARA = 0.95
+TRAZO_MINIMO = 5.0  # en puntos: un dibujo que el texto no debe pisar al crecer
 ROTULO_DESDE = 1.6  # veces el alto típico: un rótulo así leído a medias no se toca
 NEGRITA_DESDE = 1.2  # grosor del trazo respecto al típico de la página
 CONTRASTE_MINIMO = 90  # diferencia de luminosidad entre letra y fondo por debajo de la cual no se lee
@@ -160,38 +171,46 @@ def _medir(imagen, linea: Linea) -> Linea:
     return replace(linea, color=color, grosor=grosor)
 
 
-def cortada(imagen, linea: Linea, otras: list[Linea] = ()) -> bool:
-    """¿Siguen las letras a un lado, fuera de lo reconocido? El OCR ha leído solo parte de un rótulo dibujado
-    («CONTENTS» → «ENTS», «HOW TO PLAY» → «HOW TO»): traducir ese trozo lo dejaría roto. Un borde de barra
-    o el papel de al lado no cuentan: una letra deja columnas con su color y con el fondo mezclados."""
+def extension(imagen, linea: Linea, otras: list[Linea] = ()) -> tuple[float, float]:
+    """Bordes izquierdo y derecho hasta donde siguen las letras, fuera de lo reconocido (los de la línea si
+    no siguen). Una columna de otro color más alta que el renglón es una pared (el borde de su barra o lo de fuera) y ahí
+    se deja de mirar: lo de detrás no son letras de ese rótulo."""
     import numpy as np
 
+    propios = linea.caja[0], linea.caja[2]
     letras = tinta(imagen, tuple(int(round(v * ESCALA)) for v in linea.caja))
     if letras is None:
-        return False
-    mascara, (mx, my), color = letras
+        return propios
+    mascara, (mx, my), _color = letras
     propio = imagen[my : my + mascara.shape[0], mx : mx + mascara.shape[1]]
     if (mascara > 0).all():
-        return False
+        return propios
     fondo = np.median(propio[mascara == 0], axis=0)
     ocupado = np.zeros(imagen.shape[:2], dtype=bool)
     for otra in otras:
         ox0, oy0, ox1, oy1 = (max(0, int(round(v * ESCALA))) for v in otra.caja)
         ocupado[oy0:oy1, ox0:ox1] = True
     x0, y0, x1, y1 = (int(round(v * ESCALA)) for v in linea.caja)
-    ancho = int((y1 - y0) * 2)  # una palabra entera; un número o un icono suelto al lado no llenan tanto
-    for a, b in ((x0 - ancho, x0 - 3), (x1 + 3, x1 + ancho)):
-        zona = imagen[max(0, y0) : y1, max(0, a) : max(0, b)].astype(np.int16)
-        if zona.shape[1] < 3:
-            continue
-        libre = ~ocupado[max(0, y0) : y1, max(0, a) : max(0, b)]
-        es_letra = (np.abs(zona - np.array(color)).max(axis=2) < 70) & libre
-        es_fondo = (np.abs(zona - fondo).max(axis=2) < 60) | ~libre
-        parte = es_letra.mean(axis=0)
-        como_letra = (parte > 0.02) & (parte < 0.8) & ((es_letra | es_fondo).mean(axis=0) > 0.7)
-        if como_letra.mean() > 0.4:
-            return True
-    return False
+    alto, y0 = y1 - y0, max(0, y0)
+    bordes = list(propios)
+    for lado, (paso, x) in enumerate(((-1, x0 - 3), (1, x1 + 3))):
+        hueco = columnas = 0
+        ultimo = x
+        while 0 <= x < imagen.shape[1] and hueco < alto:
+            columna = imagen[y0:y1, x].astype(np.int16)
+            ajeno = float(((np.abs(columna - fondo).max(axis=1) > 60) & ~ocupado[y0:y1, x]).mean())
+            # Una pared sigue por arriba y por abajo del renglón; una inicial maciza, no.
+            larga = imagen[max(0, y0 - alto // 4) : y1 + alto // 4, x].astype(np.int16)
+            if (np.abs(larga - fondo).max(axis=1) > 60).mean() >= PARED:
+                break
+            if ajeno > 0.02:
+                columnas, hueco, ultimo = columnas + 1, 0, x
+            else:
+                hueco += 1
+            x += paso
+        if columnas > alto * 0.3:  # menos que eso es el pico de una esquina o el filo de un icono
+            bordes[lado] = ultimo / ESCALA
+    return bordes[0], bordes[1]
 
 
 def _en_trozos(una: Linea, otra: Linea) -> bool:
@@ -202,15 +221,104 @@ def _en_trozos(una: Linea, otra: Linea) -> bool:
     return comun > alto * 0.6 and hueco < alto * 0.5
 
 
-def _sin_rotulos_cortados(imagen, lineas: list[Linea]) -> list[Linea]:
+def _letras(texto: str) -> str:
+    return "".join(c for c in texto.casefold() if c.isalnum())
+
+
+def _leer_linea(pagina: pymupdf.Page, motor, caja: pymupdf.Rect, escala: float) -> tuple[str, float]:
+    """Lee ese recorte como un solo renglón, sin buscar dónde está el texto: es cien veces más rápido que
+    detectarlo y lee mejor las letras de adorno. Devuelve el texto y su confianza."""
+    import cv2
+    import numpy as np
+
+    pix = pagina.get_pixmap(matrix=pymupdf.Matrix(escala, escala), clip=caja & pagina.rect, alpha=False)
+    imagen = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, 3)[:, :, ::-1]
+    antes = {ajuste: getattr(motor, ajuste, True) for ajuste in ("use_det", "use_cls")}
+    try:
+        resultado = motor(cv2.imencode(".png", imagen.copy())[1].tobytes(), use_det=False, use_cls=False)
+    finally:  # RapidOCR se queda con lo que se le pide: sin esto la página siguiente se leería sin detectar
+        if hasattr(motor, "update_params"):
+            motor.update_params(**antes)
+    textos = getattr(resultado, "txts", None)
+    if not textos:
+        return "", 0.0
+    puntuaciones = getattr(resultado, "scores", None) or [1.0] * len(textos)
+    return " ".join(textos).strip(), float(min(puntuaciones))
+
+
+def releer_renglon(pagina: pymupdf.Page, motor, caja: tuple[float, float, float, float], dudoso: str) -> str:
+    """Un renglón reconocido con dudas, leído otra vez a solas; si sale claro y parecido, vale lo nuevo."""
+    recorte = pymupdf.Rect(caja) + (-4, -3, 4, 3)
+    for escala in (ESCALA, ESCALA * 1.5):
+        leido, confianza = _leer_linea(pagina, motor, recorte, escala)
+        if confianza >= CONFIANZA_CLARA and difflib.SequenceMatcher(
+                None, _letras(dudoso), _letras(leido), autojunk=False).ratio() >= 0.4:
+            return leido
+    return dudoso
+
+
+def releer_rotulo(pagina: pymupdf.Page, motor, caja: tuple[float, float, float, float], trozos: list[str]) -> str | None:
+    """Lo que dice el rótulo entero, leído sobre su recorte. Vale si contiene lo ya leído y lo completa, o si
+    lo confirma con claridad (entonces no estaba cortado)."""
+    viejas = [_letras(x) for x in trozos]
+    if max(sum(c.isalpha() for c in v) for v in viejas) < 4:
+        return None  # con tres letras cualquier mala lectura «las contiene» (y «Pg 11» no es un título)
+    for escala in ESCALAS_ROTULO:
+        leido, confianza = _leer_linea(pagina, motor, pymupdf.Rect(caja), escala)
+        nuevas = _letras(leido)
+        coincide = all(sum(b.size for b in difflib.SequenceMatcher(None, v, nuevas, autojunk=False).get_matching_blocks())
+                       >= len(v) * 0.8 for v in viejas)
+        if not coincide:
+            continue
+        mayor = max(map(len, viejas))
+        # Con menos de dos letras nuevas solo vale una lectura muy clara: la misma, algo añadido al final
+        # («ZONE» → «ZONE 4») o la unión de las piezas («CT» + «TIONS» → «ACTONS»).
+        clara = confianza >= CONFIANZA_CLARA and (nuevas.startswith("".join(viejas)) or (len(viejas) > 1 and len(nuevas) > mayor))
+        if (confianza >= CONFIANZA_ROTULO and len(nuevas) >= mayor + 2) or clara:
+            return leido
+    return None
+
+
+def _mismo_titulo(una: Linea, otra: Linea) -> bool:
+    """¿Son piezas de un mismo título: seguidas en el renglón o una encima de la otra?"""
+    alto = min(una.caja[3] - una.caja[1], otra.caja[3] - otra.caja[1])
+    comun_y = min(una.caja[3], otra.caja[3]) - max(una.caja[1], otra.caja[1])
+    comun_x = min(una.caja[2], otra.caja[2]) - max(una.caja[0], otra.caja[0])
+    return (comun_y > alto * 0.6 and -comun_x < alto * 2) or (comun_x > 0 and -comun_y < alto * 0.5)
+
+
+def _sin_rotulos_cortados(imagen, lineas: list[Linea], releer=None) -> list[Linea]:
+    """Los rótulos que parecen leídos a medias se vuelven a leer con `releer`: si sale entero, se sustituyen;
+    si se confirma lo leído, se quedan como estaban; y si no, se quitan (siguen en la imagen)."""
     if not lineas:
         return lineas
     tipico = statistics.median(ln.caja[3] - ln.caja[1] for ln in lineas)
     grandes = [ln for ln in lineas if ln.caja[3] - ln.caja[1] > tipico * ROTULO_DESDE]
-    fuera = {id(ln) for ln in grandes
-             if any(_en_trozos(ln, otra) for otra in grandes if otra is not ln)
-             or cortada(imagen, ln, [o for o in lineas if o is not ln])}
-    return [ln for ln in lineas if id(ln) not in fuera]
+    bordes = {id(ln): extension(imagen, ln, [o for o in lineas if o is not ln]) for ln in grandes}
+    rotos = [ln for ln in grandes if bordes[id(ln)] != (ln.caja[0], ln.caja[2])
+             or any(_en_trozos(ln, otra) for otra in grandes if otra is not ln)]
+    fuera = {id(ln) for ln in rotos}
+    enteros: list[Linea] = []
+    for ln in rotos if releer else []:
+        if any(e.caja[0] <= (ln.caja[0] + ln.caja[2]) / 2 <= e.caja[2] and abs(e.caja[1] - ln.caja[1]) < e.caja[3] - e.caja[1]
+               for e in enteros):
+            continue
+        fila = sorted((o for o in rotos if o is ln or _en_trozos(ln, o)), key=lambda o: o.caja[0])
+        caja = (min(bordes[id(o)][0] for o in fila), min(o.caja[1] for o in fila),
+                max(bordes[id(o)][1] for o in fila), max(o.caja[3] for o in fila))
+        if texto := releer(caja, [o.texto for o in fila]):
+            if _letras(texto) == "".join(_letras(o.texto) for o in fila):
+                fuera -= {id(o) for o in fila}  # estaba entero: se queda como se leyó, sin ensanchar
+                continue
+            enteros.append(_medir(imagen, Linea(caja, texto)))
+            fuera |= {id(o) for o in lineas  # lo que cae dentro ya está en la lectura nueva
+                      if caja[0] <= (o.caja[0] + o.caja[2]) / 2 <= caja[2] and caja[1] <= (o.caja[1] + o.caja[3]) / 2 <= caja[3]}
+    # Lo que acompaña a un rótulo que no se pudo leer entero también se queda: «CAJA» sobre «CONTENTS» no.
+    perdidos = [ln for ln in rotos if id(ln) in fuera
+                and not any(e.caja[0] <= (ln.caja[0] + ln.caja[2]) / 2 <= e.caja[2]
+                            and e.caja[1] <= (ln.caja[1] + ln.caja[3]) / 2 <= e.caja[3] for e in enteros)]
+    fuera |= {id(o) for o in grandes if any(_mismo_titulo(o, ln) for ln in perdidos)}
+    return [ln for ln in lineas if id(ln) not in fuera] + enteros
 
 
 def _marcar_negritas(lineas: list[Linea]) -> list[Linea]:
@@ -238,17 +346,31 @@ def leer(pagina: pymupdf.Page, motor) -> list[Linea]:
         ys = [float(p[1]) / ESCALA for p in caja]
         if len(xs) >= 2 and abs(math.degrees(math.atan2(ys[1] - ys[0], xs[1] - xs[0]))) > INCLINACION_MAXIMA:
             continue  # un letrero en perspectiva: la traducción, horizontal, se montaría sobre el dibujo
-        lineas.append(Linea((min(xs), min(ys), max(xs), max(ys)), texto))
+        linea = (min(xs), min(ys), max(xs), max(ys))
+        if float(puntuacion) < CONFIANZA_DUDOSA and len(texto) >= 8:
+            texto = releer_renglon(pagina, motor, linea, texto)
+        lineas.append(Linea(linea, texto))
     return lineas
 
 
+_RE_FIN_DE_FRASE = re.compile(r"[^\W\d_]{2}[.!?]+(?=\s|$)")
+
+
 def es_pagina_de_texto(lineas: list[Linea]) -> bool:
-    """¿Lo reconocido es una página de texto (prosa), y no los rótulos de un mapa o una portada?"""
-    if len(lineas) < MIN_LINEAS:
-        return False
-    largas = sum(1 for ln in lineas if len(ln.texto.split()) >= 3)
+    """¿Lo reconocido es una página con texto que leer, y no los rótulos de un mapa o una portada?"""
+    palabras = [len(ln.texto.split()) for ln in lineas]
     prosa = sum(len(_RE_PROSA.findall(ln.texto)) for ln in lineas)
-    return prosa >= MIN_PALABRAS_PROSA and largas >= len(lineas) * PROPORCION_LINEAS_LARGAS
+    # Un aviso a toda página («STOP! DON'T READ…»): pocos renglones, casi todos de varias palabras y al menos
+    # dos frases (una portada con un solo lema acabado en «!» no lo es).
+    if (MIN_LINEAS_AVISO <= len(lineas) <= MIN_LINEAS + 2 and prosa >= MIN_PALABRAS_AVISO
+            and sum(n >= 2 for n in palabras) >= len(lineas) * 0.8
+            and len(_RE_FIN_DE_FRASE.findall(" ".join(ln.texto for ln in lineas))) >= 2):
+        return True
+    if len(lineas) < MIN_LINEAS or prosa < MIN_PALABRAS_PROSA:
+        return False
+    largas = sum(n >= 3 for n in palabras)
+    # Con muchos renglones largos hay texto aunque las etiquetas sean mayoría (componentes, iconografía).
+    return largas >= len(lineas) * PROPORCION_LINEAS_LARGAS or largas >= MUCHAS_LINEAS_LARGAS
 
 
 # ─── Párrafos ─────────────────────────────────────────────────────────────────────────────────
@@ -333,12 +455,51 @@ def _solo_signos(texto: str) -> bool:
     return len(texto) <= 3 and not _RE_PALABRA.search(texto)
 
 
+_RE_ICONO_DELANTE = re.compile(r"^[Oo0<>\W]{0,3}[←→↑↓]+\W*(?=[^\W\d_]{2})")
+
+
+def _sin_icono_delante(lineas: list[Linea]) -> list[Linea]:
+    """«O→worker from a HUB»: las flechas son el icono de al lado. Se quitan del texto y el renglón empieza
+    donde el de encima o el de debajo, para no borrar ni pisar el dibujo."""
+    salida = []
+    for ln in lineas:
+        if m := _RE_ICONO_DELANTE.match(ln.texto):
+            x0, y0, x1, y1 = ln.caja
+            alto = y1 - y0
+            vecinos = [o.caja[0] for o in lineas if o is not ln and abs(o.caja[1] - y0) < alto * 1.8
+                       and x0 + alto < o.caja[0] < x0 + alto * 5]
+            if vecinos:
+                ln = replace(ln, caja=(min(vecinos), y0, x1, y1), texto=ln.texto[m.end():])
+        salida.append(ln)
+    return salida
+
+
+_RE_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+
+
+def _sin_adornos(lineas: list[Linea]) -> list[Linea]:
+    """Quita lo que el OCR saca de un dibujo y no es texto que leer: la misma palabra repetida (los lomos de
+    unos sobres) y, en páginas que no están en chino o japonés, rótulos en vertical y caracteres sueltos."""
+    texto = "".join(ln.texto for ln in lineas)
+    en_chino = len(_RE_CJK.findall(texto)) > len(texto) * 0.2
+
+    def adorno(ln: Linea) -> bool:
+        x0, y0, x1, y1 = ln.caja
+        palabras = ln.texto.casefold().split()
+        if len(palabras) >= 4 and max(map(palabras.count, palabras)) >= len(palabras) - 1:
+            return True
+        vertical = y1 - y0 > (x1 - x0) * 1.5 and len(ln.texto) >= 3
+        return not en_chino and (vertical or bool(_RE_CJK.search(ln.texto)))
+
+    return [ln for ln in lineas if not adorno(ln)]
+
+
 def parrafos(lineas: list[Linea]) -> list[Parrafo]:
     """Junta las líneas en párrafos: cada una sigue al párrafo que tiene justo encima, alineado por la
     izquierda o por el centro y con la misma letra. Los que no tienen ni una palabra (números de página,
     cifras de un icono) se descartan: así no se borran del dibujo."""
     abiertos: list[list[Linea]] = []
-    utiles = [ln for ln in lineas if not _solo_signos(ln.texto)]
+    utiles = [ln for ln in _sin_icono_delante(_sin_adornos(lineas)) if not _solo_signos(ln.texto)]
     for ln in sorted(_juntar_trozos(utiles), key=lambda x: (x.caja[1], x.caja[0])):
         opciones = [(hueco, i) for i, p in enumerate(abiertos) if (hueco := _sigue(p, ln)) is not None]
         if opciones:
@@ -445,7 +606,8 @@ def analizar(pdf: Path, paginas: list[int], motor, excluir: set[int] | None = No
                 log.info("Página %d: imagen sin texto corrido (portada, mapa o ilustración); no se traduce.", n)
                 continue
             imagen = _imagen(pagina)
-            lineas = _marcar_negritas(_sin_rotulos_cortados(imagen, [_medir(imagen, ln) for ln in lineas]))
+            releer = functools.partial(releer_rotulo, pagina, motor)
+            lineas = _marcar_negritas(_sin_rotulos_cortados(imagen, [_medir(imagen, ln) for ln in lineas], releer))
             for ln in lineas:
                 if len(remates) >= LINEAS_PARA_LETRA:
                     break
@@ -471,6 +633,9 @@ def prompt_traduccion(paginas: list[PaginaEscaneada], nombre_destino: str, hecha
         "stray symbol) and translate each paragraph completely. "
         "OCR often reads «AI» (artificial intelligence) as «Al»: translate it with the usual acronym in "
         f"{nombre_destino}. "
+        f"Headings written in capitals must be translated too, including planet and place names that have a usual form "
+        f"in {nombre_destino}; keep only brand and product names as they are. "
+        "An item that is only a logo or brand name, even misread or repeated, must be returned exactly as received. "
         'Return only a JSON array: [{"id": "...", "output": "..."}, ...], one item per input, same ids.\n\n'
         + json.dumps(entradas, ensure_ascii=False)
     )
@@ -569,6 +734,19 @@ def _liso(limpia, caja: pymupdf.Rect, fondo) -> bool:
     return bool(zona.size) and (np.abs(zona - fondo).max(axis=2) < 45).mean() > 0.93
 
 
+def _hay_trazo(limpia, caja: pymupdf.Rect, fondo, eje: int) -> bool:
+    """¿Cruza la franja un trazo de varios puntos seguidos, muy distinto del fondo?"""
+    import numpy as np
+
+    x0, y0, x1, y1 = (max(0, int(v * ESCALA)) for v in caja)
+    marcas = (np.abs(limpia[y0:y1, x0:x1].astype(np.int16) - fondo).max(axis=2) > CONTRASTE_MINIMO).any(axis=eje)
+    seguidas = mayor = 0
+    for marca in marcas.tolist():
+        seguidas = seguidas + 1 if marca else 0
+        mayor = max(mayor, seguidas)
+    return mayor >= TRAZO_MINIMO * ESCALA
+
+
 def _crecer(limpia, caja: pymupdf.Rect, lado: str, hasta: float) -> float:
     """Lleva un borde de `caja` hacia `hasta` mientras lo que se añade siga siendo fondo."""
     import numpy as np
@@ -583,7 +761,7 @@ def _crecer(limpia, caja: pymupdf.Rect, lado: str, hasta: float) -> float:
         siguiente = borde + signo * min(3.0, (hasta - borde) * signo)
         franja = (pymupdf.Rect(caja.x0, borde, caja.x1, siguiente) if lado == "y1"
                   else pymupdf.Rect(min(borde, siguiente), caja.y0, max(borde, siguiente), caja.y1))
-        if not _liso(limpia, franja, fondo):
+        if not _liso(limpia, franja, fondo) or _hay_trazo(limpia, franja, fondo, 0 if lado == "y1" else 1):
             break
         borde = siguiente
     return borde

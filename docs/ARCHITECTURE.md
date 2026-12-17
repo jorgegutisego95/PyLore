@@ -66,7 +66,8 @@ al arrancar.
    dibuja el icono donde cae la marca, o en su sitio original si se pierde), y se analizan las páginas escaneadas (OCR
    propio: BabelDOC nunca usa su modo OCR, que quitaba las negritas y ponía recuadros blancos). De cada
    línea escaneada se miden color y grosor, y comparándola con Noto Serif y Noto Sans se elige una letra
-   para todo el documento. Los párrafos sin traducción en la respuesta se vuelven a pedir una vez y la
+   para todo el documento. El OCR vuelve a leer a solas los renglones dudosos y, ampliados hasta el borde
+   de su barra, los rótulos que solo había leído en parte. Los párrafos sin traducción en la respuesta se vuelven a pedir una vez y la
    verificación señala los que sigan faltando, porque un escaneado no tiene texto que comparar. Tras
    cada tramo se restauran, se separan las listas numeradas fundidas, se rescatan los párrafos que
    BabelDOC dejó sin traducir, se rehacen las páginas escaneadas y se aplican las fuentes del

@@ -481,6 +481,7 @@ class MotorBabelDOC:
                 if entradas:
                     log.info("Glosario: %d términos para %s (de %d en total).", len(utiles), opciones.lang_out, len(entradas))
                 objeto_glosario = glossary.a_glosario_babeldoc(entradas, opciones.lang_out)
+                traductor.terminos = [(e.original, e.traduccion) for e in utiles]
 
             # --- Una fuente por familia del original para todo el documento ---
             plan_fuentes = self._plan_fuentes(pdf, paginas, opciones.lang_out, elegidas, cw)
