@@ -5,6 +5,12 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+### Corregido
+- **La traducción parecía colgada** en los pasos que PyLore hace por su cuenta (páginas escaneadas, tablas,
+  iconos, repaso…): la pantalla se quedaba en el último paso del motor. Ahora dice qué está haciendo, cuánto
+  lleva esperando a la IA y cuándo reintenta si el servicio no responde. El OCR cuenta las páginas.
+- El aviso de cambio de modelo (cuota agotada o servicio saturado) salía dos veces.
+
 ### Añadido
 - **Instalador para Windows** (`PyLore-x.y.z-Windows-x64-Setup.exe`): se instala para tu usuario sin pedir
   administrador, aparece en el menú Inicio y se quita desde Windows conservando ajustes y traducciones. Se

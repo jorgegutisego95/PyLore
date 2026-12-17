@@ -654,6 +654,8 @@ class GestorTrabajos:
                 elif p.etapa != t.etapa:
                     t.mensaje = ""  # el aviso de una etapa («descarga ~300 MB…») no sigue en la siguiente
                 t.etapa, t.etapa_actual, t.etapa_total = p.etapa, p.etapa_actual, p.etapa_total
+                if p.espera is not None:
+                    t.mensaje = p.espera
                 if p.tramos:
                     t.tramo, t.tramos = p.tramo, p.tramos
                 if p.paginas_hechas is not None:

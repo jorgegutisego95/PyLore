@@ -18,7 +18,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pymupdf
@@ -127,6 +127,7 @@ class Progreso:
     modelo: str = ""
     parcial: str | None = None  # PDF parcial actualizado
     cambio_modelo: str = ""  # aviso de cambio a un modelo de respaldo (se guarda en los avisos del trabajo)
+    espera: str | None = None  # por qué no se avanza ahora mismo; "" lo quita y None no cambia nada
     metricas: dict | None = None  # peticiones y tokens de esta ejecución, en directo
 
 
@@ -353,7 +354,9 @@ class MotorBabelDOC:
                     if candidatas:
                         aviso(Progreso(N_("Reconociendo texto (OCR)"), 2, mensaje=N_("La primera vez puede tardar unos minutos.")))
                         try:
-                            escaneadas = scanned.analizar(pdf, candidatas, pdftools._obtener_motor_ocr(), parar=parar)
+                            escaneadas = scanned.analizar(
+                                pdf, candidatas, pdftools._obtener_motor_ocr(), parar=parar,
+                                al_pagina=lambda i, n: aviso(Progreso(N_("Reconociendo texto (OCR)"), 2, i, n)))
                         except InterruptedError as exc:
                             raise Cancelado() from exc
                         except Exception as exc:  # noqa: BLE001 - modelos sin descargar, memoria, imagen rara…
@@ -435,11 +438,21 @@ class MotorBabelDOC:
                 raise ErrorTraduccion(
                     N_("No hay ningún proveedor de IA con clave. Añade una clave en Ajustes → Proveedores de IA.")
                 )
-            estado = {"modelo": TraductorRolLLM.etiqueta(clientes[0]), "mensaje": ""}
+            estado = {"modelo": TraductorRolLLM.etiqueta(clientes[0]), "cambio": ""}
+            ultimo = Progreso(N_("Preparando el motor"), 3)  # lo último enseñado, para repetirlo con novedades
+
+            def emitir(p: Progreso) -> None:
+                nonlocal ultimo
+                ultimo = p
+                aviso(p)
+
+            def repetir(**novedades) -> None:
+                aviso(replace(ultimo, modelo=estado["modelo"], metricas=traductor.metricas_completas(), **novedades))
 
             def al_cambiar(texto: str) -> None:
                 estado["modelo"] = traductor.modelo_actual
-                estado["mensaje"] = texto
+                estado["cambio"] = texto
+                repetir(cambio_modelo=texto, espera="")
 
             traductor = TraductorRolLLM(
                 clientes,
@@ -452,6 +465,7 @@ class MotorBabelDOC:
                 al_cambiar_modelo=al_cambiar,
                 lotes_por_peticion=ajustes.lotes_por_peticion,
                 concurrencia=ajustes.concurrencia,
+                al_esperar=lambda texto: repetir(espera=texto),
             )
             objeto_glosario = None
             if opciones.usar_glosario:
@@ -476,15 +490,28 @@ class MotorBabelDOC:
                 if parar.is_set():
                     raise Cancelado()
                 mono_k = ruta_tramo(k, "mono")
+
+                def paso(etapa: str, k=k, tramo=tramo) -> None:
+                    """Lo que PyLore hace por su cuenta, fuera del motor: sin esto la pantalla se quedaba en el
+                    último paso de BabelDOC durante minutos y parecía colgada."""
+                    emitir(Progreso(
+                        etapa, ultimo.porcentaje, cambio_modelo=estado["cambio"], espera="", tramo=k + 1, tramos=len(tramos),
+                        paginas_hechas=sorted(traducidas), paginas_total=len(paginas), modelo=estado["modelo"],
+                        metricas=traductor.metricas_completas(),
+                    ))
+
+                def hay(lista: list, tramo=tramo) -> bool:
+                    return any(x.pagina in tramo for x in lista)
+
                 # El mono siempre hace falta: es el traducido, la vista previa y la mitad del bilingüe.
                 hecho = pdftools.es_pdf_valido(mono_k)
                 if hecho:
                     log.info("Tramo %d/%d ya traducido (reanudación).", k + 1, len(tramos))
                 else:
                     def aviso_tramo(etapa: str, pct: float, actual: int, total_etapa: int, k=k, tramo=tramo) -> None:
-                        aviso(Progreso(
+                        emitir(Progreso(
                             etapa, 3 + (k + pct / 100) / len(tramos) * 94, actual, total_etapa,
-                            mensaje=estado["mensaje"], cambio_modelo=estado["mensaje"], tramo=k + 1, tramos=len(tramos),
+                            cambio_modelo=estado["cambio"], tramo=k + 1, tramos=len(tramos),
                             paginas_hechas=sorted(traducidas), paginas_total=len(paginas), modelo=estado["modelo"],
                             metricas=traductor.metricas_completas(),
                         ))
@@ -493,6 +520,7 @@ class MotorBabelDOC:
                         pdf_a_traducir, cw, k, tramo, lang_in, opciones, ajustes, traductor, objeto_glosario,
                         aviso_tramo, parar,
                     )
+                paso(N_("Ajustando la maquetación"))
                 hechas_figuras = cw / "figures_done.json"
                 ya_figuras = set(json.loads(hechas_figuras.read_text(encoding="utf-8"))) if hechas_figuras.exists() else set()
                 if protegidas and k not in ya_figuras:
@@ -525,14 +553,23 @@ class MotorBabelDOC:
                     except Exception:  # noqa: BLE001 - sin este paso el texto se queda en Noto, como antes
                         log.exception("No se pudieron aplicar las fuentes del original.")
                     hechas_fuentes.write_text(json.dumps(sorted(ya_fuentes | {k})), encoding="utf-8")
+                if hay(lista_capitales):
+                    paso(N_("Componiendo las capitales"))
                 if lista_capitales:
                     self._componer_capitales(mono_k, tramo, lista_capitales, cw, traductor, opciones)
+                if hay(lista_tablas):
+                    paso(N_("Traduciendo las tablas"))
                 if lista_tablas:
                     self._componer_tablas(mono_k, pdf, tramo, lista_tablas, cw, traductor, opciones, plan_fuentes)
+                if hay(lista_iconos or []):
+                    paso(N_("Traduciendo los párrafos con iconos"))
                 if lista_iconos:
                     self._componer_iconos(mono_k, pdf, tramo, lista_iconos, cw, traductor, opciones, plan_fuentes)
                 if not i18n.mismo_idioma(lang_in, opciones.lang_out):
+                    paso(N_("Repasando los párrafos sin traducir"))
                     self._rescatar(mono_k, pdf, tramo, traductor, opciones, zonas_sin_rescate(protegidas, lista_tablas, lista_iconos))
+                if (n_escaneadas := sum(p.numero in tramo for p in escaneadas)):
+                    paso(tr("Traduciendo las páginas escaneadas del tramo ({n})", n=n_escaneadas))
                 if escaneadas:
                     self._traducir_escaneadas(mono_k, pdf, tramo, escaneadas, cw, traductor, opciones)
                 with pymupdf.open(mono_k) as d:
@@ -540,9 +577,9 @@ class MotorBabelDOC:
                 for i, p in enumerate(tramo[:n_mono]):
                     traducidas[p] = (mono_k, i)
                 layout.componer_mono(pdf, traducidas, parcial)
-                aviso(Progreso(
+                emitir(Progreso(
                     tr("Tramo {k} de {n} terminado", k=k + 1, n=len(tramos)), 3 + (k + 1) / len(tramos) * 94,
-                    mensaje=estado["mensaje"], cambio_modelo=estado["mensaje"], tramo=k + 1, tramos=len(tramos), paginas_hechas=sorted(traducidas),
+                    espera="", cambio_modelo=estado["cambio"], tramo=k + 1, tramos=len(tramos), paginas_hechas=sorted(traducidas),
                     paginas_total=len(paginas), modelo=estado["modelo"], parcial=str(parcial),
                     metricas=traductor.metricas_completas(),
                 ))
@@ -558,6 +595,8 @@ class MotorBabelDOC:
                 layout.componer_bilingue(pdf, parcial, sorted(traducidas), destino_dual,
                                          alterno=opciones.bilingue_alterno, traduccion_primero=opciones.traduccion_primero)
                 resultado.bilingue = destino_dual
+            emitir(Progreso(N_("Traduciendo el índice del PDF"), 98, espera="", paginas_hechas=sorted(traducidas),
+                            paginas_total=len(paginas), modelo=estado["modelo"]))
             self._traducir_marcadores(pdf, cw, traductor, opciones, resultado.mono, resultado.bilingue, sorted(traducidas))
 
             aviso(Progreso(N_("Verificando"), 99, paginas_hechas=sorted(traducidas), paginas_total=len(paginas)))

@@ -168,13 +168,16 @@ def candidatas(pdf: Path, paginas: list[int]) -> list[int]:
         return [n for n in paginas if 1 <= n <= doc.page_count and es_imagen(doc[n - 1])]
 
 
-def analizar(pdf: Path, paginas: list[int], motor, excluir: set[int] | None = None, parar=None) -> list[PaginaEscaneada]:
+def analizar(pdf: Path, paginas: list[int], motor, excluir: set[int] | None = None, parar=None,
+             al_pagina=None) -> list[PaginaEscaneada]:
     """Páginas escaneadas de `paginas` con sus párrafos (las demás no se tocan)."""
     salida = []
     with pymupdf.open(pdf) as doc:
-        for n in paginas:
+        for i, n in enumerate(paginas, 1):
             if parar is not None and parar.is_set():
                 raise InterruptedError("OCR cancelado")
+            if al_pagina is not None:
+                al_pagina(i, len(paginas))
             if not 1 <= n <= doc.page_count or n in (excluir or set()):
                 continue
             pagina = doc[n - 1]

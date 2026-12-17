@@ -8,7 +8,7 @@ import pytest
 from pylore import config
 from pylore.engine import pipeline
 from pylore.engine.llm import ErrorSaturacion
-from pylore.providers.base import ClienteLLM, ErrorCredenciales, ErrorCuotaAgotada
+from pylore.providers.base import ClienteLLM, ErrorCredenciales, ErrorCuotaAgotada, RespuestaLLM
 
 TEXTO = ("The ancient vault lies beneath the ruined temple. Adventurers who enter must face the guardian "
          "and solve the riddle of the three doors before the water rises and floods the lower halls.")
@@ -61,3 +61,26 @@ def test_un_fallo_del_proveedor_en_un_paso_aparte_llega_a_la_cola_como_error_del
     assert type(fallo.value) is esperado
     assert isinstance(fallo.value, pipeline.ErrorCuota) is pausa  # la cola pausa (espera y sigue) solo con estos
     assert fallo.value.mensaje_usuario == error.mensaje_usuario
+
+
+class ClienteQueContesta(ClienteLLM):
+    modelo = "respaldo"
+    proveedor_id = "falso"
+
+    def generar(self, prompt, sistema=None, formato_json=False):
+        return RespuestaLLM("[]", 1, 0, 1)
+
+
+def test_los_pasos_propios_se_anuncian_y_el_cambio_de_modelo_no_sale_repetido(motor_sin_babeldoc, fabrica_pdf, tmp_path,
+                                                                             monkeypatch):
+    """El aviso de cambio de modelo salía dos veces (como mensaje y en la lista de avisos) y, mientras
+    PyLore traducía por su cuenta, la pantalla seguía en el último paso del motor."""
+    pdf = fabrica_pdf("modulo.pdf", [TEXTO])
+    cadena = [ClienteQueFalla(ErrorCuotaAgotada("429 RESOURCE_EXHAUSTED")), ClienteQueContesta()]
+    monkeypatch.setattr(pipeline, "crear_cadena_clientes", lambda ajustes, preferido=None: cadena)
+    opciones = pipeline.OpcionesTraduccion(lang_in="en", lang_out="es", salida="mono", forzar=True)
+    vistos: list[pipeline.Progreso] = []
+    motor_sin_babeldoc.traducir(pdf, opciones, config.Ajustes(), al_progresar=vistos.append, carpeta_trabajo=tmp_path / "t")
+    assert "Repasando los párrafos sin traducir" in [p.etapa for p in vistos]
+    cambios = {p.cambio_modelo for p in vistos if p.cambio_modelo}
+    assert len(cambios) == 1 and not any(p.mensaje in cambios for p in vistos)

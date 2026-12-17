@@ -702,5 +702,14 @@
  "Importar traducciones de la versión portable": "Import translations from the portable version",
  "Escribe la ruta de la carpeta de PyLore portable:": "Type the path of the portable PyLore folder:",
  "Importando…": "Importing…",
- "Traducciones importadas.": "Translations imported."
+ "Traducciones importadas.": "Translations imported.",
+ "El servicio de IA no responde o está saturado: se reintenta en {s} s (van {n} fallos seguidos).": "The AI service is not responding or is overloaded: retrying in {s} s ({n} failures in a row).",
+ "Esperando la respuesta de la IA: {s} s.": "Waiting for the AI to answer: {s} s.",
+ "Ajustando la maquetación": "Adjusting the layout",
+ "Componiendo las capitales": "Setting the drop capitals",
+ "Traduciendo las tablas": "Translating the tables",
+ "Traduciendo los párrafos con iconos": "Translating the paragraphs with icons",
+ "Repasando los párrafos sin traducir": "Reviewing untranslated paragraphs",
+ "Traduciendo las páginas escaneadas del tramo ({n})": "Translating this section's scanned pages ({n})",
+ "Traduciendo el índice del PDF": "Translating the PDF outline"
 }

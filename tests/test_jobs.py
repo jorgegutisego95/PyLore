@@ -623,3 +623,14 @@ def test_elegir_otra_fuente_no_tira_los_tramos_traducidos(tmp_path):
     assert (tmp_path / "fonts_plan.json").exists()  # sin cambios: se reutiliza
     comprobar_firma(tmp_path, "otra", {"marcellus": "sistema:ubuntu"})
     assert not (tmp_path / "chunk_0_mono.pdf").exists()
+
+
+def test_el_aviso_de_espera_se_pone_y_se_quita_sin_cambiar_de_etapa(gestor, fabrica_pdf, monkeypatch):
+    pdf = fabrica_pdf("a.pdf", ["x"])
+    progresos = [Progreso("Traduciendo las tablas", 40), Progreso("Traduciendo las tablas", 40, espera="Se reintenta en 5 s."),
+                 Progreso("Traduciendo las tablas", 40), Progreso("Traduciendo las tablas", 40, espera="")]
+    motor = _usar(monkeypatch, MotorFalso(_resultado(pdf), progresos=progresos))
+    t = gestor.anadir(pdf, OpcionesTraduccion())
+    motor.trabajo = t
+    gestor._procesar(t)
+    assert [v["mensaje"] for v in motor.vistos] == ["", "Se reintenta en 5 s.", "Se reintenta en 5 s.", ""]

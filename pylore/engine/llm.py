@@ -497,7 +497,7 @@ class Freno:
         self._desde: float | None = None  # inicio de la racha de fallos
         self._generacion = 0  # sube en cada pausa: un fallo de algo enviado antes no la alarga otra vez
 
-    def entrar(self, parar: threading.Event) -> int:
+    def entrar(self, parar: threading.Event, al_pausar: Callable[[float, int], None] | None = None) -> int:
         """Espera turno (fin de la pausa y hueco libre). Devuelve la generación con la que se envía."""
         with self._cond:
             while True:
@@ -508,6 +508,8 @@ class Freno:
                 if ahora >= self._hasta and self._en_vuelo < limite:
                     self._en_vuelo += 1
                     return self._generacion
+                if al_pausar is not None and self.fallos and self._hasta > ahora:
+                    al_pausar(self._hasta - ahora, self.fallos)
                 self._cond.wait(min(max(0.05, self._hasta - ahora), 0.5))
 
     def salir(self, generacion: int, resultado: bool | None, espera_sugerida: float | None = None) -> None:
@@ -578,6 +580,7 @@ class TraductorRolLLM(BaseTranslator):
     MAX_INTENTOS = 8  # para errores que no son de saturación (respuestas raras, red caída…)
     ESPERA_MAXIMA = 90.0
     PACIENCIA_SATURACION = 600.0  # 10 min de saturación seguida: otro modelo o pausa
+    AVISAR_TRAS = 10.0  # segundos sin respuesta a una petición propia antes de decir que se está esperando
 
     def __init__(
         self,
@@ -591,6 +594,7 @@ class TraductorRolLLM(BaseTranslator):
         al_cambiar_modelo: Callable[[str], None] | None = None,
         lotes_por_peticion: int = 1,
         concurrencia: int = 4,
+        al_esperar: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(lang_in, lang_out, ignore_cache)
         self.lang_out_pylore = lang_out  # BaseTranslator puede normalizar lang_out; el prompt usa nuestro código
@@ -600,6 +604,8 @@ class TraductorRolLLM(BaseTranslator):
         self._indice = 0
         self._lock_cadena = threading.Lock()
         self.al_cambiar_modelo = al_cambiar_modelo
+        self.al_esperar = al_esperar  # aviso de por qué no se avanza; "" lo quita
+        self._aviso_espera = ""
         self.cambios_de_modelo: list[str] = []
         cliente = self.clientes[0]
         self.model = cliente.modelo
@@ -683,7 +689,21 @@ class TraductorRolLLM(BaseTranslator):
         return True
 
     # --- Llamadas -----------------------------------------------------------------------
-    def _generar_cancelable(self, cliente: ClienteLLM, prompt: str, sistema: str | None, formato_json: bool):
+    def _avisar_espera(self, texto: str) -> None:
+        if self.al_esperar is None or texto == self._aviso_espera:
+            return
+        self._aviso_espera = texto
+        try:
+            self.al_esperar(texto)
+        except Exception:  # noqa: BLE001 - un aviso no puede parar la traducción
+            log.exception("Error avisando de la espera")
+
+    def _avisar_pausa(self, segundos: float, fallos: int) -> None:
+        self._avisar_espera(tr("El servicio de IA no responde o está saturado: se reintenta en {s} s (van {n} fallos seguidos).",
+                               s=int(segundos) + 1, n=fallos))
+
+    def _generar_cancelable(self, cliente: ClienteLLM, prompt: str, sistema: str | None, formato_json: bool,
+                            avisar: bool = False):
         """Espera la respuesta sin bloquear la cancelación.
 
         Si el usuario cancela (o otra petición sufre un error fatal) mientras una petición está
@@ -701,21 +721,24 @@ class TraductorRolLLM(BaseTranslator):
                 hecho.set()
 
         threading.Thread(target=objetivo, name="peticion-llm", daemon=True).start()
+        inicio = time.monotonic()
         while not hecho.wait(0.25):
+            if avisar and (llevan := time.monotonic() - inicio) >= self.AVISAR_TRAS:
+                self._avisar_espera(tr("Esperando la respuesta de la IA: {s} s.", s=int(llevan)))
             if self.parar.is_set() or self.error_fatal is not None:
                 raise TraduccionCancelada("Cancelado con una petición en curso")
         if "e" in resultado:
             raise resultado["e"]
         return resultado["r"]
 
-    def _llamar(self, prompt: str, sistema: str | None, formato_json: bool) -> str:
+    def _llamar(self, prompt: str, sistema: str | None, formato_json: bool, avisar: bool = False) -> str:
         if self.error_fatal is not None or self.parar.is_set():
             raise TraduccionCancelada(str(self.error_fatal or "Cancelado"))
 
         intento = 0
         while True:
             cliente = self.cliente
-            generacion = self.freno.entrar(self.parar)
+            generacion = self.freno.entrar(self.parar, self._avisar_pausa)
             try:
                 self.limitador.esperar_turno(self.parar)
             except BaseException:
@@ -723,7 +746,7 @@ class TraductorRolLLM(BaseTranslator):
                 raise
             self.metricas.sumar(llamadas_api=1)
             try:
-                r = self._generar_cancelable(cliente, prompt, sistema, formato_json)
+                r = self._generar_cancelable(cliente, prompt, sistema, formato_json, avisar)
             except ErrorContenidoBloqueado:
                 self.freno.salir(generacion, None)
                 self.metricas.sumar(errores=1)
@@ -779,6 +802,7 @@ class TraductorRolLLM(BaseTranslator):
                 raise
 
             self.freno.salir(generacion, True)
+            self._avisar_espera("")
             usage.registrar(getattr(cliente, "proveedor_id", ""), cliente.modelo, correcta=True,
                               tokens_entrada=r.tokens_entrada, tokens_razonamiento=r.tokens_razonamiento,
                               tokens_salida=r.tokens_salida)
@@ -798,7 +822,7 @@ class TraductorRolLLM(BaseTranslator):
     def traducir_aparte(self, prompt: str) -> str:
         """Petición propia de PyLore (no de BabelDOC), con las mismas reglas, ritmo, reintentos,
         respaldo y contador de consumo. Responde en JSON."""
-        return self._llamar(prompt, sistema=self.prompt_sistema, formato_json=True)
+        return self._llamar(prompt, sistema=self.prompt_sistema, formato_json=True, avisar=True)
 
     def do_llm_translate(self, text, rate_limit_params: dict | None = None):
         if text is None:  # sonda de BabelDOC: «sí, soy un traductor LLM»

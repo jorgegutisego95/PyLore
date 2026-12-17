@@ -600,3 +600,26 @@ def test_negrita_por_nombre_de_letra():
     for nombre in ("CooperBlack", "Duvall-Heavy", "MinionPro-Semibold", "Garamond-Demi", "Book-Bold"):
         assert layout.estilo({"font": nombre, "flags": 0})[1], nombre
     assert not layout.estilo({"font": "BookAntiqua", "flags": 0})[1]
+
+
+# ─── Avisos de espera (lo que ve quien mira la cola) ──────────────────────────────────────────
+def test_avisa_mientras_espera_al_servicio_saturado_y_borra_el_aviso_al_contestar(monkeypatch):
+    monkeypatch.setattr("pylore.engine.llm.Freno.PASOS", (0.3,))
+    avisos: list[str] = []
+    t = _traductor([ErrorServicio("503"), '{"ok": 1}'], al_esperar=avisos.append)
+    assert t.traducir_aparte("x") == '{"ok": 1}'
+    assert any("saturado" in a and " s" in a for a in avisos) and avisos[-1] == ""
+
+
+def test_una_peticion_propia_lenta_dice_que_esta_esperando_la_respuesta(monkeypatch):
+    monkeypatch.setattr(TraductorRolLLM, "AVISAR_TRAS", 0.2)
+    avisos: list[str] = []
+
+    class Lento(ClienteFalso):
+        def generar(self, prompt, sistema=None, formato_json=False):
+            time.sleep(0.8)
+            return super().generar(prompt, sistema, formato_json)
+
+    t = TraductorRolLLM(Lento(["ok"]), "S", "en", ignore_cache=True, al_esperar=avisos.append)
+    t.traducir_aparte("x")
+    assert avisos and "Esperando la respuesta" in avisos[0] and avisos[-1] == ""
