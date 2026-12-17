@@ -59,7 +59,7 @@
 - **Claves en el llavero del sistema** (Credential Manager en Windows, GNOME Keyring o KWallet en Linux). Nunca se muestran ni se escriben en el registro.
 - **Interfaz en español o en inglés**, con un selector arriba a la derecha (por defecto, el idioma del sistema).
 - **Consumo bajo:** los párrafos se agrupan en el menor número de peticiones posible y el razonamiento es bajo, así los planes gratuitos dan para mucho más (10 páginas: de 71 a 18 peticiones).
-- **Aplicación de escritorio** con ventana propia, versión portátil para Windows y AppImage para Linux.
+- **Aplicación de escritorio** con ventana propia, instalador o versión portable para Windows y AppImage para Linux.
 - **Se actualiza sola, sin perder nada:** avisa cuando hay una versión nueva y la instala con un clic (ver [Actualizar](#actualizar)).
 
 ## Idiomas
@@ -91,9 +91,12 @@
 ## Instalación
 
 ### Windows
-1. Descarga `PyLore-x.y.z-Windows-x64.zip` de la [última versión](https://github.com/jorgegutisego95/PyLore/releases/latest).
-2. Descomprímelo donde quieras (no hace falta instalar nada).
-3. Abre `PyLore.exe`, dentro de la carpeta `PyLore`. Tus ajustes y traducciones se guardan en tu carpeta de usuario, así que puedes sustituir la carpeta del programa por una versión nueva sin perder nada.
+Dos opciones, las dos en la [última versión](https://github.com/jorgegutisego95/PyLore/releases/latest). La instalada guarda tus datos en tu carpeta de usuario; la portable, junto a `PyLore.exe`. Las claves van en el Administrador de credenciales de Windows y valen en ambas.
+
+- **Instalador** (`PyLore-x.y.z-Windows-x64-Setup.exe`): ejecútalo. Se instala solo para tu usuario (no pide administrador) en `%LOCALAPPDATA%\Programs\PyLore`, añade PyLore al menú Inicio (y al escritorio si lo marcas) y se quita desde *Configuración → Aplicaciones*. Desinstalar conserva tus ajustes y traducciones. **Ajustes → Importar traducciones de la versión portable** copia los datos de la carpeta portable que elijas.
+- **Portable** (`PyLore-x.y.z-Portable-Windows-x64.zip`): descomprímelo donde quieras y abre `PyLore.exe`, dentro de la carpeta `PyLore`. Los ajustes, el historial, el glosario y las traducciones se quedan en esa carpeta, así que puedes llevarla en una memoria USB. Si encuentra datos de la versión instalable o de una anterior, te ofrece traerlos (también desde **Ajustes → Migrar traducciones de la versión instalable o antiguas**). La carpeta tiene que permitir escribir; si no, PyLore usa tu carpeta de usuario.
+
+PyLore aún no está firmado, así que Windows SmartScreen puede avisar la primera vez: **Más información → Ejecutar de todas formas**.
 
 ### Linux
 1. Descarga `PyLore-x.y.z-x86_64.AppImage` de la [última versión](https://github.com/jorgegutisego95/PyLore/releases/latest).
@@ -112,7 +115,7 @@ Cada vez que abres PyLore y hay una versión nueva, aparece un aviso arriba con 
 
 - **Linux:** la AppImage nueva sustituye a la anterior con el mismo nombre (los accesos directos siguen valiendo). La carpeta de la AppImage tiene que permitir escribir.
 - **macOS:** al cerrarse PyLore, la `PyLore.app` nueva ocupa el lugar de la anterior y se abre. La carpeta donde está (normalmente *Aplicaciones*) tiene que permitir escribir a tu usuario.
-- **Windows:** se abre una ventana de consola («PyLore se está actualizando, se abrirá en cuanto acabe la actualización») que espera a que PyLore se cierre, copia la versión nueva encima de la carpeta del programa (sin tocar los datos del modo portátil) y vuelve a abrirlo. Si la carpeta no permite escribir (por ejemplo, dentro de *Archivos de programa*), PyLore te lleva a la página de descarga.
+- **Windows:** la copia instalada descarga el instalador nuevo y lo pasa sola al cerrarse PyLore. Con la portable se abre una ventana de consola («PyLore se está actualizando, se abrirá en cuanto acabe la actualización») que espera a que PyLore se cierre, copia la versión nueva encima de la carpeta del programa (sin tocar los datos del modo portátil) y vuelve a abrirlo. Si la carpeta no permite escribir (por ejemplo, dentro de *Archivos de programa*), PyLore te lleva a la página de descarga.
 - **Desde el código fuente:** avisa, pero se actualiza con `git pull`.
 
 ### Desde el código fuente
@@ -175,7 +178,7 @@ uv pip install --python .venv-linux/bin/python -r requirements-dev.txt
 .venv-linux/bin/python -m pylore --navegador       # interfaz en el navegador
 ```
 
-- **Compilar:** `./pylore.sh build` en Linux o `pylore.bat build` en Windows, desde una terminal en la carpeta de PyLore. Borran los restos de compilaciones anteriores, pasan las pruebas y dejan en `dist/` solo la AppImage o el `.zip` de Windows. Por debajo usan `python packaging/build.py` (`--help` para ver las opciones).
+- **Compilar:** `./pylore.sh build` en Linux o `pylore.bat build` en Windows, desde una terminal en la carpeta de PyLore. Borran los restos de compilaciones anteriores, pasan las pruebas y dejan en `dist/` solo los archivos finales: la AppImage o, en Windows, el `.zip` portable y el instalador (el instalador necesita [Inno Setup 6](https://jrsoftware.org/isdl.php); `--sin-instalador` lo omite). Por debajo usan `python packaging/build.py` (`--help` para ver las opciones).
 - **Limpiar el equipo:** `./pylore.sh clean` en Linux o `pylore.bat clean` en Windows. Enseña lo que PyLore ha dejado (datos, caché del motor, entorno de Python, accesos directos y versiones antiguas) con su tamaño y pregunta grupo a grupo antes de borrar. Nunca toca tus PDF ni sus traducciones; las claves de API solo se quitan si lo pides. `--simular` enseña qué borraría sin borrar nada.
 - **GitHub Actions** usa el mismo script para compilar la AppImage y el zip de Windows en cada etiqueta `v*` (ver [`.github/workflows`](.github/workflows)).
 - **Prueba de regresión real** (gasta cuota): `TRADUCTOR_PRUEBA_REAL=1 pytest tests/test_regression.py`.

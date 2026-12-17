@@ -224,6 +224,10 @@
         <span class="tenue pequeno">Cada tramo terminado se guarda y se puede ver en la vista previa. 0 = todo de una vez. Recomendado: 10.</span></label>
       <label class="casilla"><input type="checkbox" id="aj-terminologia"> <span>Extraer terminología automáticamente (más coherente, pero gasta más cuota)</span></label>
       <label class="casilla"><input type="checkbox" id="aj-actualizaciones"> <span>Avisarme cuando haya una versión nueva de PyLore (pregunta a GitHub al abrir; no envía datos personales)</span></label>
+      <div id="bloque-migracion" class="botonera oculto">
+        <button id="boton-migrar" class="boton secundario" type="button" disabled>Migrar traducciones de la versión instalable o antiguas</button>
+        <button id="boton-importar" class="boton secundario" type="button">Importar traducciones de la versión portable</button>
+      </div>
       <div class="botonera">
         <button id="boton-guardar-ajustes" class="boton">Guardar ajustes</button>
         <button id="boton-restablecer" class="boton enlace">Valores recomendados</button>
@@ -279,6 +283,19 @@
       <button value="cancelar" class="boton enlace">Cerrar</button>
     </div>
   </form>
+</dialog>
+
+<!-- Versión portable: traer los datos de la instalable o de versiones anteriores -->
+<dialog id="dialogo-migrar" class="dialogo" aria-labelledby="migrar-titulo" aria-describedby="migrar-texto">
+  <div class="dialogo-contenido">
+    <h2 id="migrar-titulo">Traducciones de otra versión</h2>
+    <p id="migrar-texto">Se han detectado ficheros de traducciones de versiones instalables o antiguas. ¿Quieres migrarlos aquí?</p>
+    <label class="casilla"><input type="checkbox" id="migrar-comprobar" checked> <span>Comprobar en cada inicio</span></label>
+    <div class="acciones">
+      <button id="migrar-si" class="boton" type="button">Sí</button>
+      <button id="migrar-no" class="boton secundario" type="button">No</button>
+    </div>
+  </div>
 </dialog>
 
 <!-- Actualización descargada -->

@@ -70,12 +70,15 @@ def test_version_sin_sumas_no_es_instalable_y_pagina_segura():
     assert nov.pagina == "https://github.com/jorgegutisego95/PyLore/releases/tag/v0.9.0"
 
 
-def test_tipo_de_instalacion(monkeypatch):
+def test_tipo_de_instalacion(monkeypatch, tmp_path):
     monkeypatch.setattr(A.system, "esta_empaquetado", lambda: False)
     assert A.tipo_instalacion() == "fuente"
     monkeypatch.setattr(A.system, "esta_empaquetado", lambda: True)
     monkeypatch.setattr(A.sys, "platform", "win32")
-    assert A.tipo_instalacion() == "windows"
+    monkeypatch.setattr(A.system, "carpeta_app", lambda: tmp_path)
+    assert A.tipo_instalacion() == "windows"  # portable
+    (tmp_path / "unins000.exe").write_bytes(b"MZ")  # lo deja el instalador
+    assert A.tipo_instalacion() == "windows-instalado"
     monkeypatch.setattr(A.sys, "platform", "linux")
     monkeypatch.setenv("APPIMAGE", "/x/PyLore.AppImage")
     assert A.tipo_instalacion() == "appimage"
@@ -338,6 +341,38 @@ def test_entorno_limpio(monkeypatch):
     entorno = A.entorno_limpio()
     assert entorno["HOME"] == "/home/ana" and entorno["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
     assert not {"APPIMAGE", "APPDIR", "LD_LIBRARY_PATH", "PYTHONHOME", "_PYI_PARENT_PROCESS_LEVEL", "_MEIPASS2"} & set(entorno)
+
+
+# ─── Copia instalada en Windows ───────────────────────────────────────────────────────────────
+def test_cada_copia_de_windows_descarga_lo_suyo():
+    """El portable nuevo acaba como el de siempre, así las versiones ya repartidas lo siguen encontrando."""
+    nombres = ("PyLore-{v}-Portable-Windows-x64.zip", "PyLore-{v}-Windows-x64-Setup.exe", "SHA256SUMS.txt")
+    publicada = [_version("v9.0.0", assets=nombres)]
+    assert A.elegir_version(publicada, "0.3.0", "windows").archivo == "PyLore-9.0.0-Portable-Windows-x64.zip"
+    assert A.elegir_version(publicada, "0.3.0", "windows-instalado").archivo == "PyLore-9.0.0-Windows-x64-Setup.exe"
+
+
+def test_la_copia_instalada_se_actualiza_con_el_instalador(tmp_path, monkeypatch):
+    app = tmp_path / "50% dto" / "PyLore"
+    app.mkdir(parents=True)
+    trabajo = tmp_path / "update"
+    trabajo.mkdir()
+    instalador = trabajo / "PyLore-99.0.0-Windows-x64-Setup.exe"
+    instalador.write_bytes(b"MZ")
+    assert A.preparar_instalacion("windows-instalado", instalador, trabajo) is None and instalador.is_file()
+    A.guardar_pendiente(trabajo, "99.0.0", instalador)
+    lanzados = []
+    monkeypatch.setattr(A.system, "carpeta_app", lambda: app)
+    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **k: lanzados.append((args, k)))
+    assert A.aplicar_pendiente("windows-instalado", trabajo, pid=99)
+    (args, k), = lanzados
+    texto = (trabajo / "install.cmd").read_text(encoding="utf-8")
+    assert args[1:] == ["/c", str(trabajo / "install.cmd")] and k["creationflags"] & 0x10
+    assert k["env"]["PYLORE_SETUP"] == str(instalador) and k["env"]["PYLORE_APP"] == str(app)
+    assert '"%PYLORE_SETUP%" /SILENT /SUPPRESSMSGBOXES /NORESTART /DIR="%PYLORE_APP%"' in texto
+    assert "PID eq 99" in texto and texto.index(":esperar") < texto.index("PYLORE_SETUP") < texto.index('start ""')
+    assert "50% dto" not in texto and "robocopy" not in texto
+    assert not (trabajo / A.PENDIENTE).exists()
 
 
 # ─── Actualizador completo (en segundo plano) ─────────────────────────────────────────────────

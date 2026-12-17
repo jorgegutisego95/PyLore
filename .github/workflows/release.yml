@@ -1,6 +1,6 @@
 name: Publicar versión
 
-# Compila el zip portátil de Windows, la AppImage de Linux y PyLore.app de macOS (Apple Silicon). En
+# Compila el zip portable y el instalador de Windows, la AppImage de Linux y PyLore.app de macOS (Apple Silicon). En
 # una etiqueta vX.Y.Z crea la versión en GitHub con las notas bilingües de docs/releases/vX.Y.Z.md (inglés y
 # castellano). Windows y Linux se publican sin esperar al Mac: GitHub a veces no tiene Mac libres y cancela
 # ese trabajo. El zip de Mac se añade a la misma versión cuando compila; si se cancela, basta con
@@ -44,12 +44,30 @@ jobs:
           cache-dependency-path: requirements*.txt
       - name: Instalar dependencias
         run: python -m pip install -r requirements-dev.txt
-      - name: Compilar el zip portátil (mismo script que en local)
+      - name: Instalar o poner al día Inno Setup
+        run: choco upgrade innosetup -y --no-progress
+      - name: Compilar el zip portable y el instalador (mismo script que en local)
         run: python packaging/build.py
+      - name: Probar el instalador (instalar, abrir la parte gráfica y desinstalar)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $setup = (Get-ChildItem dist/PyLore-*-Windows-x64-Setup.exe).FullName
+          $destino = "$env:LOCALAPPDATA\Programs\PyLore"
+          function Ejecutar($programa, $argumentos) {
+            $p = Start-Process $programa -ArgumentList $argumentos -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$programa terminó con el código $($p.ExitCode)" }
+          }
+          Ejecutar $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+          if (-not (Test-Path "$destino\unins000.exe")) { throw "No se ha instalado en $destino" }
+          Ejecutar "$destino\PyLore.exe" "--comprobar-ventana"
+          Ejecutar "$destino\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
       - uses: actions/upload-artifact@v7
         with:
           name: PyLore-Windows
-          path: dist/PyLore-*-Windows-x64.zip
+          path: |
+            dist/PyLore-*-Portable-Windows-x64.zip
+            dist/PyLore-*-Windows-x64-Setup.exe
 
   linux:
     needs: notas

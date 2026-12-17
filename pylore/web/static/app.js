@@ -1753,6 +1753,8 @@ async function cargarEstado() {
     $("#version").textContent = `PyLore ${e.version_app}`;
     if (e.aviso_disco) avisar(e.aviso_disco, "error", 0);
     pintarCola(e);
+    pintarMigracion(e);
+    if (dialogoMigrar.open) return;  // el asistente de la clave, después: al migrar puede que ya no haga falta
     if (!e.proveedores.some((p) => p.configurado) && !dialogoClave.open && !cargarEstado.asistenteMostrado) {
       cargarEstado.asistenteMostrado = true;
       abrirAsistenteClave();
@@ -1781,6 +1783,89 @@ $("#boton-github").addEventListener("click", () => abrirExterno("https://github.
 let sondeoActualizacion = null;
 let actualizacionOculta = false;  // «Más adelante»: solo durante esta sesión
 let preguntadaActualizacion = false;
+// ─── Versión portable: traer los datos de la instalable o de versiones anteriores ────────────
+const dialogoMigrar = $("#dialogo-migrar");
+let migrando = false;
+
+function abrirMigracion(comprobar) {
+  $("#migrar-comprobar").checked = comprobar;
+  dialogoMigrar.showModal();
+}
+
+function pintarMigracion(e) {
+  $("#bloque-migracion").classList.toggle("oculto", !(e.migracion.disponible || e.migracion.importar));
+  $("#boton-migrar").classList.toggle("oculto", !e.migracion.disponible);
+  $("#boton-importar").classList.toggle("oculto", !e.migracion.importar);
+  $("#boton-migrar").disabled = !e.migracion.hay_datos;
+  if (e.migracion.preguntar && !dialogoMigrar.open && !pintarMigracion.preguntada) {
+    pintarMigracion.preguntada = true;
+    abrirMigracion(e.ajustes.avisar_migracion);
+  }
+}
+
+async function responderMigracion(migrar) {
+  const botones = [$("#migrar-si"), $("#migrar-no"), $("#migrar-comprobar")];
+  botones.forEach((b) => { b.disabled = true; });
+  migrando = migrar;
+  if (migrar) $("#migrar-si").textContent = t("Migrando…");
+  try {
+    const r = await api("POST", "/api/migracion", { migrar, comprobar: $("#migrar-comprobar").checked });
+    if (migrar) {  // ajustes, cola, historial e idioma han cambiado: se vuelve a cargar la página
+      sessionStorage.setItem("pylore-migrado", String(r.pendientes));
+      location.reload();
+      return;
+    }
+    dialogoMigrar.close();
+    cargarEstado();
+  } catch (e) {
+    dialogoMigrar.close();
+    avisar(e.message, "error", 0);
+  }
+  migrando = false;
+  botones.forEach((b) => { b.disabled = false; });
+  $("#migrar-si").textContent = t("Sí");
+}
+
+$("#migrar-si").addEventListener("click", () => responderMigracion(true));
+$("#migrar-no").addEventListener("click", () => responderMigracion(false));
+dialogoMigrar.addEventListener("cancel", (e) => { if (migrando) e.preventDefault(); });
+$("#boton-migrar").addEventListener("click", () => abrirMigracion(estadoApp.ajustes?.avisar_migracion ?? true));
+
+$("#boton-importar").addEventListener("click", async () => {
+  const boton = $("#boton-importar");
+  const texto = boton.textContent;
+  boton.disabled = true;
+  try {
+    let r = await api("POST", "/api/migracion/importar", {});
+    if (r.pedir) {  // en el navegador no hay selector de carpetas del sistema
+      const carpeta = prompt(t("Escribe la ruta de la carpeta de PyLore portable:"));
+      if (!carpeta) return;
+      boton.textContent = t("Importando…");
+      r = await api("POST", "/api/migracion/importar", { carpeta });
+    }
+    if (r.cancelado) return;
+    sessionStorage.setItem("pylore-importado", "1");
+    location.reload();
+  } catch (e) {
+    avisar(e.message, "error", 0);
+  } finally {
+    boton.disabled = false;
+    boton.textContent = texto;
+  }
+});
+
+if (sessionStorage.getItem("pylore-importado")) {
+  sessionStorage.removeItem("pylore-importado");
+  tostada(t("Traducciones importadas."));
+}
+
+const migrado = sessionStorage.getItem("pylore-migrado");
+if (migrado !== null) {
+  sessionStorage.removeItem("pylore-migrado");
+  if (Number(migrado)) avisar(t("Se ha migrado todo, pero {n} archivos estaban abiertos en otro programa y siguen también en la carpeta antigua.", { n: migrado }), "error", 0);
+  else tostada(t("Traducciones migradas."));
+}
+
 const dialogoActualizar = $("#dialogo-actualizar");
 
 function pintarActualizacion(a, manual = false) {

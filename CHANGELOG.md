@@ -5,6 +5,22 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+### Añadido
+- **Instalador para Windows** (`PyLore-x.y.z-Windows-x64-Setup.exe`): se instala para tu usuario sin pedir
+  administrador, aparece en el menú Inicio y se quita desde Windows conservando ajustes y traducciones. Se
+  actualiza solo, como la otra versión.
+
+- **Migrar a la versión portable:** si encuentra datos de la versión instalable o de una anterior, pregunta si
+  quieres traerlos («Comprobar en cada inicio» decide si vuelve a preguntar). También hay un botón en
+  **Ajustes**. Se copia todo antes de borrar nada y ningún PDF se sobrescribe.
+- **Importar en la versión instalada:** el botón **Importar traducciones de la versión portable** (en
+  **Ajustes**) copia los datos de la carpeta portable que elijas, sin tocarla.
+
+### Cambiado
+- El zip de Windows pasa a llamarse **portable** (`PyLore-x.y.z-Portable-Windows-x64.zip`) y ahora lo es de
+  verdad: guarda ajustes, historial, glosario y traducciones en su propia carpeta. Las copias que ya tengas se
+  siguen actualizando y, al abrirse, te ofrecen traer sus datos.
+
 ## [0.6.3] — 2026-12-17
 
 ### Corregido

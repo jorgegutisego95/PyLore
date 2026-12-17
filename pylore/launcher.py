@@ -148,11 +148,15 @@ def main(abrir_navegador: bool = True, ventana: bool = True) -> int:
         log.info("Se cierra PyLore para instalar la actualización pendiente.")
         return 0
 
+    system.marcar_en_marcha()
+
     import uvicorn
 
+    from . import migracion
     from .jobs import GestorTrabajos
     from .web.server import crear_app
 
+    migracion.reubicar()  # la portable movida de sitio: antes de leer la cola
     gestor = GestorTrabajos()
     gestor.al_terminar.append(
         lambda t: _notificar_sistema(
@@ -267,7 +271,14 @@ def _abrir_ventana(url: str, app, gestor) -> None:
             ))
         return True
 
+    def dialogo_carpeta() -> str | None:
+        r = ventana.create_file_dialog(webview.FileDialog.FOLDER)
+        if not r:
+            return None
+        return r if isinstance(r, str) else r[0]
+
     app.state.dialogo_guardar = dialogo_guardar
+    app.state.dialogo_carpeta = dialogo_carpeta
     app.state.al_apagar = ventana.destroy
     ventana.events.closing += al_cerrar
     almacen = system.carpeta_usuario() / "window"

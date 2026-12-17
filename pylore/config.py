@@ -75,6 +75,8 @@ class Ajustes:
     idioma_interfaz: str = "auto"
     # Al abrir PyLore, preguntar a GitHub si hay una versión nueva (no envía ningún dato personal).
     buscar_actualizaciones: bool = True
+    # Versión portable: al abrir, avisar si la instalable o una anterior han dejado datos que traer.
+    avisar_migracion: bool = True
     # Fuentes elegidas por el usuario para las familias que no tiene instaladas (se recuerdan para los
     # siguientes PDF): {familia normalizada: «sistema:<clave>» | «archivo:<nombre en data/fonts>»}.
     fuentes_elegidas: dict[str, str] = field(default_factory=dict)

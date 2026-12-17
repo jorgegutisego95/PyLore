@@ -6,7 +6,8 @@
     python packaging/build.py --conservar     # no borra la carpeta intermedia dist/PyLore
 
 Linux   → dist/PyLore-<versión>-x86_64.AppImage   (con packaging/appimage.sh)
-Windows → dist/PyLore-<versión>-Windows-x64.zip  (portátil: se descomprime y se abre PyLore.exe)
+Windows → dist/PyLore-<versión>-Portable-Windows-x64.zip  (portable: se descomprime y se abre PyLore.exe)
+          dist/PyLore-<versión>-Windows-x64-Setup.exe     (instalador; necesita Inno Setup 6)
 macOS   → dist/PyLore-<versión>-macOS-arm64.zip   (PyLore.app, para Mac con Apple Silicon)
 
 Se borran build/, dist/ y las cachés de Python y de las herramientas de prueba. Se conservan las
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -129,11 +131,14 @@ def pyinstaller() -> None:
 
 
 def comprimir_portatil(carpeta: Path, destino: Path) -> Path:
-    """Zip con la carpeta del programa dentro (PyLore/PyLore.exe…). Los datos del usuario no van en
-    el zip: PyLore los guarda en su carpeta de usuario (%LOCALAPPDATA%\\PyLore)."""
+    """Zip con la carpeta del programa dentro (PyLore/PyLore.exe…) y la marca `portable.txt`, que hace
+    que PyLore guarde sus datos en esa misma carpeta."""
     destino.unlink(missing_ok=True)
-    archivo = shutil.make_archive(str(destino.with_suffix("")), "zip", root_dir=carpeta.parent, base_dir=carpeta.name)
-    return Path(archivo)
+    archivo = Path(shutil.make_archive(str(destino.with_suffix("")), "zip", root_dir=carpeta.parent, base_dir=carpeta.name))
+    with zipfile.ZipFile(archivo, "a") as z:  # la marca solo va en el zip: el instalador sale de la misma carpeta
+        z.writestr(f"{carpeta.name}/portable.txt",
+                   "Versión portable: PyLore guarda sus datos en esta carpeta. No borres este archivo.\r\n")
+    return archivo
 
 
 def comprimir_app(app: Path, destino: Path) -> Path:
@@ -151,11 +156,31 @@ def empaquetar(v: str) -> Path:
         paso("Creando el zip de macOS (PyLore.app)")
         return comprimir_app(DIST / "PyLore.app", DIST / f"PyLore-{v}-macOS-arm64.zip")
     if ES_WINDOWS:
-        paso("Creando el zip portátil de Windows")
-        return comprimir_portatil(DIST / "PyLore", DIST / f"PyLore-{v}-Windows-x64.zip")
+        paso("Creando el zip portable de Windows")
+        return comprimir_portatil(DIST / "PyLore", DIST / f"PyLore-{v}-Portable-Windows-x64.zip")
     paso("Creando la AppImage de Linux")
     ejecutar(["bash", "packaging/appimage.sh", "--sin-compilar"], env={**os.environ, "PYTHON": sys.executable})
     return DIST / f"PyLore-{v}-x86_64.AppImage"
+
+
+def buscar_iscc() -> str | None:
+    """El compilador de Inno Setup: en el PATH o donde lo deja su instalador."""
+    encontrado = shutil.which("iscc")
+    if encontrado:
+        return encontrado
+    for variable in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        base = os.environ.get(variable)
+        if base:
+            for carpeta in (Path(base), Path(base) / "Programs"):
+                if (carpeta / "Inno Setup 6" / "ISCC.exe").is_file():
+                    return str(carpeta / "Inno Setup 6" / "ISCC.exe")
+    return None
+
+
+def crear_instalador(v: str, iscc: str) -> Path:
+    paso("Creando el instalador de Windows")
+    ejecutar([iscc, f"/DVersion={v}", f"/DOrigen={DIST / 'PyLore'}", f"/DSalida={DIST}", str(RAIZ / "packaging" / "pylore.iss")])
+    return DIST / f"PyLore-{v}-Windows-x64-Setup.exe"
 
 
 def main() -> int:
@@ -163,6 +188,7 @@ def main() -> int:
     p.add_argument("--sin-pruebas", action="store_true", help="No pasar las pruebas antes de compilar.")
     p.add_argument("--solo-limpiar", action="store_true", help="Solo borrar los restos de compilaciones.")
     p.add_argument("--conservar", action="store_true", help="No borrar la carpeta intermedia dist/PyLore ni build/.")
+    p.add_argument("--sin-instalador", action="store_true", help="Windows: solo el zip portable (no hace falta Inno Setup).")
     args = p.parse_args()
 
     for flujo in (sys.stdout, sys.stderr):  # consolas de Windows en cp1252: que los acentos no rompan nada
@@ -173,25 +199,34 @@ def main() -> int:
     if args.solo_limpiar:
         return 0
     v = version()
+    iscc = buscar_iscc() if ES_WINDOWS and not args.sin_instalador else None
+    if ES_WINDOWS and not args.sin_instalador and iscc is None:  # antes de compilar, no después
+        print("\nERROR: falta Inno Setup 6 (https://jrsoftware.org/isdl.php). Para compilar solo el portable: --sin-instalador.",
+              file=sys.stderr)
+        return 1
     print(f"    PyLore {v} · {sys.platform} · Python {sys.version.split()[0]}")
     try:
         if not args.sin_pruebas:
             pruebas()
         pyinstaller()
-        final = empaquetar(v)
+        finales = [empaquetar(v)]
+        if iscc:
+            finales.append(crear_instalador(v, iscc))
     except subprocess.CalledProcessError as exc:
         print(f"\nERROR: falló «{' '.join(str(o) for o in exc.cmd)}» (código {exc.returncode}).", file=sys.stderr)
         return exc.returncode or 1
-    if not final.is_file():
-        print(f"\nERROR: no se ha generado {final}.", file=sys.stderr)
-        return 1
+    for final in finales:
+        if not final.is_file():
+            print(f"\nERROR: no se ha generado {final}.", file=sys.stderr)
+            return 1
     if not args.conservar:
         paso("Borrando archivos intermedios")
         borrar(DIST / "PyLore")
         borrar(DIST / "PyLore.app")
         borrar(BUILD)
     minutos = (time.monotonic() - inicio) / 60
-    print(f"\nListo en {minutos:.1f} min: {final} ({final.stat().st_size / 1024**2:,.0f} MB)".replace(",", "."))
+    for final in finales:
+        print(f"\nListo en {minutos:.1f} min: {final} ({final.stat().st_size / 1024**2:.0f} MB)")
     return 0
 
 

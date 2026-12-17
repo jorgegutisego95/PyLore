@@ -24,6 +24,7 @@ pylore/
 ├── providers/            Gemini, OpenAI y Anthropic (API key) con errores normalizados
 ├── credentials.py        Claves en el llavero del sistema (keyring) con reserva .env
 ├── config.py             Ajustes
+├── migracion.py          Solo Windows: la portable migra los datos de la instalable y la instalable importa los de una portable.
 ├── system.py             Carpetas (portables o de usuario), migración de nombres antiguos y
 │                         apertura de programas del sistema con el entorno limpio
 ├── pdftools.py           Utilidades de PDF, motor de OCR local (RapidOCR) y verificación de la traducción
@@ -40,7 +41,7 @@ pylore/
 ├── logs.py               Registro sin secretos
 └── resources/            Glosario de ejemplo, icono y catálogo de traducciones
 
-packaging/                Compilación (build.py, pylore.spec, appimage.sh; PyLore.app en macOS), limpieza (clean.py),
+packaging/                Compilación (build.py, pylore.spec, appimage.sh; instalador de Windows pylore.iss; PyLore.app en macOS), limpieza (clean.py),
                           iconos (icons.py) y catálogo de textos (i18n_tool.py)
 tests/                    Pruebas (pytest) y regression/ con el PDF de regresión
 pylore.sh, pylore.bat     Lanzadores: abrir (sin argumentos), build y clean

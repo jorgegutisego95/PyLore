@@ -22,11 +22,11 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import ID_APP, NOMBRE_APP, __version__, config, credentials, i18n, logs, pdftools, system, usage
+from .. import ID_APP, NOMBRE_APP, __version__, config, credentials, i18n, logs, migracion, pdftools, system, usage
 from .. import glossary as glosario_mod
 from ..engine.pipeline import OpcionesTraduccion
 from ..i18n import N_, tr
@@ -142,6 +142,8 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     app.state.servidor = None  # lo rellena iniciar.py (para «Cerrar programa»)
     app.state.dialogo_guardar = None  # en la ventana propia: función (nombre) -> ruta elegida o None
     app.state.al_apagar = None  # en la ventana propia: cierra la ventana
+    app.state.dialogo_carpeta = None  # en la ventana propia: función () -> carpeta elegida o None
+    app.state.migracion_respondida = False  # la ventana de migrar se enseña una vez por sesión
     cache_paginas: dict[tuple, bytes | dict] = {}  # imágenes de página y su capa de texto
     # PyMuPDF no admite que varios hilos lo usen a la vez (puede cerrar el programa sin aviso), y FastAPI
     # atiende en paralelo las páginas que pide la vista previa: se dibujan de una en una.
@@ -217,6 +219,61 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
     def _estado_proveedores() -> list[dict]:
         return [obtener_proveedor(p).estado() for p in proveedores_disponibles()]
 
+    def _estado_migracion(ajustes: config.Ajustes) -> dict:
+        hay = migracion.hay_datos()
+        return {"disponible": migracion.disponible(), "hay_datos": hay, "importar": migracion.puede_importar(),
+                "preguntar": hay and ajustes.avisar_migracion and not app.state.migracion_respondida}
+
+    @app.post("/api/migracion/importar")
+    def importar_portable(datos: dict = Body(...)):  # noqa: B008 - así declara FastAPI el cuerpo
+        """La versión instalada copia los datos de una portable. Sin `carpeta`, se elige con el selector del
+        sistema; en el navegador no lo hay y se responde `pedir` para que la interfaz pida la ruta."""
+        if not migracion.puede_importar():
+            raise HTTPException(400, tr("Solo la versión instalada puede importar de una portable."))
+        carpeta = str(datos.get("carpeta") or "").strip().strip('"')
+        if not carpeta:
+            if app.state.dialogo_carpeta is None:
+                return {"pedir": True}
+            carpeta = app.state.dialogo_carpeta()
+            if not carpeta:
+                return {"cancelado": True}
+        try:
+            resultado = gestor.cambiar_datos(lambda: migracion.importar(Path(carpeta)))
+        except ValueError as exc:
+            raise HTTPException(400, tr(str(exc))) from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, tr("Hay traducciones en marcha: espera a que terminen o cancélalas antes de migrar.")) from exc
+        except OSError as exc:
+            log.exception("No se pudieron importar los datos")
+            raise HTTPException(500, tr("No se pudo importar y no se ha cambiado nada. Comprueba que hay espacio en "
+                                        "disco y que los PDF no están abiertos.")) from exc
+        i18n.fijar_idioma(config.cargar_ajustes().idioma_interfaz)
+        return {"ok": True, "movidos": resultado.movidos}
+
+    @app.post("/api/migracion")
+    def responder_migracion(datos: dict = Body(...)):  # noqa: B008 - así declara FastAPI el cuerpo
+        """Respuesta a la ventana de la versión portable (o el botón de Ajustes): `migrar` trae los datos de
+        la instalable o de versiones anteriores; `comprobar` es la casilla «Comprobar en cada inicio»."""
+        if not migracion.disponible():
+            raise HTTPException(400, tr("Solo la versión portable puede traer los datos de otra."))
+        resultado = None
+        if datos.get("migrar"):
+            try:
+                resultado = gestor.cambiar_datos(migracion.migrar)
+            except RuntimeError as exc:
+                raise HTTPException(409, tr("Hay traducciones en marcha: espera a que terminen o cancélalas antes de migrar.")) from exc
+            except OSError as exc:
+                log.exception("No se pudieron migrar los datos")
+                raise HTTPException(500, tr("No se pudo migrar y no se ha cambiado nada. Comprueba que hay espacio en "
+                                            "disco y que los PDF no están abiertos.")) from exc
+        ajustes = config.cargar_ajustes()
+        ajustes.avisar_migracion = bool(datos.get("comprobar", True))
+        config.guardar_ajustes(ajustes)
+        i18n.fijar_idioma(ajustes.idioma_interfaz)
+        app.state.migracion_respondida = True
+        return {"ok": True, "movidos": resultado.movidos if resultado else 0,
+                "pendientes": resultado.pendientes if resultado else 0}
+
     @app.get("/api/estado")
     def estado():
         ajustes = config.cargar_ajustes()
@@ -234,6 +291,7 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             "ventana_propia": app.state.dialogo_guardar is not None,
             "biblioteca": str(system.carpeta_biblioteca()),
             "aviso_disco": comprobar_espacio(system.carpeta_usuario()),
+            "migracion": _estado_migracion(ajustes),
             **gestor.instantanea(),
         }
 

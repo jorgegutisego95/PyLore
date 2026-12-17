@@ -6,18 +6,20 @@ portátil, en carpetas que el actualizador no toca), así que actualizar es solo
 1. **Comprobar** (`comprobar`): pregunta a GitHub por la última versión publicada. A quien usa
    una versión estable solo se le ofrecen versiones estables; a quien usa una beta, también betas. No se
    envía ningún dato personal: solo la petición pública a la API de GitHub.
-2. **Descargar** (`descargar`): el archivo de este sistema (`…-Windows-x64.zip`, `…-x86_64.AppImage`
-   o `…-macOS-arm64.zip`) y `SHA256SUMS.txt`, de la misma versión. Si la suma no coincide, no se instala nada.
-   En Windows y macOS se descomprime en ese mismo paso (`preparar_instalacion`): la actualización solo se
+2. **Descargar** (`descargar`): el archivo de esta copia (`…-Windows-x64.zip` si es la portable,
+   `…-Windows-x64-Setup.exe` si se instaló, `…-x86_64.AppImage` o `…-macOS-arm64.zip`) y `SHA256SUMS.txt`, de la misma versión. Si la suma no coincide, no se instala nada.
+   En la portable de Windows y en macOS se descomprime en ese mismo paso (`preparar_instalacion`): la actualización solo se
    ofrece cuando está lista, y aceptarla la instala al instante.
 3. **Instalar**:
    - Linux (`instalar_appimage`): la AppImage nueva sustituye a la que está abierta, con el mismo
      nombre (los accesos directos siguen valiendo). Linux permite cambiar el archivo de un programa
      en marcha: el que está abierto sigue funcionando hasta que se cierra.
-   - Windows (`lanzar_windows`): un programa no puede sobrescribirse mientras se ejecuta, así que
+   - Windows portable (`lanzar_windows`): un programa no puede sobrescribirse mientras se ejecuta, así que
      la versión nueva, ya descomprimida aparte, la copia un script que, en una consola visible, espera a que PyLore
      se cierre, copia los archivos nuevos encima (sin borrar nada fuera de `_internal`, la carpeta
      propia del programa) y vuelve a abrirlo.
+   - Windows instalado (`lanzar_instalador`): el mismo tipo de script espera a que PyLore se cierre,
+     pasa el instalador nuevo en silencio sobre la carpeta instalada y vuelve a abrirlo.
    - macOS (`lanzar_macos`): con `PyLore.app` ya descomprimida aparte (con `ditto`), un script espera a
      que PyLore se cierre, cambia la aplicación vieja por la nueva (si falla, deja la vieja) y la abre.
 4. La descarga queda **pendiente** hasta que se acepta («Sí») o, con «Más tarde», hasta el
@@ -97,11 +99,13 @@ def app_macos() -> Path | None:
 
 
 def tipo_instalacion() -> str:
-    """«appimage» (Linux empaquetado), «windows» (zip portátil), «macos» (PyLore.app) o «fuente» (sin empaquetar)."""
+    """«appimage» (Linux empaquetado), «windows» (zip portable), «windows-instalado» (con el instalador),
+    «macos» (PyLore.app) o «fuente» (sin empaquetar)."""
     if not system.esta_empaquetado():
         return "fuente"
     if sys.platform.startswith("win"):
-        return "windows"
+        # El desinstalador solo existe en la copia que puso el instalador.
+        return "windows-instalado" if (system.carpeta_app() / "unins000.exe").is_file() else "windows"
     if sys.platform == "darwin":
         return "macos" if app_macos() is not None else "fuente"
     if os.environ.get("APPIMAGE"):
@@ -111,6 +115,7 @@ def tipo_instalacion() -> str:
 
 def patron_archivo(tipo: str) -> re.Pattern | None:
     return {"windows": re.compile(r"^PyLore-.+-Windows-x64\.zip$"),
+            "windows-instalado": re.compile(r"^PyLore-.+-Windows-x64-Setup\.exe$"),
             "appimage": re.compile(r"^PyLore-.+-x86_64\.AppImage$"),
             "macos": re.compile(r"^PyLore-.+-macOS-arm64\.zip$")}.get(tipo)
 
@@ -376,6 +381,62 @@ def extraer_zip(zip_ruta: Path, destino: Path, progreso: Callable[[int, int], No
     return carpeta
 
 
+def _esperar_cierre(pid: int, version: str, destino: str) -> list[str]:
+    """Principio común de los dos scripts de Windows: avisa, espera (hasta 3 minutos) a que se cierre el
+    proceso `pid` y salta a la etiqueta `destino`; si no se cierra, a `:ocupado`."""
+    sistema = r"%SystemRoot%\System32"
+    return [
+        "@echo off",
+        "setlocal DisableDelayedExpansion",
+        f"{sistema}\\chcp.com 65001 >nul",
+        "title PyLore",
+        "set PYINSTALLER_RESET_ENVIRONMENT=1",
+        "echo.",
+        f"echo   PyLore se está actualizando a la versión {version}.",
+        "echo   Se abrirá en cuanto acabe la actualización. No cierres esta ventana.",
+        "echo.",
+        "set /a ESPERAS=0",
+        ":esperar",
+        f'{sistema}\\tasklist.exe /FI "PID eq {pid}" /NH 2>nul | {sistema}\\find.exe " {pid} " >nul',
+        f"if errorlevel 1 goto {destino}",
+        "set /a ESPERAS+=1",
+        "if %ESPERAS% GEQ 180 goto ocupado",
+        f"{sistema}\\ping.exe -n 2 127.0.0.1 >nul",
+        "goto esperar",
+    ]
+
+
+def script_instalador(pid: int, version: str) -> str:
+    """Script de cmd de la copia instalada: espera a que se cierre PyLore, pasa el instalador nuevo (en
+    silencio, sobre la misma carpeta) y vuelve a abrirlo. Las rutas van por variables de entorno
+    (PYLORE_SETUP, PYLORE_APP, PYLORE_LOG), como en `script_windows`."""
+    sistema = r"%SystemRoot%\System32"
+    return "\r\n".join(_esperar_cierre(pid, version, "instalar") + [
+        ":instalar",
+        "echo   Instalando la versión nueva...",
+        '"%PYLORE_SETUP%" /SILENT /SUPPRESSMSGBOXES /NORESTART /DIR="%PYLORE_APP%" /LOG="%PYLORE_LOG%.setup"',
+        "if errorlevel 1 goto fallo",
+        "echo   Listo. Abriendo PyLore...",
+        'start "" "%PYLORE_APP%\\PyLore.exe"',
+        f"{sistema}\\ping.exe -n 3 127.0.0.1 >nul",
+        "exit /b 0",
+        ":ocupado",
+        'echo PyLore no se cerró a tiempo: no se ha instalado nada. >> "%PYLORE_LOG%"',
+        "echo   PyLore no se ha cerrado: la actualización se ha cancelado sin tocar nada.",
+        f"{sistema}\\ping.exe -n 10 127.0.0.1 >nul",
+        "exit /b 1",
+        ":fallo",
+        'echo No se pudo actualizar PyLore. >> "%PYLORE_LOG%"',
+        "echo.",
+        "echo   No se pudo completar la actualización. PyLore se abrirá de nuevo.",
+        'echo   Detalles: "%PYLORE_LOG%.setup"',
+        'start "" "%PYLORE_APP%\\PyLore.exe"',
+        f"{sistema}\\ping.exe -n 10 127.0.0.1 >nul",
+        "exit /b 1",
+        "",
+    ])
+
+
 def script_windows(pid: int, version: str) -> str:
     """Script de cmd (siempre el mismo) que se abre en una consola visible: avisa de lo que hace,
     espera a que se cierre PyLore, copia la versión nueva y vuelve a abrirlo.
@@ -391,24 +452,7 @@ def script_windows(pid: int, version: str) -> str:
       Códigos: 0-7 bien, 8 o más, error. Los programas se llaman con su ruta completa.
     - El `PyLore.exe` nuevo se abre con `PYINSTALLER_RESET_ENVIRONMENT=1` (ver `entorno_limpio`)."""
     sistema = r"%SystemRoot%\System32"
-    return "\r\n".join([
-        "@echo off",
-        "setlocal DisableDelayedExpansion",
-        f"{sistema}\\chcp.com 65001 >nul",
-        "title PyLore",
-        "set PYINSTALLER_RESET_ENVIRONMENT=1",
-        "echo.",
-        f"echo   PyLore se está actualizando a la versión {version}.",
-        "echo   Se abrirá en cuanto acabe la actualización. No cierres esta ventana.",
-        "echo.",
-        "set /a ESPERAS=0",
-        ":esperar",
-        f'{sistema}\\tasklist.exe /FI "PID eq {pid}" /NH 2>nul | {sistema}\\find.exe " {pid} " >nul',
-        "if errorlevel 1 goto copiar",
-        "set /a ESPERAS+=1",
-        "if %ESPERAS% GEQ 180 goto ocupado",
-        f"{sistema}\\ping.exe -n 2 127.0.0.1 >nul",
-        "goto esperar",
+    return "\r\n".join(_esperar_cierre(pid, version, "copiar") + [
         ":copiar",
         "echo   Copiando la versión nueva...",
         f'{sistema}\\robocopy.exe "%PYLORE_NUEVA%\\_internal" "%PYLORE_APP%\\_internal" /MIR /R:60 /W:2 /NFL /NDL /NJH /NJS /NP /LOG:"%PYLORE_LOG%"',
@@ -447,7 +491,8 @@ def _preparada_valida(carpeta: Path) -> bool:
 def preparar_instalacion(tipo: str, archivo: Path, trabajo: Path,
                          progreso: Callable[[int, int], None] | None = None) -> Path | None:
     """Tras descargar y comprobar la suma: descomprime la versión nueva en `trabajo/new` (Windows y macOS)
-    y borra el zip. Devuelve la carpeta lista para instalar, o None si no hace falta (AppImage)."""
+    y borra el zip. Devuelve la carpeta lista para instalar, o None si no hace falta (AppImage e
+    instalador de Windows)."""
     if tipo == "windows":
         nueva = extraer_zip(archivo, trabajo / "new", progreso)
     elif tipo == "macos":
@@ -461,13 +506,23 @@ def preparar_instalacion(tipo: str, archivo: Path, trabajo: Path,
 def lanzar_windows(nueva: Path, app: Path, trabajo: Path, pid: int, version: str) -> Path:
     """Abre (en una consola visible) el script que copia la versión nueva, ya descomprimida en `nueva`,
     en cuanto el proceso `pid` se cierre. Devuelve la ruta del script."""
+    rutas = {"PYLORE_NUEVA": str(nueva).rstrip("\\/")}  # «D:\» acabaría en «"D:\"», que robocopy lee mal
+    return _lanzar_script(script_windows(pid, version), rutas, app, trabajo, version)
+
+
+def lanzar_instalador(instalador: Path, app: Path, trabajo: Path, pid: int, version: str) -> Path:
+    """Abre (en una consola visible) el script que pasa el instalador nuevo en cuanto el proceso `pid`
+    se cierre. Devuelve la ruta del script."""
+    return _lanzar_script(script_instalador(pid, version), {"PYLORE_SETUP": str(instalador)}, app, trabajo, version)
+
+
+def _lanzar_script(texto: str, rutas: dict[str, str], app: Path, trabajo: Path, version: str) -> Path:
     if not se_puede_escribir(app):
         raise ErrorActualizacion(N_("No se puede escribir en la carpeta del programa: descarga la versión nueva desde su página."))
     script = trabajo / "install.cmd"
     # cmd lee el script en la página de códigos de la consola: chcp 65001 (UTF-8) va al principio.
-    script.write_text(script_windows(pid, version), encoding="utf-8")
-    entorno = entorno_limpio() | {
-        "PYLORE_NUEVA": str(nueva).rstrip("\\/"),  # «D:\» acabaría en «"D:\"», que robocopy lee mal
+    script.write_text(texto, encoding="utf-8")
+    entorno = entorno_limpio() | rutas | {
         "PYLORE_APP": str(app).rstrip("\\/"),
         "PYLORE_LOG": str(trabajo / "install.log"),
     }
@@ -583,6 +638,8 @@ def aplicar_pendiente(tipo: str, carpeta: Path, pid: int | None = None) -> bool:
         nueva = preparar_instalacion(tipo, pendiente["archivo"], carpeta)
     if tipo == "windows":
         lanzar_windows(nueva, system.carpeta_app(), carpeta, pid, pendiente["version"])
+    elif tipo == "windows-instalado":
+        lanzar_instalador(pendiente["archivo"], system.carpeta_app(), carpeta, pid, pendiente["version"])
     elif tipo == "macos" and app_macos() is not None:
         lanzar_macos(nueva, app_macos(), carpeta, pid, pendiente["version"])
     elif tipo == "appimage" and os.environ.get("APPIMAGE"):
@@ -651,7 +708,7 @@ class Actualizador:
         if registro.is_file():
             texto = registro.read_text(encoding="utf-8", errors="replace")
             if "No se pudo" in texto or "no se cerró" in texto:
-                log.warning("La última actualización falló; registro de robocopy:\n%s", texto[-4000:])
+                log.warning("La última actualización falló; registro de la instalación:\n%s", texto[-4000:])
         shutil.rmtree(self.carpeta(), ignore_errors=True)
 
     def publico(self) -> dict:

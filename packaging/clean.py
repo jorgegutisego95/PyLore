@@ -83,11 +83,11 @@ def grupos(inicio: Path | None = None) -> list[Grupo]:
     version = _version_actual()
     carpetas_appimage = [RAIZ / "dist", casa / "Escritorio", casa / "Desktop", casa / "Descargas", casa / "Downloads"]
     antiguas = sorted({a for c in carpetas_appimage if c.is_dir()
-                       for a in [*c.glob("PyLore-*.AppImage"), *c.glob("PyLore-*-Windows-x64.zip")]
+                       for a in [*c.glob("PyLore-*.AppImage"), *c.glob("PyLore-*-Windows-x64.zip"), *c.glob("PyLore-*-Windows-x64-Setup.exe")]
                        if version and f"-{version}-" not in a.name})
     return [
         Grupo("Datos de la aplicación instalada", "Ajustes, cola, historial, consumo y perfil de la ventana de la "
-              "AppImage o del .zip de Windows. Se vuelve a crear vacío al abrir PyLore.", datos_app),
+              "AppImage o de Windows (instalada o portable). Se vuelve a crear vacío al abrir PyLore.", datos_app),
         Grupo("Datos al usarlo desde el código", "Lo mismo, pero de pylore.sh / pylore.bat (carpetas data/ y window/ "
               "dentro de PyLore, o datos/ y ventana/ de versiones anteriores).",
               [RAIZ / "data", RAIZ / "window", RAIZ / "datos", RAIZ / "ventana"]),
@@ -99,7 +99,7 @@ def grupos(inicio: Path | None = None) -> list[Grupo]:
         Grupo("Restos de compilación", "Carpetas intermedias de «pylore.sh build» / «pylore.bat build».",
               [RAIZ / "build", RAIZ / "packaging" / "build", RAIZ / ".pytest_cache", RAIZ / ".ruff_cache"]),
         Grupo("Accesos directos", "Del menú de aplicaciones y del escritorio. pylore.sh los vuelve a crear.", accesos),
-        Grupo(f"Versiones antiguas de PyLore (se conserva la {version})", "AppImages y .zip de versiones anteriores.",
+        Grupo(f"Versiones antiguas de PyLore (se conserva la {version})", "AppImages, instaladores y .zip de versiones anteriores.",
               antiguas),
     ]
 

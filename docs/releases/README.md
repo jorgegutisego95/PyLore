@@ -19,7 +19,7 @@ Formato (los dos apartados son obligatorios y van en este orden):
 - …
 
 ### Downloads
-- Windows: `PyLore-X.Y.Z-Windows-x64.zip` · Linux: `PyLore-X.Y.Z-x86_64.AppImage`
+- Windows: `PyLore-X.Y.Z-Windows-x64-Setup.exe` (instalador) o `PyLore-X.Y.Z-Portable-Windows-x64.zip` (portable) · Linux: `PyLore-X.Y.Z-x86_64.AppImage`
 
 ---
 
@@ -34,7 +34,7 @@ Formato (los dos apartados son obligatorios y van en este orden):
 - …
 
 ### Descargas
-- Windows: `PyLore-X.Y.Z-Windows-x64.zip` · Linux: `PyLore-X.Y.Z-x86_64.AppImage`
+- Windows: `PyLore-X.Y.Z-Windows-x64-Setup.exe` (instalador) o `PyLore-X.Y.Z-Portable-Windows-x64.zip` (portable) · Linux: `PyLore-X.Y.Z-x86_64.AppImage`
 ```
 
 Antes de publicar conviene compilar y probar en local con `./pylore.sh build` (Linux) o

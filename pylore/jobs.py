@@ -569,6 +569,22 @@ class GestorTrabajos:
         with self._lock:
             return any(self._trabajos[i].estado in ESTADOS_ACTIVOS | {Estado.EN_COLA} for i in self._orden)
 
+    def cambiar_datos(self, cambiar: Callable[[], object]) -> object:
+        """Ejecuta `cambiar`, que reescribe la carpeta de datos, sin que nadie añada ni traduzca mientras,
+        y vuelve a leer la cola. RuntimeError (sin cambiar nada) si hay algo traduciéndose o en cola."""
+        with self._lock:
+            if self.ocupado():
+                raise RuntimeError("hay trabajos en marcha")
+            self._guardar_cola()
+            try:
+                return cambiar()
+            finally:
+                self._trabajos.clear()
+                self._orden.clear()
+                self._cancelaciones.clear()
+                self._cargar_cola()
+                self._tocar()
+
     def esperar_vacia(self) -> None:
         while self.ocupado() and not self._parar_todo.is_set():
             time.sleep(0.5)

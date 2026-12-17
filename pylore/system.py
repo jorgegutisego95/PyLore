@@ -5,7 +5,7 @@ Hay dos tipos de carpetas:
 - `carpeta_app()`: la del programa. En desarrollo, la del proyecto; empaquetado, la del ejecutable
   (que puede ser de solo lectura: «Archivos de programa», el interior de un AppImage…).
 - `carpeta_usuario()`: donde el programa ESCRIBE (ajustes, historial, cola, registro, glosario).
-  * En desarrollo, o si junto al ejecutable hay un fichero `portable.txt`: la carpeta del programa.
+  * En desarrollo, o en la versión portable (`portable.txt` junto al ejecutable): la carpeta del programa.
   * Instalado: la carpeta de datos del usuario
     (Windows: %LOCALAPPDATA%\\PyLore · Linux: ~/.local/share/pylore).
 
@@ -27,6 +27,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import webbrowser
 from pathlib import Path
 
@@ -42,6 +43,22 @@ NOMBRE_ENV = ".env"
 NOMBRE_APP_CARPETA = "PyLore" if sys.platform.startswith("win") else "pylore"
 
 
+NOMBRE_EN_MARCHA = "PyLore-en-marcha"  # el instalador (packaging/pylore.iss) lo busca por este nombre
+
+
+def marcar_en_marcha() -> None:
+    """En Windows, deja constancia de que PyLore está abierto: el instalador y el desinstalador piden
+    cerrarlo antes de tocar sus archivos. Dura lo que el proceso."""
+    if sys.platform.startswith("win"):
+        import ctypes
+
+        ctypes.windll.kernel32.CreateMutexW(None, False, NOMBRE_EN_MARCHA)
+
+
+def es_windows() -> bool:
+    return sys.platform.startswith("win")
+
+
 def esta_empaquetado() -> bool:
     return bool(getattr(sys, "frozen", False))
 
@@ -53,16 +70,40 @@ def carpeta_app() -> Path:
 
 
 def es_portable() -> bool:
-    return not esta_empaquetado() or (carpeta_app() / "portable.txt").is_file()
+    """Desde el código, o con `portable.txt` junto al ejecutable (lo lleva el zip portable de Windows).
+    Si ahí no se puede escribir («Archivos de programa»), se guarda en la carpeta del usuario."""
+    if not esta_empaquetado():
+        return True
+    carpeta = carpeta_app()
+    return (carpeta / "portable.txt").is_file() and _se_puede_escribir_en(carpeta)
+
+
+def _se_puede_escribir_en(carpeta: Path) -> bool:
+    prueba = carpeta / f".pylore-portable-{os.getpid()}-{threading.get_ident()}"
+    try:
+        prueba.write_bytes(b"")
+        prueba.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def carpeta_usuario_instalada() -> Path:
+    """La carpeta de datos del usuario que usa PyLore instalado (exista o no)."""
+    from platformdirs import user_data_dir
+
+    return Path(user_data_dir(NOMBRE_APP_CARPETA, appauthor=False, roaming=False))
+
+
+def biblioteca_instalada() -> Path:
+    """Donde PyLore instalado guarda los PDF que se arrastran a la ventana."""
+    from platformdirs import user_documents_dir
+
+    return Path(user_documents_dir()) / "PyLore"
 
 
 def carpeta_usuario() -> Path:
-    if es_portable():
-        ruta = carpeta_app()
-    else:
-        from platformdirs import user_data_dir
-
-        ruta = Path(user_data_dir(NOMBRE_APP_CARPETA, appauthor=False, roaming=False))
+    ruta = carpeta_app() if es_portable() else carpeta_usuario_instalada()
     ruta.mkdir(parents=True, exist_ok=True)
     if ruta not in _MIGRADAS:
         _MIGRADAS.add(ruta)
@@ -205,12 +246,7 @@ def carpeta_trabajo(id_trabajo: str) -> Path:
 
 def carpeta_biblioteca() -> Path:
     """Donde se guardan los PDF que se arrastran a la ventana."""
-    if es_portable():
-        ruta = carpeta_app() / "manuales"
-    else:
-        from platformdirs import user_documents_dir
-
-        ruta = Path(user_documents_dir()) / "PyLore"
+    ruta = carpeta_app() / "manuales" if es_portable() else biblioteca_instalada()
     ruta.mkdir(parents=True, exist_ok=True)
     return ruta
 

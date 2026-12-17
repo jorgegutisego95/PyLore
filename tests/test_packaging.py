@@ -33,7 +33,8 @@ def test_zip_portatil(tmp_path):
     assert zip_hecho == destino
     with zipfile.ZipFile(zip_hecho) as z:
         nombres = set(z.namelist())
-    assert {"PyLore/PyLore.exe", "PyLore/_internal/base_library.zip"} <= nombres
+    assert {"PyLore/PyLore.exe", "PyLore/_internal/base_library.zip", "PyLore/portable.txt"} <= nombres  # guarda junto a sí
+    assert not (programa / "portable.txt").exists()  # el instalador sale de la misma carpeta, sin la marca
 
 
 
@@ -52,6 +53,37 @@ def test_zip_de_macos_se_firma_y_se_comprime_con_ditto(tmp_path, monkeypatch):
     assert ordenes == [["codesign", "--force", "--deep", "--sign", "-", app],
                        ["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, str(final)]]
     assert updater.patron_archivo("macos").match(final.name)
+
+
+def test_nombres_de_windows_los_reconoce_el_actualizador(tmp_path, monkeypatch):
+    from pylore import updater
+
+    compilar = _compilar()
+    monkeypatch.setattr(compilar, "ES_MAC", False)
+    monkeypatch.setattr(compilar, "ES_WINDOWS", True)
+    monkeypatch.setattr(compilar, "DIST", tmp_path)
+    (tmp_path / "PyLore").mkdir()
+    portable = compilar.empaquetar("0.7.0")
+    assert portable.name == "PyLore-0.7.0-Portable-Windows-x64.zip" and updater.patron_archivo("windows").match(portable.name)
+    ordenes = []
+    monkeypatch.setattr(compilar, "ejecutar", lambda orden, **k: ordenes.append(orden))
+    instalador = compilar.crear_instalador("0.7.0", "ISCC.exe")
+    assert updater.patron_archivo("windows-instalado").match(instalador.name)
+    (orden,), = [ordenes]
+    assert orden[0] == "ISCC.exe" and "/DVersion=0.7.0" in orden and orden[-1].endswith("pylore.iss")
+
+
+def test_el_instalador_no_pide_administrador_ni_borra_datos():
+    """Se instala en la carpeta del usuario (así el actualizador puede escribir) y coincide con lo que el
+    programa espera: el nombre del exclusivo de «en marcha» y el archivo que deja `_internal` limpio."""
+    from pylore import system
+
+    texto = (Path(__file__).resolve().parents[1] / "packaging" / "pylore.iss").read_text(encoding="utf-8-sig")
+    assert "PrivilegesRequired=lowest" in texto and r"DefaultDirName={localappdata}\Programs\PyLore" in texto
+    assert f"AppMutex={system.NOMBRE_EN_MARCHA}" in texto
+    assert r'Name: "{app}\_internal"' in texto
+    assert r'Name: "{app}\portable.txt"' in texto  # instalada encima de una portable, guarda en la carpeta del usuario
+    assert "[UninstallDelete]" not in texto  # desinstalar conserva ajustes, historial y traducciones
 
 
 # ─── limpiar ───────────────────────────────────────────────────────────────────────────────────
