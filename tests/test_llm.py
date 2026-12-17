@@ -179,32 +179,37 @@ def test_traductor_agrupa_las_peticiones_de_babeldoc():
 def test_cancelar_mientras_se_espera_la_peticion_conjunta():
     from pylore.engine.llm import TraduccionCancelada
 
-    parar = threading.Event()
-    soltar = threading.Event()
+    parar, enviando, soltar = threading.Event(), threading.Event(), threading.Event()
+    cancelados = []
 
     def enviar(p):
+        enviando.set()
         soltar.wait(5)
         return traducir_eco(p)
 
-    agrupador = AgrupadorLotes(enviar, max_lotes=2, ventana=0.1, parar=parar)
-    resultado = {}
+    # Con la ventana larga, la petición solo sale cuando los dos lotes están en el grupo: no depende
+    # de lo que tarde en arrancar cada hilo ni de cuál quede de líder.
+    agrupador = AgrupadorLotes(enviar, max_lotes=2, ventana=10, ventana_maxima=10, parar=parar)
 
-    def seguidor():
+    def pedir(frase):
         try:
-            agrupador.traducir(prompt_babeldoc(["B"]))
+            agrupador.traducir(prompt_babeldoc([frase]))
         except TraduccionCancelada as exc:
-            resultado["e"] = exc
+            cancelados.append(exc)
 
-    lider = threading.Thread(target=lambda: agrupador.traducir(prompt_babeldoc(["A"])))
-    lider.start()
-    time.sleep(0.05)  # que el primero sea el líder (el que hace la petición)
-    h = threading.Thread(target=seguidor)
-    h.start()
+    hilos = [threading.Thread(target=pedir, args=(frase,)) for frase in ("A", "B")]
+    for h in hilos:
+        h.start()
+    assert enviando.wait(5)
     parar.set()
-    h.join(3)
+    limite = time.monotonic() + 3
+    while not cancelados and time.monotonic() < limite:
+        time.sleep(0.01)
+    salio_sin_respuesta = len(cancelados) == 1  # el seguidor, con la petición aún en curso
     soltar.set()
-    lider.join(3)
-    assert isinstance(resultado.get("e"), TraduccionCancelada)
+    for h in hilos:
+        h.join(3)
+    assert salio_sin_respuesta
 
 
 def test_lotes_escalonados_como_los_entrega_babeldoc():
