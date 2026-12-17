@@ -25,7 +25,7 @@ import pymupdf
 
 from .. import config, glossary, i18n, pdftools, prompt, system
 from ..i18n import N_, tr
-from ..providers import ErrorCredenciales, ErrorCuotaAgotada, crear_cliente, modelo_ligero, obtener_proveedor
+from ..providers import ErrorCredenciales, ErrorCuotaAgotada, ErrorProveedor, crear_cliente, modelo_ligero, obtener_proveedor
 from . import dropcaps, figures, fonts, iconos, layout, lists, rescue, scanned, tables
 from .llm import ErrorSaturacion, TraduccionCancelada, TraductorRolLLM
 
@@ -77,6 +77,16 @@ class ErrorSaturado(ErrorCuota):
 
 class Cancelado(Exception):
     pass
+
+
+def error_de_trabajo(exc: ErrorProveedor) -> ErrorTraduccion:
+    """El error del proveedor que ha parado la traducción, como lo entiende la cola: la saturación y la
+    cuota agotada pausan el trabajo (sigue solo más tarde); los demás lo paran con su explicación."""
+    if isinstance(exc, ErrorSaturacion):
+        return ErrorSaturado(exc.mensaje_usuario, str(exc))
+    if isinstance(exc, ErrorCuotaAgotada):
+        return ErrorCuota(exc.mensaje_usuario, str(exc), exc.espera_sugerida, exc.permanente)
+    return ErrorTraduccion(exc.mensaje_usuario, str(exc))
 
 
 @dataclass
@@ -327,6 +337,7 @@ class MotorBabelDOC:
         comprobar_firma(cw, firma, elegidas)
 
         exito = False
+        traductor: TraductorRolLLM | None = None
         try:
             # --- Páginas escaneadas: OCR propio, una vez (se reutiliza al reanudar). BabelDOC nunca
             # trabaja en su modo OCR: quitaba las negritas de todo el documento y ponía recuadros blancos.
@@ -566,6 +577,17 @@ class MotorBabelDOC:
             log.info("Terminado «%s» en %.1f s. Métricas: %s", pdf.name, resultado.segundos, resultado.metricas)
             exito = True
             return resultado
+        except ErrorProveedor as exc:
+            # Lo que PyLore pide aparte (tablas, iconos, capitales, rescate, páginas escaneadas, marcadores)
+            # no pasa por la comprobación de cada tramo: sin esto, la saturación o la cuota agotada llegaban
+            # a la cola como «error inesperado» en vez de pausar el trabajo.
+            raise error_de_trabajo(exc) from exc
+        except TraduccionCancelada as exc:  # la espera de un reintento cortada por cancelar o por un error fatal
+            if parar.is_set():
+                raise Cancelado() from exc
+            if traductor is not None and traductor.error_fatal is not None:
+                raise error_de_trabajo(traductor.error_fatal) from exc
+            raise
         finally:
             if exito or temporal_trabajo:
                 shutil.rmtree(cw, ignore_errors=True)
@@ -824,11 +846,7 @@ class MotorBabelDOC:
 
             fatal = traductor.error_fatal
             if fatal is not None:
-                if isinstance(fatal, ErrorSaturacion):
-                    raise ErrorSaturado(fatal.mensaje_usuario, str(fatal))
-                if isinstance(fatal, ErrorCuotaAgotada):
-                    raise ErrorCuota(fatal.mensaje_usuario, str(fatal), fatal.espera_sugerida, fatal.permanente)
-                raise ErrorTraduccion(fatal.mensaje_usuario, str(fatal))
+                raise error_de_trabajo(fatal)
             if parar.is_set():
                 raise Cancelado()
             if error_evento:

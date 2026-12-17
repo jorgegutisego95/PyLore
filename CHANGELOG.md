@@ -5,6 +5,18 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+## [0.6.3] — 2026-12-17
+
+### Corregido
+- **La traducción se quedaba parada sin avisar** en manuales con una página dibujada con decenas de
+  miles de trazos (un mapa o una textura, como en varios módulos de DCC): la búsqueda de iconos
+  comparaba cada trazo con todos los demás y no terminaba. Ahora esa página se prepara en segundos y
+  los iconos que se encuentran son exactamente los mismos.
+- **«Ha ocurrido un error inesperado» con el servicio de IA saturado:** si la saturación, la cuota
+  agotada o una clave no válida llegaban mientras PyLore traducía aparte tablas, iconos, capitales,
+  páginas escaneadas o marcadores, el trabajo acababa en error. Ahora se pausa y sigue solo (saturación
+  y cuota) o explica qué ha pasado, igual que en el resto de la traducción.
+
 ## [0.6.2] — 2026-12-16
 
 La 0.6.1 no llegó a publicarse (GitHub no encontró un Mac libre para compilarla): todo lo suyo va en esta.

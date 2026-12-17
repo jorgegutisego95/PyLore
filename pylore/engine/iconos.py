@@ -15,7 +15,9 @@ import html
 import io
 import json
 import logging
+import math
 import re
+import struct
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -94,25 +96,111 @@ def _iconos_de_pagina(pagina: pymupdf.Page) -> list[tuple[pymupdf.Rect, int]]:
             salida.append((r, info["xref"]))
     trazos = [pymupdf.Rect(d["rect"]) for d in pagina.get_drawings()
               if d["rect"].width < LADO_MAXIMO and d["rect"].height < LADO_MAXIMO and (d.get("fill") is not None or d.get("color") is not None)]
-    grupos: list[pymupdf.Rect] = []
-    for r in trazos:
-        r = pymupdf.Rect(r)
-        unido = True
-        while unido:
-            unido = False
-            for g in grupos:
-                if (g + (-0.5, -0.5, 0.5, 0.5)).intersects(r):
-                    grupos.remove(g)
-                    r |= g
-                    unido = True
-                    break
-        grupos.append(r)
+    imagenes = [ri for ri, x in salida if x]
+    vistas = {tuple(r) for r, _x in salida}
     # Cada trazo suelto también cuenta: un círculo rojo encima de una placa más grande es el icono. Los
     # candidatos se solapan; `detectar` prueba primero los más pequeños y descarta los que pisan uno elegido.
-    for g in grupos + trazos:
-        if _de_icono(g) and not any(g.intersects(ri) for ri, x in salida if x) and all(g != r for r, _x in salida):
+    for g in _agrupar_trazos(trazos) + trazos:
+        if _de_icono(g) and tuple(g) not in vistas and not any(g.intersects(ri) for ri in imagenes):
+            vistas.add(tuple(g))
             salida.append((pymupdf.Rect(g), 0))
     return sorted(salida, key=lambda c: c[0].width * c[0].height)
+
+
+def _agrupar_trazos(trazos: list[pymupdf.Rect]) -> list[pymupdf.Rect]:
+    """Cajas de los grupos de trazos que se tocan (a menos de medio punto): un trazo se une a todo grupo
+    cuya caja toca, y la caja que resulta vuelve a buscar hasta que no toca ninguno. Salen en el orden en
+    que se cerró cada grupo.
+
+    Cada trazo solo mira los grupos de su zona (una rejilla de casillas): una página
+    con decenas de miles de trazos (un mapa, una textura) comparaba cada uno con todos los demás y la
+    preparación no terminaba."""
+    lado = 6.0  # casillas pequeñas: en una trama densa cada una guarda pocos grupos que comparar
+    Caja = tuple[float, float, float, float]
+    cajas: dict[int, Caja] = {}  # grupo vivo → su caja
+    cierre: dict[int, int] = {}  # grupo vivo → cuándo se cerró (el orden de salida)
+    zonas: dict[int, tuple[int, int, int, int]] = {}  # grupo vivo → casillas en las que está anotado
+    rejilla: dict[tuple[int, int], list[int]] = {}
+
+    # Con números sueltos y no con `pymupdf.Rect` (crear uno es lento), con sus mismas reglas: una caja
+    # vacía (una raya, de alto o ancho cero) no toca nada ni suma nada al unirla.
+    def vacia(a: Caja) -> bool:
+        return a[0] >= a[2] or a[1] >= a[3]
+
+    def toca(g: Caja, r: Caja) -> bool:  # == (Rect(g) + (-0.5, -0.5, 0.5, 0.5)).intersects(r)
+        g = (g[0] - 0.5, g[1] - 0.5, g[2] + 0.5, g[3] + 0.5)
+        return not vacia(g) and not vacia(r) and g[0] < r[2] and r[0] < g[2] and g[1] < r[3] and r[1] < g[3]
+
+    def unir(r: Caja, g: Caja) -> Caja:  # == Rect(r) | g
+        if vacia(g):
+            return r
+        if vacia(r):
+            return g
+        # MuPDF une en precisión simple: se redondea igual para dar exactamente las mismas cajas.
+        return struct.unpack("4f", struct.pack("4f", min(r[0], g[0]), min(r[1], g[1]), max(r[2], g[2]), max(r[3], g[3])))
+
+    def casillas(r: Caja, margen: float = 0.0) -> tuple[int, int, int, int]:
+        return (math.floor((r[0] - margen) / lado), math.floor((r[1] - margen) / lado),
+                math.floor((r[2] + margen) / lado), math.floor((r[3] + margen) / lado))
+
+    def anotar(g: int, nueva: tuple[int, int, int, int], vieja: tuple[int, int, int, int] | None) -> None:
+        """Anota el grupo en las casillas de `nueva` que no estaban ya en `vieja` (incluida en ella)."""
+        x0, y0, x1, y1 = nueva
+        if vieja is None:
+            franjas = [(x0, y0, x1, y1)]
+        else:
+            vx0, vy0, vx1, vy1 = vieja
+            franjas = [(x0, y0, x1, vy0 - 1), (x0, vy1 + 1, x1, y1), (x0, vy0, vx0 - 1, vy1), (vx1 + 1, vy0, x1, vy1)]
+        for a0, b0, a1, b1 in franjas:
+            for cx in range(a0, a1 + 1):
+                for cy in range(b0, b1 + 1):
+                    rejilla.setdefault((cx, cy), []).append(g)
+
+    for n, trazo in enumerate(trazos):
+        r: Caja = (trazo.x0, trazo.y0, trazo.x1, trazo.y1)
+        unidos: list[int] = []
+        vistos: set[int] = set()
+        while True:
+            x0, y0, x1, y1 = casillas(r, margen=0.5)
+            tocados: list[int] = []
+            for cx in range(x0, x1 + 1):
+                for cy in range(y0, y1 + 1):
+                    lista = rejilla.get((cx, cy))
+                    if not lista:
+                        continue
+                    vivos = [g for g in lista if g in cajas]
+                    if len(vivos) != len(lista):
+                        rejilla[(cx, cy)] = vivos  # los grupos ya absorbidos dejan de mirarse
+                    for g in vivos:
+                        if g not in vistos and toca(cajas[g], r):
+                            vistos.add(g)
+                            tocados.append(g)
+            if not tocados:
+                break
+            for g in tocados:  # siguen vivos hasta el final: el que se quede conserva sus casillas
+                r = unir(r, cajas[g])
+                unidos.append(g)
+        # El grupo resultante sigue con la anotación del mayor de los que absorbió: solo se añaden las
+        # casillas nuevas (si no, un mapa que crece trazo a trazo se volvía a anotar entero cada vez).
+        base = max(unidos, key=lambda g: _area_casillas(zonas[g]), default=None)
+        nueva = casillas(r)
+        if base is None:
+            anotar(n, nueva, None)
+            g_final = n
+        else:
+            vieja = zonas[base]
+            nueva = (min(nueva[0], vieja[0]), min(nueva[1], vieja[1]), max(nueva[2], vieja[2]), max(nueva[3], vieja[3]))
+            anotar(base, nueva, vieja)
+            g_final = base
+        for g in unidos:
+            if g != g_final:
+                del cajas[g], zonas[g], cierre[g]
+        cajas[g_final], zonas[g_final], cierre[g_final] = r, nueva, n
+    return [pymupdf.Rect(cajas[g]) for g in sorted(cajas, key=cierre.__getitem__)]
+
+
+def _area_casillas(zona: tuple[int, int, int, int]) -> int:
+    return (zona[2] - zona[0] + 1) * (zona[3] - zona[1] + 1)
 
 
 def _hueco(linea: dict, icono: pymupdf.Rect) -> tuple[dict, list[int]] | None:

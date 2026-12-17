@@ -74,6 +74,27 @@ def test_icono_de_trazos(tmp_path):
     assert any(r.width > 300 for r in dibujos) and not any(r.width < 15 for r in dibujos)
 
 
+def test_una_pagina_con_miles_de_trazos_no_atasca_la_preparacion(tmp_path):
+    """Un mapa o una textura dibujados con decenas de miles de trazos pequeños (79 553 en una página de
+    un módulo de DCC): buscar los iconos no terminaba y la traducción se quedaba parada sin avisar."""
+    import time
+
+    original = tmp_path / "o.pdf"
+    _pdf(original, vectorial=True)
+    with pymupdf.open(original) as doc:
+        trama = doc[0].new_shape()
+        for x in range(30, 400, 2):  # puntos de 1 pt separados 1 pt: ninguno toca a otro
+            for y in range(150, 290, 2):
+                trama.draw_rect(pymupdf.Rect(x, y, x + 1, y + 1))
+                trama.finish(fill=(0.4, 0.3, 0.2), color=None)
+        trama.commit()
+        doc.saveIncr()
+    inicio = time.monotonic()
+    parrafos = iconos.preparar(original, original, tmp_path / "p.pdf", [1], tmp_path / "ic")
+    assert time.monotonic() - inicio < 20
+    assert len(parrafos) == 1 and parrafos[0].iconos[0].xref == 0  # el icono de la frase se sigue encontrando
+
+
 def test_el_icono_va_donde_queda_su_marca(tmp_path):
     original = tmp_path / "o.pdf"
     icono = _pdf(original)
