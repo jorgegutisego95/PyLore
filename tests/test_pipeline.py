@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
+
 import pymupdf
 import pytest
+from test_scanned import _escaneado, _OcrFalso
 
-from pylore import config
+from pylore import config, pdftools, system
 from pylore.engine import pipeline
 from pylore.engine.llm import ErrorSaturacion
 from pylore.providers.base import ClienteLLM, ErrorCredenciales, ErrorCuotaAgotada, RespuestaLLM
@@ -84,3 +87,48 @@ def test_los_pasos_propios_se_anuncian_y_el_cambio_de_modelo_no_sale_repetido(mo
     assert "Repasando los párrafos sin traducir" in [p.etapa for p in vistos]
     cambios = {p.cambio_modelo for p in vistos if p.cambio_modelo}
     assert len(cambios) == 1 and not any(p.mensaje in cambios for p in vistos)
+
+
+class ClienteDeEscaneados(ClienteLLM):
+    """Contesta a la petición de páginas escaneadas con las respuestas dadas, en orden."""
+
+    modelo = "falso"
+    proveedor_id = "falso"
+
+    def __init__(self, *respuestas) -> None:
+        self.respuestas = list(respuestas)
+        self.pedidos: list[list[str]] = []
+
+    def generar(self, prompt, sistema=None, formato_json=False):
+        ids = [e["id"] for e in json.loads(prompt.split("\n\n", 1)[1])]
+        self.pedidos.append(ids)
+        return RespuestaLLM(self.respuestas.pop(0)(ids), 1, 0, 1)
+
+
+def _todo(ids):
+    return json.dumps([{"id": i, "output": "Texto traducido al castellano."} for i in ids])
+
+
+def _traducir_escaneado(motor, tmp_path, monkeypatch, cliente):
+    monkeypatch.setattr(pipeline, "crear_cadena_clientes", lambda ajustes, preferido=None: [cliente])
+    monkeypatch.setattr(pdftools, "_obtener_motor_ocr", _OcrFalso)
+    pdf = _escaneado(tmp_path / "scan.pdf")
+    opciones = pipeline.OpcionesTraduccion(lang_in="en", lang_out="es", salida="mono", forzar=True)
+    return motor.traducir(pdf, opciones, config.Ajustes(), carpeta_trabajo=tmp_path / "t")
+
+
+def test_una_respuesta_que_no_se_entiende_se_repite_y_se_guarda(motor_sin_babeldoc, tmp_path, monkeypatch):
+    cliente = ClienteDeEscaneados(lambda _ids: "no soy JSON", _todo)
+    resultado = _traducir_escaneado(motor_sin_babeldoc, tmp_path, monkeypatch, cliente)
+    assert len(cliente.pedidos) == 2 and cliente.pedidos[0] == cliente.pedidos[1]
+    assert (system.carpeta_datos() / "unreadable-reply.txt").read_text(encoding="utf-8") == "no soy JSON"
+    assert resultado.verificacion.estado == "ok"
+
+
+def test_una_pagina_escaneada_sin_traducir_sale_en_la_verificacion(motor_sin_babeldoc, tmp_path, monkeypatch):
+    """En Solar_175 se perdieron 42 páginas y la verificación decía «OK»: un escaneado no tiene texto que comparar."""
+    cliente = ClienteDeEscaneados(lambda _ids: "[]", lambda _ids: "[]")
+    resultado = _traducir_escaneado(motor_sin_babeldoc, tmp_path, monkeypatch, cliente)
+    assert resultado.verificacion.estado == "avisos"
+    assert [p.pagina for p in resultado.verificacion.sospechosas] == [1]
+    assert "La página escaneada se quedó sin traducir." in resultado.verificacion.sospechosas[0].motivos

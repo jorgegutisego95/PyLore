@@ -401,8 +401,10 @@ def analizar_pagina(
 
 def verificar(
     pdf_original: Path, pdf_traducido: Path, paginas: list[int] | None = None, lang_in: str = "en",
-    lang_out: str = i18n.DESTINO_POR_DEFECTO,
+    lang_out: str = i18n.DESTINO_POR_DEFECTO, escaneadas_pendientes: dict[int, tuple[int, int]] | None = None,
 ) -> InformeVerificacion:
+    """Compara el texto de cada página. `escaneadas_pendientes`: página escaneada → (párrafos sin traducir,
+    párrafos reconocidos); esas páginas no tienen texto que comparar y hay que señalarlas aparte."""
     with pymupdf.open(pdf_original) as d_orig, pymupdf.open(pdf_traducido) as d_trad:
         n_orig, n_trad = d_orig.page_count, d_trad.page_count
         objetivo = paginas or list(range(1, n_orig + 1))
@@ -419,6 +421,10 @@ def verificar(
                 )
                 continue
             m = analizar_pagina(n, t_orig, d_trad[n - 1].get_text("text"), lang_in, lang_out)
+            faltan, total = (escaneadas_pendientes or {}).get(n, (0, 0))
+            if faltan:
+                m.motivos.append(N_("La página escaneada se quedó sin traducir.") if faltan >= total
+                                 else tr("Quedan {n} párrafo(s) sin traducir en la página escaneada.", n=faltan))
             metricas.append(m)
             g = len(_ngramas(palabras(_normalizar(t_orig))))
             total_gramas += g

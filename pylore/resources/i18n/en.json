@@ -711,5 +711,7 @@
  "Traduciendo los párrafos con iconos": "Translating the paragraphs with icons",
  "Repasando los párrafos sin traducir": "Reviewing untranslated paragraphs",
  "Traduciendo las páginas escaneadas del tramo ({n})": "Translating this section's scanned pages ({n})",
- "Traduciendo el índice del PDF": "Translating the PDF outline"
+ "Traduciendo el índice del PDF": "Translating the PDF outline",
+ "La página escaneada se quedó sin traducir.": "The scanned page was left untranslated.",
+ "Quedan {n} párrafo(s) sin traducir en la página escaneada.": "{n} paragraph(s) on the scanned page are still untranslated."
 }

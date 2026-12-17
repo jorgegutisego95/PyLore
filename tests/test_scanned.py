@@ -122,3 +122,235 @@ def test_sin_traducciones_no_se_toca(tmp_path):
     mono.write_bytes(original.read_bytes())
     assert scanned.sustituir(mono, original, {1: 0}, paginas, {}) == 0
     assert pymupdf.open(mono)[0].get_text().strip() == ""
+
+
+def _dos_fondos(ruta: Path) -> Path:
+    """Página escaneada con una columna oscura de letra blanca y otra clara de letra negra."""
+    origen = pymupdf.open()
+    p = origen.new_page(width=400, height=300)
+    p.draw_rect(pymupdf.Rect(0, 0, 200, 300), color=None, fill=(0.05, 0.1, 0.2))
+    p.insert_text((20, 60), "White words over a dark panel", fontsize=11, color=(1, 1, 1))
+    p.insert_text((220, 60), "Black words over plain paper", fontsize=11, color=(0, 0, 0))
+    pix = p.get_pixmap(dpi=144)
+    doc = pymupdf.open()
+    nueva = doc.new_page(width=400, height=300)
+    nueva.insert_image(nueva.rect, pixmap=pix)
+    doc.save(ruta)
+    return ruta
+
+
+def test_cada_parrafo_conserva_su_color(tmp_path):
+    """Con un solo color por página, en Solar_175 salía gris oscuro sobre fondo oscuro y gris claro sobre blanco."""
+    with pymupdf.open(_dos_fondos(tmp_path / "scan.pdf")) as doc:
+        imagen = scanned._imagen(doc[0])
+    claro = scanned._medir(imagen, Linea((20.0, 50.0, 175.0, 63.0), "White words over a dark panel"))
+    oscuro = scanned._medir(imagen, Linea((220.0, 50.0, 370.0, 63.0), "Black words over plain paper"))
+    assert min(claro.color) > 200 and max(oscuro.color) < 60
+
+
+def test_un_color_ilegible_sobre_su_fondo_se_cambia_por_blanco_o_negro():
+    import numpy as np
+
+    oscuro = np.full((100, 100, 3), 30, dtype=np.uint8)
+    caja = pymupdf.Rect(0, 0, 40, 40)
+    assert scanned.color_legible((60, 60, 60), oscuro, caja) == (255, 255, 255)
+    assert scanned.color_legible((240, 200, 40), oscuro, caja) == (240, 200, 40)
+
+
+def test_cifras_sueltas_rotulos_y_renglones_partidos():
+    """Los números de un icono no se borran; «Location: …» empieza párrafo; un título partido se une."""
+    lineas = [Linea((40.0, 40.0, 56.0, 51.0), "16"),
+              Linea((40.0, 100.0, 300.0, 111.0), "Megastructure: DRUM Defence Cannon"),
+              Linea((40.0, 113.0, 300.0, 124.0), "Location: Mars"),
+              Linea((40.0, 200.0, 100.0, 222.0), "CONT"), Linea((104.0, 200.0, 170.0, 222.0), "ENTS")]
+    textos = [p.texto for p in scanned.parrafos(lineas)]
+    assert "16" not in textos and "CONT ENTS" in textos
+    assert "Megastructure: DRUM Defence Cannon" in textos and "Location: Mars" in textos
+
+
+def test_el_hueco_de_un_parrafo_no_pisa_al_de_abajo():
+    arriba = Parrafo((40, 40, 200, 52), "A", 12.0, [(40, 40, 200, 52)])
+    abajo = Parrafo((40, 58, 200, 70), "B", 12.0, [(40, 58, 200, 70)])
+    lado = Parrafo((230, 40, 300, 52), "C", 12.0, [(230, 40, 300, 52)])
+    hueco = scanned.hueco_disponible(arriba, [arriba, abajo, lado], pymupdf.Rect(0, 0, 400, 300))
+    assert hueco.y1 <= 58 and 200 < hueco.x1 <= 229
+
+
+def test_la_pagina_rehecha_no_pesa_como_un_png(tmp_path):
+    original = _escaneado(tmp_path / "scan.pdf")
+    paginas = scanned.analizar(original, [1], _OcrFalso())
+    traducciones = {paginas[0].clave(i): "Texto traducido." for i in range(len(paginas[0].parrafos))}
+    mono = tmp_path / "mono.pdf"
+    mono.write_bytes(original.read_bytes())
+    scanned.sustituir(mono, original, {1: 0}, paginas, traducciones)
+    with pymupdf.open(mono) as doc:
+        assert {imagen[8] for imagen in doc[0].get_images(full=True)} == {"DCTDecode"}
+
+
+def test_un_titulo_centrado_no_se_funde_con_su_texto():
+    lineas = [Linea((150.0, 100.0, 290.0, 112.0), "Setting up the Trade Row"),
+              Linea((40.0, 114.0, 420.0, 125.0), "This row of cards indicates the actions you can take when")]
+    assert len(scanned.parrafos(lineas)) == 2
+
+
+def test_una_entrada_mal_escrita_no_tira_las_demas():
+    """Solar_175: entradas sin «"id":» hacían que se descartara la respuesta entera (407 párrafos)."""
+    paginas = [PaginaEscaneada(14, [Parrafo((1, 2, 3, 4), t, 11.0, [(1, 2, 3, 4)]) for t in ("One", "Two", "Three")])]
+    respuesta = '[\n  {"id": "14:0", "output": "Uno {a}"},\n  {"14:1", "output": "Dos"},\n  {"id": "14:2", "output": "Tres"}\n]'
+    assert scanned.leer_traducciones(respuesta, paginas) == {"14:0": "Uno {a}", "14:1": "Dos", "14:2": "Tres"}
+    comillas = '[{"id": "14:0", "output": "Uno"}, {"id": "14:1", "output": "el "dos""}, {"id": "14:2", "output": "Tres"}]'
+    assert scanned.leer_traducciones(comillas, paginas) == {"14:0": "Uno", "14:2": "Tres"}
+    envuelta = json.dumps({"items": [{"id": "14:0", "output": "Uno"}]})
+    assert scanned.leer_traducciones(envuelta, paginas) == {"14:0": "Uno"}
+
+
+def _con_texto(*textos: tuple[tuple[float, float], str], barra: pymupdf.Rect | None = None):
+    with pymupdf.open() as doc:
+        pagina = doc.new_page(width=400, height=200)
+        color = (0, 0, 0)
+        if barra is not None:
+            pagina.draw_rect(barra, color=None, fill=(0, 0, 0))
+            color = (1, 1, 1)
+        for punto, texto in textos:
+            pagina.insert_text(punto, texto, fontsize=40, color=color)
+        return scanned._imagen(pagina)
+
+
+def test_un_rotulo_leido_a_medias_se_reconoce():
+    """«HOW TO PLAY»: el OCR lee «HOW TO» y traducirlo dejaría «CÓMO JUGAR PLAY»."""
+    imagen = _con_texto(((20, 100), "HOW TO PLAY"))
+    ancho = pymupdf.get_text_length("HOW TO", fontsize=40)
+    medio = Linea((20.0, 68.0, 20.0 + ancho, 110.0), "HOW TO")
+    entero = Linea((20.0, 68.0, 20.0 + pymupdf.get_text_length("HOW TO PLAY", fontsize=40), 110.0), "HOW TO PLAY")
+    resto = Linea((medio.caja[2], 68.0, entero.caja[2], 110.0), "PLAY")
+    assert scanned.cortada(imagen, medio)
+    assert not scanned.cortada(imagen, entero)
+    assert not scanned.cortada(imagen, medio, [resto])  # la otra mitad sí se ha leído
+
+
+def test_el_borde_de_una_barra_no_es_una_letra_cortada():
+    ancho = pymupdf.get_text_length("WHITE STAR", fontsize=40)
+    imagen = _con_texto(((60, 100), "WHITE STAR"), barra=pymupdf.Rect(50, 60, 70 + ancho, 118))
+    assert not scanned.cortada(imagen, Linea((60.0, 68.0, 60.0 + ancho, 110.0), "WHITE STAR"))
+
+
+def test_las_referencias_de_pagina_se_quedan_como_estan():
+    lineas = [Linea((40.0, 100.0, 90.0, 112.0), "Pg 11 Pg 16"), Linea((40.0, 200.0, 140.0, 212.0), "Zone three (page 25)")]
+    assert [p.texto for p in scanned.parrafos(lineas)] == ["Zone three (page 25)"]
+
+
+def test_un_rotulo_se_borra_con_sus_trazos_claros():
+    """Los títulos grandes llevan sombras y trazos finos claros que quedaban como fantasmas."""
+    with pymupdf.open() as doc:
+        pagina = doc.new_page(width=300, height=200)
+        pagina.insert_text((20, 100), "S", fontsize=60, color=(0, 0, 0))
+        pagina.insert_text((80, 100), "ECTIONS", fontsize=60, color=(0.85, 0.85, 0.85))
+        limpia = scanned.borrar_texto(scanned._imagen(pagina), [(40, 100, 700, 240)])
+    assert limpia.min() > 240
+
+
+def test_glifos_de_iconos_formulas_y_la_palabra_de_un_icono():
+    lineas = [Linea((82.0, 754.0, 128.0, 773.0), "←O→"), Linea((98.0, 742.0, 114.0, 757.0), "个"),
+              Linea((40.0, 300.0, 90.0, 312.0), "Qx2"),
+              Linea((34.0, 434.0, 56.0, 450.0), "HUB"),
+              Linea((36.0, 458.0, 252.0, 471.0), "The influence points awarded to players for having")]
+    assert [p.texto for p in scanned.parrafos(lineas)] == ["HUB", "The influence points awarded to players for having"]
+
+
+def test_un_letrero_inclinado_de_una_ilustracion_no_se_toca():
+    cajas = [[[0, 0], [200, 2], [200, 40], [0, 40]], [[0, 60], [200, 128], [190, 160], [0, 100]]]
+    motor = lambda _png: SimpleNamespace(boxes=cajas, txts=["Setup", "NEAR EARTH"], scores=[0.99, 0.99])  # noqa: E731
+    with pymupdf.open() as doc:
+        assert [ln.texto for ln in scanned.leer(doc.new_page(), motor)] == ["Setup"]
+
+
+def test_un_rotulo_leido_en_trozos_se_queda_entero():
+    imagen = _con_texto(((20, 100), "ACTIONS"))
+    lineas = [Linea((40.0, 68.0, 90.0, 110.0), "CT"), Linea((92.0, 68.0, 190.0, 110.0), "TIONS")]
+    lineas += [Linea((20.0, 150.0 + 12 * i, 300.0, 160.0 + 12 * i), "body text line") for i in range(6)]
+    assert [ln.texto for ln in scanned._sin_rotulos_cortados(imagen, lineas)] == ["body text line"] * 6
+
+
+def test_una_linea_a_dos_colores_se_borra_entera():
+    """Sobre azul oscuro, «THE» en negro y «PARTY» en rojo: solo se borraba lo que más contrastaba."""
+    with pymupdf.open() as doc:
+        pagina = doc.new_page(width=300, height=100)
+        pagina.draw_rect(pagina.rect, color=None, fill=(0.04, 0.16, 0.24))
+        pagina.insert_text((20, 50), "THE", fontsize=20, color=(0, 0, 0))
+        pagina.insert_text((90, 50), "WORKERS", fontsize=20, color=(1, 0.2, 0.2))
+        limpia = scanned.borrar_texto(scanned._imagen(pagina), [(36, 64, 420, 112)])
+    fondo = limpia[10, 10].astype(int)
+    assert abs(limpia[64:112, 36:420].astype(int) - fondo).max() < 30
+
+
+def test_referencias_con_el_icono_pegado():
+    lineas = [Linea((40.0, 100.0 + 20 * i, 90.0, 112.0 + 20 * i), t) for i, t in enumerate(["iPg", "ìPg26", "Pg 19 Pg"])]
+    assert scanned.parrafos(lineas) == []
+
+
+def test_lo_que_vuelve_igual_conserva_su_imagen_original():
+    with pymupdf.open() as doc:
+        pagina = doc.new_page(width=300, height=200)
+        pagina.insert_text((40, 60), "Neptune", fontsize=14)
+        nuevo = scanned.rehacer_pagina(pagina, [Parrafo((40, 48, 100, 64), "Neptune", 14.0, [(40, 48, 100, 64)])], ["Neptune"])
+        with nuevo:
+            assert not nuevo[0].get_text().strip()
+
+
+def test_el_texto_no_se_mete_en_el_de_abajo_aunque_las_cajas_se_toquen():
+    largo = Parrafo((412, 699, 768, 759), "A long closing paragraph", 13.0, [(412, 699, 768, 712)] * 5)
+    aviso = Parrafo((608, 754, 781, 770), "continued on the following page...", 14.0, [(608, 754, 781, 770)])
+    assert scanned.hueco_disponible(largo, [largo, aviso], pymupdf.Rect(0, 0, 822, 822)).y1 <= 754
+
+
+def test_la_traduccion_rodea_el_icono_como_el_original():
+    lineas = [(90.0, 40.0 + 14 * i, 280.0, 52.0 + 14 * i) for i in range(3)]
+    lineas += [(20.0, 40.0 + 14 * i, 280.0, 52.0 + 14 * i) for i in range(3, 6)]
+    par = Parrafo((20.0, 40.0, 280.0, 122.0), "Text wrapping around an icon", 12.0, lineas)
+    with pymupdf.open() as doc:
+        pagina = doc.new_page(width=300, height=200)
+        with scanned.rehacer_pagina(pagina, [par], ["Texto que rodea un icono, más largo que el original. " * 4]) as nuevo:
+            palabras = nuevo[0].get_text("words")
+    assert palabras
+    assert not [p for p in palabras if p[1] < 76 and p[0] < 89]  # nada encima del icono
+    assert [p for p in palabras if p[1] > 84 and p[0] < 40]  # debajo se usa todo el ancho
+
+
+def test_un_campo_suelto_no_se_funde_con_su_descripcion():
+    lineas = [Linea((20.0, 40.0, 121.0, 52.0), "Location: The Moon"),
+              Linea((20.0, 53.0, 366.0, 65.0), "Helium 3 is an abundant substance in our solar system")]
+    assert [p.texto for p in scanned.parrafos(lineas)] == [lineas[0].texto, lineas[1].texto]
+
+
+def test_la_peticion_avisa_de_que_la_sigla_de_la_ia_se_lee_mal():
+    pagina = PaginaEscaneada(1, [Parrafo((0, 0, 10, 10), "The Al players draw workers", 10.0, [(0, 0, 10, 10)])])
+    peticion = scanned.prompt_traduccion([pagina], "Spanish")
+    assert "«AI»" in peticion and "acronym in Spanish" in peticion
+
+
+def test_la_traduccion_no_pasa_sobre_el_dibujo_de_la_derecha():
+    lineas = [(20.0, 40.0 + 14 * i, 280.0, 52.0 + 14 * i) for i in range(3)]
+    lineas += [(20.0, 40.0 + 14 * i, 110.0, 52.0 + 14 * i) for i in range(3, 5)]
+    par = Parrafo((20.0, 40.0, 280.0, 108.0), "Text with a picture on its right", 12.0, lineas)
+    with pymupdf.open() as doc:
+        pagina = doc.new_page(width=300, height=200)
+        with scanned.rehacer_pagina(pagina, [par], ["Texto con un dibujo a la derecha, más largo que antes. " * 4]) as nuevo:
+            palabras = nuevo[0].get_text("words")
+    assert [p for p in palabras if p[1] > 84]
+    assert not [p for p in palabras if p[1] > 84 and p[2] > 114]  # nada encima del dibujo
+
+
+def test_el_final_de_frase_que_es_un_numero_va_con_su_parrafo():
+    lineas = [Linea((20.0, 40.0, 200.0, 52.0), "Read the instructions on page"), Linea((20.0, 53.0, 40.0, 65.0), "39.")]
+    assert [p.texto for p in scanned.parrafos(lineas)] == ["Read the instructions on page 39."]
+
+
+def test_la_traduccion_no_pasa_bajo_un_codigo_junto_al_ultimo_renglon():
+    lineas = [(20.0, 40.0 + 14 * i, 280.0, 52.0 + 14 * i) for i in range(3)] + [(20.0, 82.0, 180.0, 94.0)]
+    par = Parrafo((20.0, 40.0, 280.0, 94.0), "Text with a QR code beside its last line", 12.0, lineas)
+    with pymupdf.open() as doc:
+        pagina = doc.new_page(width=300, height=200)
+        pagina.draw_rect(pymupdf.Rect(230, 82, 280, 130), fill=(0, 0, 0))
+        with scanned.rehacer_pagina(pagina, [par], ["Texto con un código junto al último renglón, más largo. " * 4]) as nuevo:
+            palabras = nuevo[0].get_text("words")
+    assert not [p for p in palabras if p[3] > 86 and p[2] > 230]

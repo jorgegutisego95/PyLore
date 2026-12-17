@@ -53,7 +53,7 @@
   - Progreso por páginas, tiempo restante, pausar, reordenar, cancelar al instante y reintentar.
   - Estimación de peticiones antes de empezar.
 - **Glosario editable** desde la interfaz, con términos por idioma de destino.
-- **PDF escaneados:** OCR local (RapidOCR), sin enviar imágenes a internet. Solo se traducen las páginas de texto; el texto original se borra respetando el fondo de la página y la traducción se escribe encima, del mismo color. Portadas, mapas e ilustraciones se dejan como están.
+- **PDF escaneados:** OCR local (RapidOCR), sin enviar imágenes a internet. Solo se traducen las páginas de texto; el texto original se borra respetando el fondo de la página y la traducción se escribe encima, con el color de cada párrafo, sus negritas y letra con o sin remates según el original. Portadas, mapas e ilustraciones se dejan como están.
 - **Respeta la tipografía:** la traducción usa la fuente del original (o la más parecida instalada en el equipo), a su tamaño, y conserva las negritas. Al añadir un PDF, PyLore comprueba si sus fuentes tienen todas las letras del idioma de destino; si alguna no las tiene (dejaría letras invisibles), lo avisa y te deja elegir la sustituta entre las fuentes completas del equipo, ordenadas de más a menos parecida y con una muestra de cada una. Si no eliges, usa la más parecida.
 - **Retraducir lo seleccionado:** en la vista previa, selecciona el texto que no ha quedado bien y pulsa **Retraducir lo seleccionado**; puedes añadir indicaciones («la tabla no se ve bien porque…») y la página se vuelve a traducir siguiéndolas.
 - **Claves en el llavero del sistema** (Credential Manager en Windows, GNOME Keyring o KWallet en Linux). Nunca se muestran ni se escriben en el registro.

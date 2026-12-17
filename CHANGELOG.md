@@ -10,6 +10,15 @@ antes como 2.x se retiran de GitHub.
   iconos, repaso…): la pantalla se quedaba en el último paso del motor. Ahora dice qué está haciendo, cuánto
   lleva esperando a la IA y cuándo reintenta si el servicio no responde. El OCR cuenta las páginas.
 - El aviso de cambio de modelo (cuota agotada o servicio saturado) salía dos veces.
+- **PDF escaneados con páginas sin traducir que se daban por buenas:** si la respuesta de la IA no trae algún
+  párrafo, se pide otra vez y se guarda la respuesta; lo que siga faltando sale en la verificación.
+- **PDF escaneados, maquetación:** cada párrafo conserva su color (antes había uno para toda la página y a veces
+  no se leía), se respetan las negritas y la letra sin remates, los números de iconos e índices se quedan donde
+  estaban, los rótulos dibujados leídos a medias, los letreros en perspectiva y las referencias «Pg 11» no se
+  tocan, lo que la IA devuelve igual (nombres propios) conserva su imagen y el texto no se sale de su bocadillo o
+  recuadro. El texto que rodeaba un icono o un dibujo lo sigue rodeando y la sigla «AI» leída como «Al»
+  se traduce («IA»).
+- El PDF traducido de un escaneado pesaba mucho más que el original.
 
 ### Añadido
 - **Instalador para Windows** (`PyLore-x.y.z-Windows-x64-Setup.exe`): se instala para tu usuario sin pedir

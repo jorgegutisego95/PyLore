@@ -152,6 +152,13 @@ class ResultadoTraduccion:
 MAXIMO_TERMINOS = 300
 
 
+def escaneadas_sin_traducir(escaneadas: list, cw: Path) -> dict[int, tuple[int, int]]:
+    """Página escaneada → (párrafos sin traducir, párrafos reconocidos), solo las que tienen alguno."""
+    ruta = cw / "scanned_translated.json"
+    traducciones = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
+    return {p.numero: (n, len(p.parrafos)) for p in escaneadas if (n := p.faltan(traducciones))}
+
+
 def leer_terminos_extraidos(csvs: list[Path], conocidos: set[str]) -> list[dict]:
     """Términos de los CSV que guarda BabelDOC (`source,target,tgt_lng`), sin repetir y sin los que
     ya están en el glosario (`conocidos`, en minúsculas)."""
@@ -600,7 +607,8 @@ class MotorBabelDOC:
             self._traducir_marcadores(pdf, cw, traductor, opciones, resultado.mono, resultado.bilingue, sorted(traducidas))
 
             aviso(Progreso(N_("Verificando"), 99, paginas_hechas=sorted(traducidas), paginas_total=len(paginas)))
-            resultado.verificacion = pdftools.verificar(pdf, resultado.mono or parcial, paginas, lang_in, opciones.lang_out)
+            resultado.verificacion = pdftools.verificar(pdf, resultado.mono or parcial, paginas, lang_in, opciones.lang_out,
+                                                        escaneadas_sin_traducir(escaneadas, cw))
             resultado.segundos = time.monotonic() - t0
             resultado.metricas = traductor.metricas_completas() | {
                 "segundos_motor": round(resultado.segundos, 1),
@@ -756,11 +764,19 @@ class MotorBabelDOC:
             return
         ruta = cw / "scanned_translated.json"
         traducciones = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
-        faltan = [p for p in del_tramo if not any(p.clave(i) in traducciones for i in range(len(p.parrafos)))]
-        if faltan:
-            respuesta = traductor.traducir_aparte(scanned.prompt_traduccion(faltan, i18n.destino(opciones.lang_out).nombre_en))
+        for intento in (1, 2):  # lo que la primera respuesta no traiga se vuelve a pedir una vez
+            faltan = [p for p in del_tramo if p.faltan(traducciones)]
+            if not faltan:
+                break
+            respuesta = traductor.traducir_aparte(
+                scanned.prompt_traduccion(faltan, i18n.destino(opciones.lang_out).nombre_en, traducciones))
             traducciones |= scanned.leer_traducciones(respuesta, faltan)
             ruta.write_text(json.dumps(traducciones, ensure_ascii=False), encoding="utf-8")
+            if quedan := sum(p.faltan(traducciones) for p in faltan):
+                copia = system.carpeta_datos() / "unreadable-reply.txt"
+                copia.write_text(respuesta, encoding="utf-8")
+                log.warning("Páginas escaneadas (intento %d/2): %d párrafos sin traducir en la respuesta de la IA "
+                            "(%d caracteres), guardada en %s.", intento, quedan, len(respuesta), copia)
         hechas = cw / "scanned_done.json"
         ya = set(json.loads(hechas.read_text(encoding="utf-8"))) if hechas.exists() else set()
         pendientes = [p for p in del_tramo if p.numero not in ya]
@@ -770,7 +786,9 @@ class MotorBabelDOC:
             scanned.sustituir(mono_k, original, {n: i for i, n in enumerate(tramo)}, pendientes, traducciones)
         except Exception:  # noqa: BLE001 - la página se queda como estaba (la imagen original)
             log.exception("No se pudieron rehacer las páginas escaneadas.")
-        hechas.write_text(json.dumps(sorted(ya | {p.numero for p in pendientes})), encoding="utf-8")
+            return
+        completas = {p.numero for p in pendientes if not p.faltan(traducciones)}  # las demás se reintentan al reanudar
+        hechas.write_text(json.dumps(sorted(ya | completas)), encoding="utf-8")
 
     def _rescatar(self, mono_k: Path, original: Path, tramo: list[int], traductor, opciones,
                   protegidas: dict[int, list] | None = None) -> None:

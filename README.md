@@ -51,7 +51,7 @@
   - Page progress, time remaining, pause, reorder, instant cancel and retry.
   - Request estimate before starting.
 - **Glossary** editable from the app, with terms per target language.
-- **Scanned PDFs:** local OCR (RapidOCR), without sending images anywhere. Only text pages are translated; the original text is removed keeping the page background, and the translation is written on top in the same colour. Covers, maps and illustrations are left as they are.
+- **Scanned PDFs:** local OCR (RapidOCR), without sending images anywhere. Only text pages are translated; the original text is removed keeping the page background, and the translation is written on top, keeping each paragraph's colour and bold type, in a serif or sans-serif face to match the original. Covers, maps and illustrations are left as they are.
 - **Keeps the typography:** the translation uses the original font (or the closest one installed on your computer), at its size, and keeps bold text. When you add a PDF, PyLore checks whether its fonts have every letter of the target language; if one doesn't (it would leave invisible letters), it tells you and lets you pick a replacement among the complete fonts on your computer, ordered from most to least similar, each with a sample. If you don't choose, it uses the most similar one.
 - **Retranslate a selection:** in the preview, select the text that didn't come out right and click **Retranslate the selection**; you can add notes ("the table looks wrong because…") and the page is translated again following them.
 - **Keys in the system keyring** (Credential Manager on Windows, GNOME Keyring or KWallet on Linux). They are never shown or written to the log.
