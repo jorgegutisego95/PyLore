@@ -223,7 +223,9 @@ def _parrafos_del_bloque(bloque: list[dict]) -> list[list[dict]]:
     return parrafos
 
 
-def _html_linea(ln: dict) -> str:
+def _html_linea(ln: dict, tamano_base: float | None = None) -> str:
+    """Texto de la línea con sus cursivas y negritas. Con `tamano_base`, el texto con otra letra (un 12 %
+    más grande o más pequeña) va en un `<span>` con su tamaño: lo usa el editor para no perderlo."""
     partes = []
     previo = None
     for sp in ln["spans"]:
@@ -242,16 +244,18 @@ def _html_linea(ln: dict) -> str:
             texto = f"<i>{texto}</i>"
         if negrita and texto.strip():
             texto = f"<b>{texto}</b>"
+        if tamano_base and texto.strip() and abs(sp["size"] / tamano_base - 1) > 0.12:
+            texto = f'<span style="font-size:{sp["size"]:.1f}px">{texto}</span>'
         partes.append(texto)
     return "".join(partes).replace("</i><i>", "").replace("</b><b>", "")
 
 
-def _html_parrafo(lineas: list[dict], partidas: set[int]) -> str:
+def _html_parrafo(lineas: list[dict], partidas: set[int], tamano_base: float | None = None) -> str:
     """Texto del párrafo con sus cursivas y negritas; las palabras partidas (por BabelDOC o con guion
     a final de línea) se vuelven a unir."""
     unido = ""
     for i, ln in enumerate(lineas):
-        parte = _html_linea(ln).strip()
+        parte = _html_linea(ln, tamano_base).strip()
         if not unido:
             unido = parte
         elif i - 1 in partidas:

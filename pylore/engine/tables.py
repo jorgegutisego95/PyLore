@@ -375,6 +375,83 @@ def detectar_sin_filetes(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> 
     return encontradas
 
 
+MIN_FILAS_CUADRICULA = 4  # una cuadrícula sin filetes tiene al menos cuatro filas seguidas
+MAX_CARACTERES_CELDA = 32  # una celda de tabla es corta: más largas, son columnas de texto corrido
+
+
+def detectar_cuadricula(pagina: pymupdf.Page, ocupadas: list[pymupdf.Rect]) -> list[dict]:
+    """Tablas sin filetes: filas de un renglón con el mismo reparto de columnas («Vino | +1 | 2 s.s.»,
+    cabecera incluida), cada celda alineada a la izquierda con las de arriba. Sin esto cada columna
+    parecía una lista aparte y BabelDOC fundía la primera en un solo párrafo."""
+    frs = [f for f in _fragmentos(layout.lineas(pagina))
+           if not any(pymupdf.Rect(f["bbox"]).intersects(o) for o in ocupadas) and abs(f["dir"][1]) < 0.01]
+    if len(frs) < MIN_FILAS_CUADRICULA * 2:
+        return []
+    alto = statistics.median(f["bbox"][3] - f["bbox"][1] for f in frs)
+    filas: list[list[dict]] = []
+    for f in sorted(frs, key=lambda f: (f["bbox"][1], f["bbox"][0])):
+        if filas and abs(filas[-1][0]["bbox"][1] - f["bbox"][1]) <= alto * 0.3:
+            filas[-1].append(f)
+        else:
+            filas.append([f])
+    derecha_pagina = min(max(f["bbox"][2] for f in frs), pagina.rect.width - 30)
+
+    def encaja(fila: list[dict], columnas: list[float]) -> bool:
+        xs = [f["bbox"][0] for f in fila]
+        return (len(fila) >= 2 and all(any(abs(x - c) <= TOLERANCIA for c in columnas) for x in xs)
+                and len({round(x / (TOLERANCIA * 2)) for x in xs}) == len(xs))
+
+    encontradas = []
+    i = 0
+    while i < len(filas):
+        if not 2 <= len(filas[i]) <= 6:
+            i += 1
+            continue
+        columnas = [f["bbox"][0] for f in sorted(filas[i], key=lambda f: f["bbox"][0])]
+        racha = [filas[i]]
+        for fila in filas[i + 1:]:
+            paso = fila[0]["bbox"][1] - racha[-1][0]["bbox"][1]
+            if not encaja(fila, columnas) or not alto * 0.8 <= paso <= alto * 3:
+                break
+            racha.append(fila)
+        if len(racha) >= 3:
+            # Un renglón mucho más pegado al anterior que el resto sigue la misma celda («Number of Coins» /
+            # «Equal to 1 GP» en una cabecera de dos líneas): se une a la fila de arriba.
+            pasos = [b[0]["bbox"][1] - a[0]["bbox"][1] for a, b in zip(racha, racha[1:], strict=False)]
+            normal = statistics.median(pasos)
+            unidas = [racha[0]]
+            for fila, paso in zip(racha[1:], pasos, strict=True):
+                if paso < normal * 0.75 and paso <= alto * 1.15:
+                    unidas[-1] = [*unidas[-1], *fila]
+                else:
+                    unidas.append(fila)
+            racha = unidas
+        dentro = [f for fila in racha for f in fila]
+        usadas = sum(1 for c in columnas if any(abs(f["bbox"][0] - c) <= TOLERANCIA for f in dentro))
+        if (len(racha) < MIN_FILAS_CUADRICULA or usadas < 2
+                or statistics.median(len(_texto(f)) for f in dentro) > MAX_CARACTERES_CELDA):
+            i += 1  # otra fila de partida puede dar una racha mejor
+            continue
+        i += len(racha)
+        arriba = racha[0][0]["bbox"][1] - 1
+        debajo = [f["bbox"][1] for f in frs if f["bbox"][1] > racha[-1][0]["bbox"][3] + 1 and f["bbox"][2] > columnas[0]
+                  and f["bbox"][0] < max(f["bbox"][2] for f in dentro)]
+        fondo = racha[-1][0]["bbox"][3]
+        limites = [arriba]
+        for previa, siguiente in zip(racha, racha[1:], strict=False):
+            limites.append((max(f["bbox"][3] for f in previa) + min(f["bbox"][1] for f in siguiente)) / 2)
+        limites.append(max(fondo + 1, min([*debajo, fondo + alto * 2.5]) - 2))
+        celdas: dict[tuple[int, int], list[dict]] = {}
+        for fila, grupo in enumerate(racha):
+            for f in grupo:
+                col = min(range(len(columnas)), key=lambda c: abs(columnas[c] - f["bbox"][0]))
+                celdas.setdefault((fila, col), []).append(f)
+        borde = max(max(f["bbox"][2] for f in dentro), derecha_pagina if derecha_pagina > columnas[-1] + alto * 3 else 0)
+        encontradas.append({"caja": (columnas[0] - 2, arriba, borde, limites[-1]), "limites": limites, "columnas": columnas,
+                            "borde_derecho": borde, "celdas": celdas, "lineas": dentro})
+    return encontradas
+
+
 # Entrada de índice: «Chapter One: An Overview of Nehwon.......... 3».
 # Entrada de índice: título, puntos guía y el número de página o un intervalo («… 17», «… 18-19»).
 _RE_INDICE = re.compile(r"^(.*?[^.\s])\s*(?:\.\s*){4,}(\d{1,4}(?:\s*[-\u2013]\s*\d{1,4})?)\s*$")
@@ -824,7 +901,7 @@ def tablas_de_pagina(pagina: pymupdf.Page, n: int, con_iconos: bool = False) -> 
     traducción). Devuelve también lo detectado en bruto, con las líneas de texto que ocupan. Con
     `con_iconos`, los iconos dentro de la frase de una celda quedan como marcas en su texto."""
     halladas = detectar(pagina)
-    for detector in (detectar_sin_filetes, detectar_indice, detectar_listas, detectar_rotulos):
+    for detector in (detectar_sin_filetes, detectar_cuadricula, detectar_indice, detectar_listas, detectar_rotulos):
         halladas += detector(pagina, [pymupdf.Rect(h["caja"]) for h in halladas])
     huecos = huecos_de_iconos(pagina) if con_iconos and halladas else {}
     tablas = []

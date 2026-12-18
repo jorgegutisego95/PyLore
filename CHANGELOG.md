@@ -15,6 +15,8 @@ antes como 2.x se retiran de GitHub.
   (con o sin remates), el tamaño, el color, la alineación, la negrita y la cursiva. Debajo del texto se ve
   cómo quedará el párrafo, compuesto con el mismo código con el que se guarda, así que lo que ves es lo que
   sale. Si el tamaño elegido no cabe, lo dice en vez de reducirlo a escondidas.
+- **Saltos de línea y tamaño por selección al corregir un párrafo:** Intro inserta un salto de línea (Ctrl+Intro
+  guarda) y el nuevo campo «Tamaño de la selección» cambia la letra solo del texto seleccionado.
 - **Más información mientras traduce:** antes de empezar los tramos la tarjeta dice «Preparando el documento»
   y qué está buscando (letras capitales, tablas, mapas e ilustraciones, párrafos con iconos), en lugar de
   quedarse con el mensaje del OCR; y las páginas escaneadas cuentan «Rehaciendo las páginas escaneadas: 3 de 12».
@@ -26,6 +28,12 @@ antes como 2.x se retiran de GitHub.
   seguidos; se continúa con Y»). Los demás fallos reintentables también cambian de modelo al agotar sus 6 intentos.
 
 ### Corregido
+- **Tablas sin líneas con varias columnas (p. ej. la tabla de restaurativos de Lankhmar):** se reconocen como una
+  tabla entera; antes cada columna se tomaba por una lista aparte y la primera se fundía en un solo párrafo.
+- **Listas numeradas:** los pasos separados volvían a unirse en un párrafo corrido al aplicar las fuentes del original.
+- **Corregir un párrafo ya no rompe los demás:** en los textos justificados, el PDF guarda cada palabra como una
+  línea suelta y PyLore los tomaba por párrafos distintos; al corregir uno se mezclaban o desaparecían otros.
+  Ahora cada párrafo se reconoce entero.
 - **Portable de Windows:** la marca `portable.txt` va ahora dentro de `_internal`, donde no se borra por
   error (junto al ejecutable, quien la quitaba veía sus traducciones «desaparecer»). Las portables de la 0.7.0
   siguen funcionando con su marca de siempre.

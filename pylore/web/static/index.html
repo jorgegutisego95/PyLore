@@ -407,7 +407,7 @@
   <dialog id="dialogo-corregir" class="dialogo corregir" aria-labelledby="corregir-titulo">
    <div class="dialogo-contenido">
     <h2 id="corregir-titulo">Corregir el párrafo</h2>
-    <p class="tenue pequeno">Cambia el texto y el formato: abajo ves cómo quedará. Ctrl+I: cursiva · Ctrl+B: negrita. No gasta cuota.</p>
+    <p class="tenue pequeno">Cambia el texto y el formato: abajo ves cómo quedará. Intro: salto de línea · Ctrl+Intro: guardar · Ctrl+I: cursiva · Ctrl+B: negrita. No gasta cuota.</p>
     <div class="corregir-barra" role="group" aria-label="Formato del párrafo">
       <label>Letra
         <select id="corregir-familia"><option value="Serif">Con remates</option><option value="Sans">Sin remates</option></select></label>
@@ -418,6 +418,9 @@
       <label>Alineación
         <select id="corregir-alineacion"><option value="left">Izquierda</option><option value="center">Centrada</option>
           <option value="justify">Justificada</option><option value="right">Derecha</option></select></label>
+      <label>Tamaño de la selección
+        <input id="corregir-tam-sel" type="number" min="4" max="96" step="0.5"></label>
+      <button id="corregir-tam-sel-aplicar" class="boton secundario" type="button" title="Cambia la letra solo del texto seleccionado">Aplicar</button>
       <button id="corregir-negrita" class="boton secundario" type="button" aria-label="Negrita" title="Negrita (Ctrl+B)"><b>N</b></button>
       <button id="corregir-cursiva" class="boton secundario" type="button" aria-label="Cursiva" title="Cursiva (Ctrl+I)"><i>C</i></button>
     </div>

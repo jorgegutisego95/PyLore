@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pymupdf
 
-from .engine import layout
+from .engine import layout, lists
 
 log = logging.getLogger(__name__)
 
@@ -74,21 +74,33 @@ class Formato:
 
 # ─── HTML permitido ───────────────────────────────────────────────────────────────────────────
 _EQUIVALENTES = {"i": "i", "em": "i", "b": "b", "strong": "b", "sup": "sup"}
-_BLOQUES = {"br", "div", "p", "li"}
+_BLOQUES = {"div", "p", "li"}
+_RE_TAMANO = re.compile(r"font-size:\s*([0-9]+(?:\.[0-9]+)?)\s*(?:px|pt)")
+TAMANO_MINIMO, TAMANO_MAXIMO = 4.0, 96.0
 
 
 class _Saneador(HTMLParser):
+    """Deja solo cursiva, negrita, superíndice, saltos de línea y el tamaño de letra de un trozo."""
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.partes: list[str] = []
-        self.abiertas: list[str] = []
         self.pila: list[str | None] = []
+
+    def _salto(self, solo_si_hay_texto: bool) -> None:
+        previa = next((x for x in reversed(self.partes) if x.strip()), "")
+        if previa == "<br>" and solo_si_hay_texto:
+            return  # el final de un bloque con su <br> ya vale como un solo salto
+        if solo_si_hay_texto and not "".join(self.partes).strip():
+            return
+        self.partes.append("<br>")
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
         if tag in _BLOQUES:
-            self.partes.append(" ")
+            self._salto(solo_si_hay_texto=True)
         if tag == "br":
+            self._salto(solo_si_hay_texto=False)
             return
         destino = _EQUIVALENTES.get(tag)
         estilo = dict(attrs).get("style") or ""
@@ -96,48 +108,93 @@ class _Saneador(HTMLParser):
             destino = "i"
         elif destino is None and re.search(r"font-weight:\s*(bold|[6-9]00)", estilo):
             destino = "b"
+        elif destino is None and (m := _RE_TAMANO.search(estilo)):
+            tamano = min(TAMANO_MAXIMO, max(TAMANO_MINIMO, float(m[1])))
+            destino = f'span style="font-size:{tamano:g}px"'
         self.pila.append(destino)
         if destino:
             self.partes.append(f"<{destino}>")
 
     def handle_endtag(self, tag):
         tag = tag.lower()
-        if tag in _BLOQUES:
-            self.partes.append(" ")
         if tag == "br" or not self.pila:
             return
+        if tag in _BLOQUES:
+            self.partes.append(" ")
         destino = self.pila.pop()
         if destino:
-            self.partes.append(f"</{destino}>")
+            self.partes.append(f"</{destino.split()[0]}>")
 
     def handle_data(self, data):
-        self.partes.append(html.escape(layout._RE_CONTROL.sub("", data), quote=False))
+        # En un campo con `white-space: pre-wrap` el navegador escribe el salto de línea como «\n» en el texto.
+        for i, trozo in enumerate(re.split(r"\r\n|\r|\n", data)):
+            if i:
+                self._salto(solo_si_hay_texto=False)
+            self.partes.append(html.escape(layout._RE_CONTROL.sub("", trozo), quote=False))
 
 
 def sanear(texto_html: str) -> str:
-    """HTML del editor → HTML con solo <i>, <b> y <sup>, bien cerrado y sin espacios de más."""
+    """HTML del editor → HTML con solo <i>, <b>, <sup>, <br> y <span> con tamaño, bien cerrado y sin espacios de más."""
     s = _Saneador()
     s.feed(texto_html or "")
     s.close()
     while s.pila:
         destino = s.pila.pop()
         if destino:
-            s.partes.append(f"</{destino}>")
-    salida = "".join(s.partes).replace(" ", " ")
+            s.partes.append(f"</{destino.split()[0]}>")
+    salida = "".join(s.partes).replace(" ", " ")
     for etiqueta in ("i", "b", "sup"):
         salida = re.sub(rf"<{etiqueta}>(\s*)</{etiqueta}>", r"\1", salida)
         salida = salida.replace(f"</{etiqueta}><{etiqueta}>", "")
-    return re.sub(r"\s+", " ", salida).strip()
+    salida = re.sub(r"<span style=\"font-size:[0-9.]+px\">(\s*)</span>", r"\1", salida)
+    salida = re.sub(r"\s+", " ", salida)
+    salida = re.sub(r"\s*<br>\s*", "<br>", salida)
+    salida = re.sub(r"(<br>){3,}", "<br><br>", salida)  # a lo sumo una línea en blanco seguida
+    return re.sub(r"^(<br>)+|(<br>)+$", "", salida.strip()).strip()
 
 
 def texto_plano(texto_html: str) -> str:
-    return html.unescape(re.sub(r"<[^>]+>", "", texto_html))
+    return html.unescape(re.sub(r"<[^>]+>", "", texto_html.replace("<br>", " ")))
 
 
 # ─── Párrafos de una página ───────────────────────────────────────────────────────────────────
+def _unir_misma_fila(bloque: list[dict]) -> list[dict]:
+    """Une las «líneas» de un bloque que están en la misma fila. Un texto justificado con huecos grandes
+    entre palabras sale de MuPDF como una línea por palabra; sin unirlas, cada palabra pasaba por un
+    párrafo distinto y al corregir uno se borraban o se mezclaban los demás."""
+    filas: list[dict] = []
+    for ln in bloque:
+        x0, y0, x1, y1 = ln["bbox"]
+        previa = filas[-1] if filas else None
+        if (previa is not None and abs(previa["bbox"][1] - y0) < 1 and abs(previa["bbox"][3] - y1) < 1
+                and x0 >= previa["bbox"][2] - 1 and previa["dir"] == ln["dir"]):
+            previa["bbox"] = (previa["bbox"][0], min(previa["bbox"][1], y0), x1, max(previa["bbox"][3], y1))
+            previa["spans"] = [*previa["spans"], *ln["spans"]]
+        else:
+            filas.append({**ln, "spans": list(ln["spans"])})
+    return filas
+
+
+def _dividir_lista(lineas: list[dict]) -> list[list[dict]]:
+    """Un párrafo cuyas líneas abren los pasos 1, 2, 3… seguidos es una lista: cada paso es su propio párrafo.
+    Los pasos de una lista separada (engine/lists.py) quedan a menos de medio renglón unos de otros y, leídos
+    como un solo párrafo, se recomponían corridos al volver a escribirlos."""
+    marcas = [(i, int(m[1])) for i, ln in enumerate(lineas) if (m := lists._RE_INICIO.match(layout._texto(ln)))]
+    siguiente = marcas[0][1] if marcas else 0
+    seguidas = []
+    for i, n in marcas:
+        if n == siguiente:
+            seguidas.append(i)
+            siguiente += 1
+    if len(seguidas) < lists.MINIMO_ELEMENTOS:
+        return [lineas]
+    cortes = [i for i in seguidas if i > 0]
+    return [lineas[a:b] for a, b in zip([0, *cortes], [*cortes, len(lineas)], strict=True)]
+
+
 def _parrafos(pagina: pymupdf.Page) -> list[list[dict]]:
-    return [p for bloque in layout._lineas(pagina) for p in layout._parrafos_del_bloque(bloque)
-            if any(c["c"].strip() for ln in p for s in ln["spans"] for c in s["chars"])]
+    return [q for bloque in layout._lineas(pagina) for p in layout._parrafos_del_bloque(_unir_misma_fila(bloque))
+            for q in _dividir_lista(p) if any(c["c"].strip() for ln in q for s in ln["spans"] for c in s["chars"])]
 
 
 def _caja(lineas: list[dict]) -> pymupdf.Rect:
@@ -170,7 +227,7 @@ def parrafos(pdf: Path, numero: int) -> dict:
             tamano, color, familia, alineacion = _estilo(lineas, caja)
             salida.append({
                 "caja": [round(v, 2) for v in caja],
-                "html": layout._html_parrafo(lineas, set()),
+                "html": layout._html_parrafo(lineas, set(), tamano_base=tamano),
                 "tamano": round(tamano, 2),
                 "color": f"#{color & 0xFFFFFF:06x}",
                 "familia": familia,

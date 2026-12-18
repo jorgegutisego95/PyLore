@@ -720,7 +720,6 @@
  "Preparando el documento": "Preparing the document",
  "Rehaciendo las páginas escaneadas": "Rebuilding the scanned pages",
  "El texto no cabe con ese tamaño de letra: prueba con uno más pequeño.": "The text does not fit at that font size: try a smaller one.",
- "Cambia el texto y el formato: abajo ves cómo quedará. Ctrl+I: cursiva · Ctrl+B: negrita. No gasta cuota.": "Change the text and the format: you can see below exactly how it will look. Ctrl+I: italic · Ctrl+B: bold. Uses no quota.",
  "Formato del párrafo": "Paragraph format",
  "Letra": "Font",
  "Con remates": "Serif",
@@ -750,5 +749,11 @@
  "⇄ Cambiar al modelo de respaldo": "⇄ Switch to the fallback model",
  "Página {n}": "Page {n}",
  "Retraducciones ({n})": "Retranslations ({n})",
- "con {modelo}": "with {modelo}"
+ "con {modelo}": "with {modelo}",
+ "Aplicar": "Apply",
+ "Cambia el texto y el formato: abajo ves cómo quedará. Intro: salto de línea · Ctrl+Intro: guardar · Ctrl+I: cursiva · Ctrl+B: negrita. No gasta cuota.": "Change the text and its format: below you see how it will look. Enter: line break · Ctrl+Enter: save · Ctrl+I: italic · Ctrl+B: bold. Uses no quota.",
+ "Cambia la letra solo del texto seleccionado": "Changes the font size of the selected text only",
+ "Escribe un tamaño de letra entre 4 y 96.": "Enter a font size between 4 and 96.",
+ "Selecciona primero el texto al que quieres cambiar el tamaño.": "First select the text whose size you want to change.",
+ "Tamaño de la selección": "Size of the selection"
 }

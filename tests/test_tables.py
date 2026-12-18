@@ -698,3 +698,45 @@ def test_los_apartados_sin_numero_entre_entradas_son_parte_del_indice(tmp_path):
         ("<b>Co-op Play</b>", ""), ("Intro", "26-27")]
     with pymupdf.open(tmp_path / "p.pdf") as d:
         assert "Solo Play" not in d[0].get_text()
+
+
+# ─── Cuadrícula sin filetes: varias columnas alineadas, un renglón por fila ────────────────────
+def _pagina_con_cuadricula(tmp_path, filas, columnas=(45, 226, 404), paso=18):
+    ruta = tmp_path / "cuadricula.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=612, height=400)
+    for i, fila in enumerate(filas):
+        for x, texto in zip(columnas, fila, strict=False):
+            p.insert_text((x, 60 + i * paso), texto, fontname="tiro", fontsize=10)
+    doc.save(ruta)
+    return ruta
+
+
+def test_cuadricula_sin_filetes_es_una_tabla_con_todas_sus_columnas(tmp_path):
+    filas = [("Type", "Hit Die Roll Bonus", "Cost"), ("Average Wine", "+0", "5 b.a."), ("Average Brandy", "+1", "2 s.s."),
+             ("Sour Wine", "+1", "1 c.p."), ("Mingol Kumis", "+1", "8 i.t."), ("Old Wine", "+2", "8 c.p.")]
+    ruta = _pagina_con_cuadricula(tmp_path, filas)
+    with pymupdf.open(ruta) as d:
+        ts, _ = tm.tablas_de_pagina(d[0], 1)
+    assert [t.tipo for t in ts] == ["tabla"]  # antes: dos «listas» con las columnas 2 y 3 y la primera sin tocar
+    celdas = {(c.fila, c.columna): c.original for c in ts[0].celdas}
+    assert len(celdas) == 18
+    assert celdas[(0, 1)] == "Hit Die Roll Bonus" and celdas[(1, 0)] == "Average Wine" and celdas[(5, 2)] == "8 c.p."
+
+
+def test_texto_en_dos_columnas_no_es_una_cuadricula(tmp_path):
+    ruta = tmp_path / "prosa.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page(width=612, height=400)
+    for i in range(8):
+        p.insert_text((45, 60 + i * 12), "Una línea de texto corrido que ocupa casi toda la columna", fontname="tiro", fontsize=10)
+        p.insert_text((330, 60 + i * 12), "Otra línea de la segunda columna con bastante texto también", fontname="tiro", fontsize=10)
+    doc.save(ruta)
+    with pymupdf.open(ruta) as d:
+        assert tm.detectar_cuadricula(d[0], []) == []
+
+
+def test_cuadricula_de_tres_filas_no_basta(tmp_path):
+    ruta = _pagina_con_cuadricula(tmp_path, [("a", "b", "c"), ("d", "e", "f"), ("g", "h", "i")])
+    with pymupdf.open(ruta) as d:
+        assert tm.detectar_cuadricula(d[0], []) == []

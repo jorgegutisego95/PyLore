@@ -1140,10 +1140,35 @@ for (const [id, orden] of [["#corregir-negrita", "bold"], ["#corregir-cursiva", 
   $(id).addEventListener("mousedown", (e) => e.preventDefault());  // que el texto no pierda la selección
   $(id).addEventListener("click", () => { document.execCommand(orden); estadoNegritaCursiva(); pedirVistaCorreccion(); });
 }
-document.addEventListener("selectionchange", () => { if (dialogoCorregir.open) estadoNegritaCursiva(); });
+// Lo seleccionado en el texto se recuerda: al escribir el tamaño en su casilla, el texto pierde la selección.
+let seleccionEditor = null;
+document.addEventListener("selectionchange", () => {
+  if (!dialogoCorregir.open) return;
+  estadoNegritaCursiva();
+  const s = getSelection();
+  if (s.rangeCount && $("#corregir-texto").contains(s.anchorNode)) seleccionEditor = s.getRangeAt(0).cloneRange();
+});
+$("#corregir-tam-sel-aplicar").addEventListener("mousedown", (e) => e.preventDefault());
+$("#corregir-tam-sel-aplicar").addEventListener("click", () => {
+  const tamano = Number($("#corregir-tam-sel").value);
+  if (!(tamano >= 4 && tamano <= 96)) { nota("#corregir-nota", t("Escribe un tamaño de letra entre 4 y 96."), "error"); return; }
+  if (!seleccionEditor || seleccionEditor.collapsed) { nota("#corregir-nota", t("Selecciona primero el texto al que quieres cambiar el tamaño."), "error"); return; }
+  nota("#corregir-nota", "", "");
+  const editor = $("#corregir-texto");
+  editor.focus();
+  getSelection().removeAllRanges();
+  getSelection().addRange(seleccionEditor);
+  document.execCommand("fontSize", false, "7");  // el navegador marca la selección con <font size="7">; se cambia por el tamaño pedido
+  for (const f of editor.querySelectorAll('font[size="7"]')) {
+    const tramo = el("span", { style: `font-size:${tamano}px` });
+    tramo.append(...f.childNodes);
+    f.replaceWith(tramo);
+  }
+  pedirVistaCorreccion();
+});
 $("#corregir-texto").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); guardarCorreccion(); return; }
-  if (e.key === "Enter") { e.preventDefault(); return; }  // un párrafo no tiene saltos de línea
+  if (e.key === "Enter") { e.preventDefault(); document.execCommand("insertLineBreak"); return; }
   if (e.ctrlKey && ["i", "b"].includes(e.key.toLowerCase())) { e.preventDefault(); document.execCommand(e.key.toLowerCase() === "i" ? "italic" : "bold"); }
 });
 // Al pegar, solo el texto (lo que trae una web o un procesador de textos no sirve en el PDF).
