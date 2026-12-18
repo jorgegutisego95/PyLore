@@ -5,11 +5,6 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
-### Corregido
-- **Portable de Windows:** la marca `portable.txt` va ahora dentro de `_internal`, donde no se borra por
-  error (junto al ejecutable, quien la quitaba veía sus traducciones «desaparecer»). Las portables de la 0.7.0
-  siguen funcionando con su marca de siempre.
-
 ### Añadido
 - **Más información mientras traduce:** antes de empezar los tramos la tarjeta dice «Preparando el documento»
   y qué está buscando (letras capitales, tablas, mapas e ilustraciones, párrafos con iconos), en lugar de
@@ -17,6 +12,9 @@ antes como 2.x se retiran de GitHub.
   El aviso de cada etapa también sale traducido en la interfaz en inglés.
 
 ### Corregido
+- **Portable de Windows:** la marca `portable.txt` va ahora dentro de `_internal`, donde no se borra por
+  error (junto al ejecutable, quien la quitaba veía sus traducciones «desaparecer»). Las portables de la 0.7.0
+  siguen funcionando con su marca de siempre.
 - **PDF escaneados, más rótulos traducidos:** los títulos de adorno que el OCR leía a trozos o con poca
   confianza («DYSON SWARM») se vuelven a leer a solas y se traducen; una palabra que el OCR se salta entre dos
   etiquetas apiladas («MOVE» / «ACTION» / «Page 11») se busca en el hueco y se traduce con ellas.
