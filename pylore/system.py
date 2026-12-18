@@ -5,7 +5,7 @@ Hay dos tipos de carpetas:
 - `carpeta_app()`: la del programa. En desarrollo, la del proyecto; empaquetado, la del ejecutable
   (que puede ser de solo lectura: «Archivos de programa», el interior de un AppImage…).
 - `carpeta_usuario()`: donde el programa ESCRIBE (ajustes, historial, cola, registro, glosario).
-  * En desarrollo, o en la versión portable (`portable.txt` junto al ejecutable): la carpeta del programa.
+  * En desarrollo, o en la versión portable (con `portable.txt`, dentro de `_internal`): la carpeta del programa.
   * Instalado: la carpeta de datos del usuario
     (Windows: %LOCALAPPDATA%\\PyLore · Linux: ~/.local/share/pylore).
 
@@ -69,13 +69,19 @@ def carpeta_app() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def tiene_marca_portable(carpeta: Path) -> bool:
+    """¿Lleva `portable.txt` el programa de esa carpeta? Va dentro de `_internal` (el zip portable de Windows la
+    pone ahí, donde nadie la borra por error); las portables de la 0.7.0 la llevan junto al ejecutable."""
+    return (carpeta / "_internal" / "portable.txt").is_file() or (carpeta / "portable.txt").is_file()
+
+
 def es_portable() -> bool:
-    """Desde el código, o con `portable.txt` junto al ejecutable (lo lleva el zip portable de Windows).
-    Si ahí no se puede escribir («Archivos de programa»), se guarda en la carpeta del usuario."""
+    """Desde el código, o con la marca `portable.txt` (la lleva el zip portable de Windows).
+    Si en la carpeta del programa no se puede escribir («Archivos de programa»), se guarda en la carpeta del usuario."""
     if not esta_empaquetado():
         return True
     carpeta = carpeta_app()
-    return (carpeta / "portable.txt").is_file() and _se_puede_escribir_en(carpeta)
+    return tiene_marca_portable(carpeta) and _se_puede_escribir_en(carpeta)
 
 
 def _se_puede_escribir_en(carpeta: Path) -> bool:

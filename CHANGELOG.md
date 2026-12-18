@@ -5,6 +5,11 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+### Corregido
+- **Portable de Windows:** la marca `portable.txt` va ahora dentro de `_internal`, donde no se borra por
+  error (junto al ejecutable, quien la quitaba veía sus traducciones «desaparecer»). Las portables de la 0.7.0
+  siguen funcionando con su marca de siempre.
+
 ### Añadido
 - **Más información mientras traduce:** antes de empezar los tramos la tarjeta dice «Preparando el documento»
   y qué está buscando (letras capitales, tablas, mapas e ilustraciones, párrafos con iconos), en lugar de

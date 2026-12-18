@@ -288,3 +288,14 @@ def test_una_portable_descomprimida_como_la_biblioteca_antigua_no_se_mueve_a_si_
     for nombre in ("PyLore.exe", "_internal/base.zip", "Manual.pdf"):
         assert (documentos / nombre).is_file()
     assert not (documentos / "manuales" / "PyLore.exe").exists()
+
+
+def test_la_marca_vale_dentro_de__internal_y_junto_al_ejecutable_de_la_0_7_0(equipo):
+    programa, usuario, _ = equipo
+    (programa / "portable.txt").unlink()
+    assert not system.es_portable() and system.carpeta_usuario() == usuario
+    _escribir(programa / "_internal" / "portable.txt", "")
+    assert system.es_portable() and system.carpeta_usuario() == programa
+    (programa / "_internal" / "portable.txt").unlink()
+    _escribir(programa / "portable.txt", "")  # las portables ya publicadas
+    assert system.es_portable()

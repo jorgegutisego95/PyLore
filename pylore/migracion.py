@@ -207,7 +207,7 @@ def buscar_portable(carpeta: Path) -> Path:
     """La carpeta de una portable a partir de la elegida (ella o la «PyLore» que tenga dentro). ValueError si no
     lo es: hace falta el ejecutable o la marca, algo que traer y que no sea la instalada."""
     for candidata in (carpeta, carpeta / "PyLore"):
-        es_pylore = (candidata / "portable.txt").is_file() or (candidata / "PyLore.exe").is_file()
+        es_pylore = system.tiene_marca_portable(candidata) or (candidata / "PyLore.exe").is_file()
         con_datos = (candidata / "data").is_dir() or (candidata / "manuales").is_dir()
         if es_pylore and con_datos and candidata.resolve() != system.carpeta_app().resolve():
             return candidata.resolve()

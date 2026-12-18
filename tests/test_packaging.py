@@ -33,8 +33,9 @@ def test_zip_portatil(tmp_path):
     assert zip_hecho == destino
     with zipfile.ZipFile(zip_hecho) as z:
         nombres = set(z.namelist())
-    assert {"PyLore/PyLore.exe", "PyLore/_internal/base_library.zip", "PyLore/portable.txt"} <= nombres  # guarda junto a sí
-    assert not (programa / "portable.txt").exists()  # el instalador sale de la misma carpeta, sin la marca
+    assert {"PyLore/PyLore.exe", "PyLore/_internal/base_library.zip", "PyLore/_internal/portable.txt"} <= nombres  # guarda junto a sí
+    assert "PyLore/portable.txt" not in nombres  # junto al ejecutable se borra por error
+    assert not (programa / "_internal" / "portable.txt").exists()  # el instalador sale de la misma carpeta, sin la marca
 
 
 

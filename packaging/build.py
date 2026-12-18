@@ -132,11 +132,12 @@ def pyinstaller() -> None:
 
 def comprimir_portatil(carpeta: Path, destino: Path) -> Path:
     """Zip con la carpeta del programa dentro (PyLore/PyLore.exe…) y la marca `portable.txt`, que hace
-    que PyLore guarde sus datos en esa misma carpeta."""
+    que PyLore guarde sus datos en esa misma carpeta. Va dentro de `_internal`: junto al ejecutable se borraba
+    por error y los datos quedaban «perdidos» en otra carpeta."""
     destino.unlink(missing_ok=True)
     archivo = Path(shutil.make_archive(str(destino.with_suffix("")), "zip", root_dir=carpeta.parent, base_dir=carpeta.name))
     with zipfile.ZipFile(archivo, "a") as z:  # la marca solo va en el zip: el instalador sale de la misma carpeta
-        z.writestr(f"{carpeta.name}/portable.txt",
+        z.writestr(f"{carpeta.name}/_internal/portable.txt",
                    "Versión portable: PyLore guarda sus datos en esta carpeta. No borres este archivo.\r\n")
     return archivo
 
