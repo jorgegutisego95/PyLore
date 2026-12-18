@@ -23,7 +23,7 @@ from pylore.engine.llm import (
     repartir,
 )
 from pylore.providers import ClienteLLM, ErrorCuotaAgotada, ErrorLimiteTemporal, RespuestaLLM
-from pylore.providers.base import ErrorServicio
+from pylore.providers.base import ErrorProveedor, ErrorServicio
 
 # ─── agrupador ─────────────────────────────────────────────────────────────────────────────────
 
@@ -471,18 +471,31 @@ def test_durante_la_racha_solo_va_una_peticion_a_la_vez():
 
 
 def test_saturacion_larga_pasa_al_siguiente_modelo(monkeypatch):
-    monkeypatch.setattr(TraductorRolLLM, "PACIENCIA_SATURACION", 0.05)
+    monkeypatch.setattr(TraductorRolLLM, "INTENTOS_SATURACION", 1)
     principal = ClienteLento(lambda n: ErrorServicio(SATURADO), espera=0.01)
     respaldo = ClienteLento(lambda n: "del respaldo", espera=0.0)
     principal.etiqueta, respaldo.etiqueta = "lite", "flash"
     avisos = []
     t = TraductorRolLLM([principal, respaldo], "S", "en", ignore_cache=True, al_cambiar_modelo=avisos.append)
     assert t.do_llm_translate("x") == "del respaldo"
-    assert t.modelo_actual == "flash" and "saturado" in avisos[0]
+    assert t.modelo_actual == "flash" and "no ha respondido" in avisos[0]
+
+
+def test_tras_seis_fallos_seguidos_se_cambia_de_modelo_y_el_aviso_dice_por_que(monkeypatch):
+    monkeypatch.setattr(Freno, "PASOS", (0.0,))  # sin esperas: lo que se prueba es cuántos intentos se hacen
+    principal = ClienteLento(lambda n: ErrorServicio(SATURADO), espera=0.0)
+    ligero = ClienteLento(lambda n: "del ligero", espera=0.0)
+    principal.etiqueta, ligero.etiqueta = "flash", "flash-lite"
+    avisos = []
+    t = TraductorRolLLM([principal, ligero], "S", "en", ignore_cache=True, al_cambiar_modelo=avisos.append)
+    assert t.INTENTOS_SATURACION == 6
+    assert t.do_llm_translate("x") == "del ligero"
+    assert principal.llamadas == 6 and t.modelo_actual == "flash-lite"
+    assert avisos == ["«flash» no ha respondido tras varios intentos seguidos; se continúa con «flash-lite»."]
 
 
 def test_saturacion_larga_sin_respaldo_pausa_el_trabajo(monkeypatch):
-    monkeypatch.setattr(TraductorRolLLM, "PACIENCIA_SATURACION", 0.05)
+    monkeypatch.setattr(TraductorRolLLM, "INTENTOS_SATURACION", 1)
     cliente = ClienteLento(lambda n: ErrorServicio(SATURADO), espera=0.01)
     t = TraductorRolLLM(cliente, "S", "en", ignore_cache=True)
     with pytest.raises(ErrorSaturacion):
@@ -638,3 +651,56 @@ def test_las_peticiones_propias_llevan_los_terminos_del_glosario_que_aparecen():
     (peticion, sistema, _), (_, sin_terminos, _) = t.clientes[0].llamadas
     assert sistema.startswith("SISTEMA") and "- Megastructure => Megaestructura" in sistema and "Hub" not in sistema
     assert peticion == 'Translate: "Two megastructures" and "GitHub"' and sin_terminos == "SISTEMA"
+
+
+def test_agotados_los_intentos_de_otros_fallos_se_cambia_de_modelo(monkeypatch):
+    monkeypatch.setattr("pylore.engine.llm.random.uniform", lambda a, b: 0.0)  # sin esperas entre intentos
+    class ErrorRedCaida(ErrorProveedor):  # reintentable, pero no de saturación
+        reintentable = True
+
+    principal = ClienteLento(lambda n: ErrorRedCaida("sin red"), espera=0.0)
+    ligero = ClienteLento(lambda n: "del ligero", espera=0.0)
+    principal.etiqueta, ligero.etiqueta = "flash", "flash-lite"
+    avisos = []
+    t = TraductorRolLLM([principal, ligero], "S", "en", ignore_cache=True, al_cambiar_modelo=avisos.append)
+    assert t.MAX_INTENTOS == 6
+    assert t.do_llm_translate("x") == "del ligero"
+    assert principal.llamadas == 6 and avisos == ["«flash» ha fallado; se continúa con «flash-lite»."]
+
+
+def test_cambiar_al_respaldo_salta_a_el_modelo_de_ajustes_y_avisa():
+    principal = ClienteLento(lambda n: "del principal", espera=0.0)
+    intermedio = ClienteLento(lambda n: "del intermedio", espera=0.0)
+    respaldo = ClienteLento(lambda n: "del respaldo", espera=0.0)
+    principal.etiqueta, intermedio.etiqueta, respaldo.etiqueta = "flash", "otro", "flash-lite"
+    avisos = []
+    t = TraductorRolLLM([principal, intermedio, respaldo], "S", "en", ignore_cache=True, al_cambiar_modelo=avisos.append,
+                        indice_respaldo=2)
+    assert t.cambiar_al_respaldo() == "«flash» no contestaba; has cambiado a «flash-lite»."
+    assert avisos == [t.cambios_de_modelo[0]] and t.modelo_actual == "flash-lite"
+    assert t.do_llm_translate("x") == "del respaldo"
+    with pytest.raises(ValueError, match="Ya se está usando"):  # un segundo clic no hace nada
+        t.cambiar_al_respaldo()
+
+
+def test_cambiar_al_respaldo_sin_respaldo_configurado_explica_que_hay_que_configurarlo():
+    t = TraductorRolLLM([ClienteLento(lambda n: "x", espera=0.0)], "S", "en", ignore_cache=True)
+    with pytest.raises(ValueError, match="No hay ningún modelo de respaldo configurado"):
+        t.cambiar_al_respaldo()
+    assert t.modelo_actual == "lento"
+
+
+def test_cambiar_al_respaldo_libera_a_las_peticiones_que_esperaban_la_pausa(monkeypatch):
+    principal = ClienteLento(lambda n: ErrorServicio(SATURADO), espera=0.0)
+    respaldo = ClienteLento(lambda n: "del respaldo", espera=0.0)
+    t = TraductorRolLLM([principal, respaldo], "S", "en", ignore_cache=True, indice_respaldo=1)
+    resultado = []
+    hilo = threading.Thread(target=lambda: resultado.append(t.do_llm_translate("x")))
+    hilo.start()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not t.freno.fallos:
+        time.sleep(0.01)
+    assert t.freno.fallos  # el principal está saturado y la petición espera
+    t.cambiar_al_respaldo()
+    hilo.join(10)
+    assert resultado == ["del respaldo"] and not hilo.is_alive()

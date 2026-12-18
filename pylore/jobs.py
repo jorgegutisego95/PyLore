@@ -105,6 +105,9 @@ class Trabajo:
     terminos: list[dict] = field(default_factory=list)  # terminología que extrajo BabelDOC (para el glosario)
     # Se quedó a medias al cerrar PyLore: al abrirlo espera a «▶ Seguir» (nada se traduce solo al arrancar).
     interrumpido: bool = False
+    # Desde cuándo el modelo no contesta (saturado o con fallos): la interfaz ofrece pasar al modelo de
+    # respaldo cuando llevan más de 60 s. None = todo normal (cada ejecución empieza en None).
+    espera_desde: float | None = None
 
     def publico(self) -> dict:
         d = asdict(self)
@@ -184,6 +187,7 @@ class GestorTrabajos:
         self._trabajos: dict[str, Trabajo] = {}
         self._orden: list[str] = []
         self._cancelaciones: dict[str, threading.Event] = {}
+        self._cambiadores: dict[str, Callable[[], str]] = {}  # pasar al modelo de respaldo, de lo que está traduciendo
         self._lock = threading.RLock()
         self._hay_trabajo = threading.Condition(self._lock)
         self._version = 0
@@ -369,6 +373,15 @@ class GestorTrabajos:
                 t.etapa = N_("Cancelando…")
                 self._tocar()
             return True
+
+    def cambiar_modelo(self, id_trabajo: str) -> str:
+        """Pasa ya al modelo de respaldo de Ajustes. ValueError (texto marcado para el catálogo) si no se puede."""
+        with self._lock:
+            t = self._trabajos.get(id_trabajo)
+            cambiar = self._cambiadores.get(id_trabajo)
+            if t is None or t.estado not in (Estado.TRADUCIENDO, Estado.VERIFICANDO) or cambiar is None:
+                raise ValueError(N_("Ese trabajo no está traduciendo ahora."))
+        return cambiar()  # fuera del cerrojo: avisa al progreso, que lo toma
 
     def retraducir_pagina(self, id_trabajo: str, pagina: int, modelo: dict | None = None,
                           fragmento: str | None = None, indicaciones: str | None = None) -> Trabajo:
@@ -613,7 +626,8 @@ class GestorTrabajos:
     def _finalizar(self, t: Trabajo, estado: Estado, mensaje: str) -> None:
         self._acumular_tiempo(t)
         t.estado, t.mensaje, t.fin = estado, mensaje, time.time()
-        t.segundos_restantes = None
+        t.segundos_restantes, t.espera_desde = None, None
+        self._cambiadores.pop(t.id, None)
         if estado == Estado.TERMINADO:
             t.porcentaje, t.etapa = 100.0, "Terminado"
         else:
@@ -640,7 +654,8 @@ class GestorTrabajos:
         previas = dict(t.metricas or {})  # de ejecuciones anteriores (reanudaciones): se suman
         with self._lock:
             t.estado, t.inicio, t.etapa, t.mensaje, t.reanudar_en = Estado.TRADUCIENDO, t.inicio or time.time(), N_("Empezando"), "", None
-            t.inicio_ejecucion = time.time()
+            t.inicio_ejecucion, t.espera_desde = time.time(), None
+            self._cambiadores.pop(t.id, None)
             self._guardar_cola()
             self._tocar()
 
@@ -654,8 +669,13 @@ class GestorTrabajos:
                 elif p.etapa != t.etapa:
                     t.mensaje = ""  # el aviso de una etapa («descarga ~300 MB…») no sigue en la siguiente
                 t.etapa, t.etapa_actual, t.etapa_total = p.etapa, p.etapa_actual, p.etapa_total
+                if p.cambiar_modelo is not None:
+                    self._cambiadores[t.id] = p.cambiar_modelo
                 if p.espera is not None:
                     t.mensaje = p.espera
+                    t.espera_desde = (t.espera_desde or time.time()) if p.espera else None
+                if p.cambio_modelo:
+                    t.espera_desde = None
                 if p.tramos:
                     t.tramo, t.tramos = p.tramo, p.tramos
                 if p.paginas_hechas is not None:

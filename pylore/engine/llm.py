@@ -17,7 +17,7 @@ Traductor para BabelDOC que usa la capa de proveedores (hoy: Gemini con google-g
   hilos. Al primer fallo todos esperan juntos (5 s, 10 s, 20 s… hasta 2 min) y, mientras dura la
   racha, solo sale una petición de prueba a la vez. Así un pico de demanda de Google no se convierte
   en cientos de reintentos (cada uno cuenta como petición) ni en la retraducción párrafo a párrafo
-  de BabelDOC. Si la saturación dura más de `PACIENCIA_SATURACION`, se pasa al siguiente modelo o
+  de BabelDOC. Si la racha llega a `INTENTOS_SATURACION` fallos seguidos, se pasa al siguiente modelo o
   el trabajo se pausa y sigue solo más tarde (`ErrorSaturacion`).
 - Ante errores fatales (cuota diaria agotada, clave no válida, modelo inexistente) pasa al
   siguiente modelo de la cadena de respaldo; si no quedan, se detiene a la primera sin gastar
@@ -487,9 +487,9 @@ class Freno:
 
     PASOS = (5.0, 10.0, 20.0, 40.0, 60.0, 90.0, 120.0)
 
-    def __init__(self, concurrencia: int = 4, paciencia: float = 600.0) -> None:
+    def __init__(self, concurrencia: int = 4, max_fallos: int = 6) -> None:
         self.concurrencia = max(1, int(concurrencia))
-        self.paciencia = paciencia
+        self.max_fallos = max_fallos
         self._cond = threading.Condition()
         self._en_vuelo = 0
         self.fallos = 0  # fallos seguidos (0 = todo normal)
@@ -532,8 +532,8 @@ class Freno:
         return max(0.0, self._hasta - time.monotonic())
 
     def agotado(self) -> bool:
-        """¿La racha de fallos dura ya más que la paciencia?"""
-        return self._desde is not None and time.monotonic() - self._desde >= self.paciencia
+        """¿La racha ha llegado a `max_fallos` fallos seguidos? (Los de peticiones enviadas a la vez cuentan como uno.)"""
+        return self.fallos >= self.max_fallos
 
     def reiniciar(self) -> None:
         with self._cond:
@@ -543,7 +543,7 @@ class Freno:
 
 
 class ErrorSaturacion(ErrorProveedor):
-    """El servicio lleva demasiado tiempo saturado: el trabajo se pausa y sigue solo más tarde."""
+    """El servicio no ha respondido tras varios intentos seguidos: el trabajo se pausa y sigue solo más tarde."""
 
     cambiar_de_modelo = True  # merece la pena probar otro modelo; y no se reenvía nada por separado
 
@@ -577,9 +577,9 @@ class TraductorRolLLM(BaseTranslator):
     """Adaptador BabelDOC → `ClienteLLM`."""
 
     name = "rol-llm"  # máx. 20 caracteres (limitación de la caché de BabelDOC)
-    MAX_INTENTOS = 8  # para errores que no son de saturación (respuestas raras, red caída…)
+    MAX_INTENTOS = 6  # para errores que no son de saturación (respuestas raras, red caída…)
     ESPERA_MAXIMA = 90.0
-    PACIENCIA_SATURACION = 600.0  # 10 min de saturación seguida: otro modelo o pausa
+    INTENTOS_SATURACION = 6  # fallos seguidos por saturación (≈ 4 min de espera en total): otro modelo o pausa
     AVISAR_TRAS = 10.0  # segundos sin respuesta a una petición propia antes de decir que se está esperando
 
     def __init__(
@@ -595,8 +595,10 @@ class TraductorRolLLM(BaseTranslator):
         lotes_por_peticion: int = 1,
         concurrencia: int = 4,
         al_esperar: Callable[[str], None] | None = None,
+        indice_respaldo: int | None = None,
     ) -> None:
         super().__init__(lang_in, lang_out, ignore_cache)
+        self.indice_respaldo = indice_respaldo  # posición en la cadena del modelo de respaldo de Ajustes (None = no hay)
         self.lang_out_pylore = lang_out  # BaseTranslator puede normalizar lang_out; el prompt usa nuestro código
         self.clientes: list[ClienteLLM] = list(cliente) if isinstance(cliente, list) else [cliente]
         if not self.clientes:
@@ -614,7 +616,7 @@ class TraductorRolLLM(BaseTranslator):
         # peticiones propias de PyLore.
         self.terminos: list[tuple[str, str]] = []
         self.limitador = LimitadorRPM(rpm)
-        self.freno = Freno(concurrencia, self.PACIENCIA_SATURACION)
+        self.freno = Freno(concurrencia, self.INTENTOS_SATURACION)
         self.parar = parar or threading.Event()
         self.metricas = Metricas()
         # Textos que el modelo devolvió IGUALES dentro de un lote (nombres, títulos de obras, créditos,
@@ -664,6 +666,30 @@ class TraductorRolLLM(BaseTranslator):
     @property
     def modelo_actual(self) -> str:
         return self.etiqueta(self.cliente)
+
+    def cambiar_al_respaldo(self) -> str:
+        """Pasa ya al modelo de respaldo de Ajustes (botón del usuario cuando el actual no responde).
+        Devuelve el aviso del cambio; ValueError con el motivo (texto marcado para el catálogo) si no se puede."""
+        with self._lock_cadena:
+            destino = self.indice_respaldo
+            if destino is None or destino >= len(self.clientes):
+                raise ValueError(N_("No hay ningún modelo de respaldo configurado: añade uno en Ajustes antes de poder cambiar de modelo."))
+            if self._indice >= destino:
+                raise ValueError(N_("Ya se está usando el modelo de respaldo."))
+            fallido = self.cliente
+            self._indice = destino
+            texto = tr("«{fallido}» no contestaba; has cambiado a «{siguiente}».", fallido=self.etiqueta(fallido),
+                       siguiente=self.etiqueta(self.cliente))
+            self.cambios_de_modelo.append(texto)
+        log.warning(texto)
+        self.freno.reiniciar()  # las peticiones en espera salen ya, con el modelo nuevo
+        self._avisar_espera("")
+        if self.al_cambiar_modelo:
+            try:
+                self.al_cambiar_modelo(texto)
+            except Exception:  # noqa: BLE001
+                log.exception("Error notificando el cambio de modelo")
+        return texto
 
     def _pasar_al_siguiente(self, fallido: ClienteLLM, exc: ErrorProveedor) -> bool:
         """Cambia al siguiente modelo de respaldo. True si hay otro modelo con el que seguir."""
@@ -782,14 +808,18 @@ class TraductorRolLLM(BaseTranslator):
                             self.freno.reiniciar()
                             continue
                         self.error_fatal = saturado
-                        log.error("Servicio saturado durante %.0f min: se pausa el trabajo.", self.PACIENCIA_SATURACION / 60)
+                        log.error("Servicio saturado tras %d intentos seguidos: se pausa el trabajo.", self.INTENTOS_SATURACION)
                         raise saturado from exc
                     self.metricas.sumar(reintentos=1)
                     log.warning("%s: servicio saturado (racha %d). Todas las peticiones esperan %.0f s.",
                                 type(exc).__name__, self.freno.fallos, self.freno.pausa_restante)
                     continue
                 intento += 1
+                self._avisar_espera(tr("El servicio de IA ha fallado: se reintenta (intento {n} de {m}).", n=intento, m=self.MAX_INTENTOS))
                 if intento >= self.MAX_INTENTOS:
+                    if self._pasar_al_siguiente(cliente, exc):  # agotados los intentos, se prueba con el siguiente modelo
+                        intento = 0
+                        continue
                     raise
                 espera = getattr(exc, "espera_sugerida", None) or min(self.ESPERA_MAXIMA, 2 ** intento)
                 espera = min(self.ESPERA_MAXIMA, espera) * random.uniform(0.85, 1.25)

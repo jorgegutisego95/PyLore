@@ -612,6 +612,9 @@ function pintarTrabajo(t) {
     acc.append(el("button", { class: "boton secundario", onclick: () => abrirVista(t.id) }, "👁 Vista previa"));
   }
   if (t.estado === "esperando_cuota") acc.append(el("button", { class: "boton secundario", onclick: accion("POST", `/api/trabajos/${t.id}/reanudar`) }, "▶ Reanudar ahora"));
+  if (puedeCambiarModelo(t)) {
+    acc.append(el("button", { class: "boton secundario", "data-cambiar": "1", title: tx("El modelo no contesta: sigue con el modelo de respaldo de Ajustes."), onclick: () => cambiarModelo(t) }, "⇄ Cambiar al modelo de respaldo"));
+  }
   if ([...ACTIVOS, "en_cola", "esperando_cuota"].includes(t.estado)) acc.append(el("button", { class: "boton peligro", onclick: () => cancelar(t) }, "✖ Cancelar"));
   const botonTerminos = () => el("button", { class: "boton secundario", title: tx("Busca nombres propios que se repiten (lugares, dioses…) para fijar su traducción en el glosario. No gasta cuota."), onclick: () => sugerirTerminos(t) }, "📖 Autocompletar glosario");
   const abierta = verificacionesAbiertas.has(t.id);
@@ -657,6 +660,9 @@ const nodosTrabajo = new Map();
 const firmaTrabajo = (t) => JSON.stringify([t.estado, t.mono, t.bilingue, !!t.verificacion, verificacionesAbiertas.has(t.id), t.auto_reanudar, t.fuentes_incompletas,
   (t.paginas_hechas || []).length > 0, (t.avisos || []).length]);
 
+// El modelo lleva más de 60 s sin contestar (saturado o con fallos): se ofrece pasar al de respaldo.
+const puedeCambiarModelo = (t) => t.estado === "traduciendo" && Boolean(t.espera_desde) && Date.now() / 1000 - t.espera_desde > 60;
+
 function pintarCola(inst, forzar = false) {
   estadoApp.instantanea = inst;
   $("#boton-pausa").textContent = inst.pausada ? "▶ Reanudar cola" : "⏸ Pausar cola";
@@ -692,6 +698,10 @@ function pintarCola(inst, forzar = false) {
 function actualizarTitulo() {
   const activos = estadoApp.instantanea.trabajos.filter((t) => ACTIVOS.includes(t.estado));
   document.title = activos.length ? `(${Math.round(activos[0].porcentaje)} %) PyLore` : "PyLore";
+}
+
+async function cambiarModelo(t) {
+  try { const r = await api("POST", `/api/trabajos/${t.id}/cambiar-modelo`); avisar(r.aviso, "ok"); } catch (e) { avisar(e.message, "error"); }
 }
 
 async function cancelar(t) {
@@ -749,6 +759,7 @@ setInterval(() => {
   for (const t of estadoApp.instantanea.trabajos || []) {
     const reg = nodosTrabajo.get(t.id);
     if (reg && (ACTIVOS.includes(t.estado) || t.estado === "esperando_cuota")) $(".trabajo-detalle", reg.nodo).textContent = detalleTrabajo(t);
+    if (reg && puedeCambiarModelo(t) !== Boolean($("[data-cambiar]", reg.nodo))) pintarCola(estadoApp.instantanea, true);
   }
 }, 1000);
 
@@ -957,13 +968,76 @@ async function pintarParrafos(p, hoja) {
   if (vieja) vieja.replaceWith(capa); else hoja.append(capa);
 }
 
+// Formato elegido en la barra: solo lo que la persona ha cambiado (lo demás se conserva tal cual está en el PDF).
+function formatoElegido() {
+  const { parrafo } = correccion;
+  const formato = {};
+  const familia = $("#corregir-familia").value, color = $("#corregir-color").value, alineacion = $("#corregir-alineacion").value;
+  const tamano = parseFloat($("#corregir-tamano").value);
+  if (familia !== parrafo.familia) formato.familia = familia;
+  if (color.toLowerCase() !== parrafo.color.toLowerCase()) formato.color = color;
+  if (alineacion !== parrafo.alineacion) formato.alineacion = alineacion;
+  if (isFinite(tamano) && Math.abs(tamano - parrafo.tamano) > 0.01) formato.tamano = tamano;
+  return formato;
+}
+
+// Vista exacta: PyLore compone el párrafo con el mismo código con el que lo guardará y devuelve la imagen.
+const vistaCorreccion = { numero: 0, temporizador: 0, url: "" };
+
+function pedirVistaCorreccion() {
+  clearTimeout(vistaCorreccion.temporizador);
+  vistaCorreccion.temporizador = setTimeout(dibujarVistaCorreccion, 250);
+}
+
+async function dibujarVistaCorreccion() {
+  const { pagina: p, parrafo } = correccion;
+  if (!dialogoCorregir.open) return;
+  const numero = ++vistaCorreccion.numero;
+  let r;
+  try {
+    r = await fetch(`/api/trabajos/${vista.id}/corregir/vista`, { method: "POST", headers: { "X-PyLore": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ pagina: p, caja: parrafo.caja, html: $("#corregir-texto").innerHTML, formato: formatoElegido() }) });
+  } catch { if (numero === vistaCorreccion.numero) nota("#corregir-nota", t("No hay conexión con PyLore. ¿Se ha cerrado?"), "error"); return; }
+  if (numero !== vistaCorreccion.numero) return;  // ya hay una petición más reciente
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    if (numero === vistaCorreccion.numero) {
+      nota("#corregir-nota", tx(d.detail || "Algo ha fallado. Inténtalo de nuevo."), "error");
+      $("#corregir-vista-imagen").hidden = true;  // no se enseña una imagen que ya no corresponde a lo escrito
+    }
+    return;
+  }
+  const imagen = $("#corregir-vista-imagen");
+  const url = URL.createObjectURL(await r.blob());
+  if (numero !== vistaCorreccion.numero) { URL.revokeObjectURL(url); return; }
+  if (vistaCorreccion.url) URL.revokeObjectURL(vistaCorreccion.url);
+  vistaCorreccion.url = url;
+  imagen.src = url;
+  imagen.hidden = false;
+  nota("#corregir-nota", "", "");
+  $("#corregir-vista-pie").textContent = t("Así quedará el párrafo (letra de {t} pt)", { t: Math.round(parseFloat(r.headers.get("X-Tamano")) * 10) / 10 });
+}
+
+function estadoNegritaCursiva() {
+  for (const [id, orden] of [["#corregir-negrita", "bold"], ["#corregir-cursiva", "italic"]]) {
+    $(id).setAttribute("aria-pressed", String(document.queryCommandState(orden)));
+  }
+}
+
 function abrirCorreccion(p, hoja, parrafo) {
   Object.assign(correccion, { pagina: p, parrafo, hoja });
   const editor = $("#corregir-texto");
   editor.innerHTML = parrafo.html;  // HTML generado por PyLore a partir del PDF (solo <i>, <b>, <sup>)
+  $("#corregir-familia").value = parrafo.familia;
+  $("#corregir-tamano").value = parrafo.tamano;
+  $("#corregir-color").value = parrafo.color;
+  $("#corregir-alineacion").value = parrafo.alineacion;
+  $("#corregir-vista-imagen").hidden = true;
+  $("#corregir-vista-pie").textContent = t("Así quedará el párrafo");
   nota("#corregir-nota", "", "");
   $("#corregir-guardar").disabled = false;
   dialogoCorregir.showModal();
+  pedirVistaCorreccion();
   editor.focus();
   const rango = document.createRange();
   rango.selectNodeContents(editor);
@@ -975,11 +1049,12 @@ function abrirCorreccion(p, hoja, parrafo) {
 async function guardarCorreccion() {
   const { pagina: p, parrafo, hoja } = correccion;
   const html = $("#corregir-texto").innerHTML;
-  if (html === parrafo.html) { dialogoCorregir.close(); return; }
+  const formato = formatoElegido();
+  if (html === parrafo.html && !Object.keys(formato).length) { dialogoCorregir.close(); return; }
   $("#corregir-guardar").disabled = true;
   nota("#corregir-nota", t("Recomponiendo el párrafo…"), "");
   try {
-    const r = await api("POST", `/api/trabajos/${vista.id}/corregir`, { pagina: p, caja: parrafo.caja, html });
+    const r = await api("POST", `/api/trabajos/${vista.id}/corregir`, { pagina: p, caja: parrafo.caja, html, formato });
     dialogoCorregir.close();
     vista.ediciones.set(p, (vista.ediciones.get(p) || 0) + 1);
     const fila = vista.filas.get(p);
@@ -999,6 +1074,20 @@ async function guardarCorreccion() {
 
 $("#corregir-guardar").addEventListener("click", guardarCorreccion);
 $("#corregir-cancelar").addEventListener("click", () => dialogoCorregir.close());
+dialogoCorregir.addEventListener("close", () => {
+  clearTimeout(vistaCorreccion.temporizador);
+  vistaCorreccion.numero++;  // una vista que llegue tarde ya no se pinta
+  if (vistaCorreccion.url) { URL.revokeObjectURL(vistaCorreccion.url); vistaCorreccion.url = ""; }
+});
+$("#corregir-texto").addEventListener("input", pedirVistaCorreccion);
+for (const id of ["#corregir-familia", "#corregir-tamano", "#corregir-color", "#corregir-alineacion"]) {
+  $(id).addEventListener("input", pedirVistaCorreccion);
+}
+for (const [id, orden] of [["#corregir-negrita", "bold"], ["#corregir-cursiva", "italic"]]) {
+  $(id).addEventListener("mousedown", (e) => e.preventDefault());  // que el texto no pierda la selección
+  $(id).addEventListener("click", () => { document.execCommand(orden); estadoNegritaCursiva(); pedirVistaCorreccion(); });
+}
+document.addEventListener("selectionchange", () => { if (dialogoCorregir.open) estadoNegritaCursiva(); });
 $("#corregir-texto").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); guardarCorreccion(); return; }
   if (e.key === "Enter") { e.preventDefault(); return; }  // un párrafo no tiene saltos de línea

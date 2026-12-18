@@ -129,6 +129,8 @@ class Progreso:
     cambio_modelo: str = ""  # aviso de cambio a un modelo de respaldo (se guarda en los avisos del trabajo)
     espera: str | None = None  # por qué no se avanza ahora mismo; "" lo quita y None no cambia nada
     metricas: dict | None = None  # peticiones y tokens de esta ejecución, en directo
+    # Se envía una vez, al crear el traductor: función que pasa ya al modelo de respaldo de Ajustes.
+    cambiar_modelo: Callable[[], str] | None = None
 
 
 @dataclass
@@ -248,6 +250,15 @@ def crear_cadena_clientes(ajustes: config.Ajustes, preferido: dict | None = None
         c.proveedor_id = e["proveedor"]
         clientes.append(c)
     return clientes
+
+
+def indice_respaldo(clientes: list, ajustes: config.Ajustes) -> int | None:
+    """Posición, en la cadena, del primer modelo de respaldo elegido en Ajustes (None si no hay ninguno)."""
+    elegidos = {(e.get("proveedor"), e.get("modelo")) for e in ajustes.respaldo}
+    for i, c in enumerate(clientes):
+        if i and (getattr(c, "proveedor_id", None), c.modelo) in elegidos:
+            return i
+    return None
 
 
 def zonas_sin_rescate(protegidas: dict[int, list], tablas: list, parrafos_iconos: list | None = None) -> dict[int, list]:
@@ -483,7 +494,9 @@ class MotorBabelDOC:
                 lotes_por_peticion=ajustes.lotes_por_peticion,
                 concurrencia=ajustes.concurrencia,
                 al_esperar=lambda texto: repetir(espera=texto),
+                indice_respaldo=indice_respaldo(clientes, ajustes),
             )
+            aviso(replace(ultimo, cambiar_modelo=traductor.cambiar_al_respaldo))
             objeto_glosario = None
             if opciones.usar_glosario:
                 entradas = glossary.cargar_glosario(glossary.rutas_glosario_para(pdf, opciones.glosario_personalizado))

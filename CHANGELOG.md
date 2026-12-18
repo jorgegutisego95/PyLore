@@ -6,10 +6,22 @@ antes como 2.x se retiran de GitHub.
 ## [Sin publicar]
 
 ### Añadido
+- **Botón «Cambiar al modelo de respaldo»:** junto a «Cancelar» aparece cuando el modelo lleva más de un minuto
+  sin contestar (saturado o con fallos) y pasa ya al modelo de respaldo de Ajustes. Si no hay ninguno
+  configurado, avisa de que hay que añadirlo en Ajustes.
+- **Edición manual más completa en la vista previa:** al corregir un párrafo se puede cambiar también la letra
+  (con o sin remates), el tamaño, el color, la alineación, la negrita y la cursiva. Debajo del texto se ve
+  cómo quedará el párrafo, compuesto con el mismo código con el que se guarda, así que lo que ves es lo que
+  sale. Si el tamaño elegido no cabe, lo dice en vez de reducirlo a escondidas.
 - **Más información mientras traduce:** antes de empezar los tramos la tarjeta dice «Preparando el documento»
   y qué está buscando (letras capitales, tablas, mapas e ilustraciones, párrafos con iconos), en lugar de
   quedarse con el mensaje del OCR; y las páginas escaneadas cuentan «Rehaciendo las páginas escaneadas: 3 de 12».
   El aviso de cada etapa también sale traducido en la interfaz en inglés.
+
+### Cambiado
+- **Menos espera antes de cambiar de modelo:** tras 6 fallos seguidos (unos 4 minutos, antes 10) PyLore pasa al
+  siguiente modelo de la cadena y lo explica en el aviso («el modelo X no ha respondido tras varios intentos
+  seguidos; se continúa con Y»). Los demás fallos reintentables también cambian de modelo al agotar sus 6 intentos.
 
 ### Corregido
 - **Portable de Windows:** la marca `portable.txt` va ahora dentro de `_internal`, donde no se borra por

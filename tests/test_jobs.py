@@ -634,3 +634,32 @@ def test_el_aviso_de_espera_se_pone_y_se_quita_sin_cambiar_de_etapa(gestor, fabr
     motor.trabajo = t
     gestor._procesar(t)
     assert [v["mensaje"] for v in motor.vistos] == ["", "Se reintenta en 5 s.", "Se reintenta en 5 s.", ""]
+
+
+def test_cambiar_de_modelo_solo_mientras_traduce_y_marca_desde_cuando_no_contesta(gestor, fabrica_pdf, monkeypatch):
+    """El botón «Cambiar al modelo de respaldo» usa la función que el motor entrega al crear el traductor; la
+    tarjeta sabe desde cuándo el modelo no contesta (`espera_desde`) y lo olvida cuando vuelve a contestar."""
+    t = gestor.anadir(fabrica_pdf("a.pdf", ["x"]), OpcionesTraduccion())
+    with pytest.raises(ValueError, match="no está traduciendo"):
+        gestor.cambiar_modelo(t.id)  # aún sin empezar
+    dentro, soltar, cambios = threading.Event(), threading.Event(), []
+
+    class Motor:
+        def traducir(self, pdf, opciones, ajustes, al_progresar, parar, carpeta):
+            al_progresar(Progreso("Traduciendo", 10, cambiar_modelo=lambda: cambios.append("cambiado") or "aviso"))
+            al_progresar(Progreso("Traduciendo", 10, espera="El servicio no responde"))
+            dentro.set()
+            soltar.wait(5)
+            al_progresar(Progreso("Traduciendo", 20, espera=""))
+            return _resultado(pdf)
+
+    monkeypatch.setattr(jobs, "motor", lambda: Motor())
+    hilo = threading.Thread(target=gestor._procesar, args=(t,))
+    hilo.start()
+    assert dentro.wait(5)
+    assert t.espera_desde is not None and gestor.cambiar_modelo(t.id) == "aviso" and cambios == ["cambiado"]
+    soltar.set()
+    hilo.join(5)
+    assert t.espera_desde is None and t.estado == Estado.TERMINADO
+    with pytest.raises(ValueError, match="no está traduciendo"):
+        gestor.cambiar_modelo(t.id)

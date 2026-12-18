@@ -88,7 +88,7 @@ def motivo_legible(exc: BaseException) -> str:
         "ErrorPeticion": N_("ha rechazado la petición (modelo o ajustes no admitidos)"),
         "ErrorLimiteTemporal": N_("está limitando las peticiones"),
         "ErrorServicio": N_("no responde o está saturado"),
-        "ErrorSaturacion": N_("lleva demasiado tiempo saturado"),
+        "ErrorSaturacion": N_("no ha respondido tras varios intentos seguidos"),
         "ErrorRespuestaIncompleta": N_("ha devuelto respuestas incompletas"),
         "ErrorContenidoBloqueado": N_("ha bloqueado el contenido con sus filtros"),
     }.get(nombre, N_("ha fallado"))

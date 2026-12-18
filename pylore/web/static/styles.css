@@ -310,6 +310,14 @@ dialog.vista[open] { display: flex; }
 .dialogo.corregir { width: min(46rem, 92vw); }
 .corregir-texto { min-height: 8rem; max-height: 55vh; overflow: auto; padding: .6rem .7rem; border: 1px solid var(--borde);
   border-radius: 6px; background: var(--tarjeta); color: inherit; line-height: 1.5; font-family: serif; white-space: pre-wrap; }
+.corregir-barra { display: flex; flex-wrap: wrap; gap: .5rem .9rem; align-items: end; margin: .6rem 0; }
+.corregir-barra label { display: flex; flex-direction: column; gap: .15rem; font-size: .85rem; }
+.corregir-barra input[type=number] { width: 5rem; }
+.corregir-barra input[type=color] { width: 3rem; height: 2rem; padding: 0; }
+.corregir-barra .boton { min-width: 2.4rem; }
+.corregir-barra .boton[aria-pressed=true] { background: var(--primario); color: #fff; }
+.corregir-vista { margin: .6rem 0 0; }
+.corregir-vista img { display: block; max-width: 100%; max-height: 40vh; margin-top: .3rem; border: 1px solid var(--borde); border-radius: 4px; background: #fff; }
 .corregir-texto:focus { outline: 2px solid var(--primario); outline-offset: 1px; }
 .nota:empty { display: none; }
 .dialogo.corregir .acciones { display: flex; gap: .6rem; margin-top: 1rem; }

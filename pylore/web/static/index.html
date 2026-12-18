@@ -407,9 +407,26 @@
   <dialog id="dialogo-corregir" class="dialogo corregir" aria-labelledby="corregir-titulo">
    <div class="dialogo-contenido">
     <h2 id="corregir-titulo">Corregir el párrafo</h2>
-    <p class="tenue pequeno">Cambia el texto y pulsa «Guardar». Ctrl+I: cursiva · Ctrl+B: negrita. No gasta cuota.</p>
+    <p class="tenue pequeno">Cambia el texto y el formato: abajo ves cómo quedará. Ctrl+I: cursiva · Ctrl+B: negrita. No gasta cuota.</p>
+    <div class="corregir-barra" role="group" aria-label="Formato del párrafo">
+      <label>Letra
+        <select id="corregir-familia"><option value="Serif">Con remates</option><option value="Sans">Sin remates</option></select></label>
+      <label>Tamaño
+        <input id="corregir-tamano" type="number" min="4" max="96" step="0.5"></label>
+      <label>Color
+        <input id="corregir-color" type="color"></label>
+      <label>Alineación
+        <select id="corregir-alineacion"><option value="left">Izquierda</option><option value="center">Centrada</option>
+          <option value="justify">Justificada</option><option value="right">Derecha</option></select></label>
+      <button id="corregir-negrita" class="boton secundario" type="button" aria-label="Negrita" title="Negrita (Ctrl+B)"><b>N</b></button>
+      <button id="corregir-cursiva" class="boton secundario" type="button" aria-label="Cursiva" title="Cursiva (Ctrl+I)"><i>C</i></button>
+    </div>
     <div id="corregir-texto" class="corregir-texto" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="corregir-titulo" spellcheck="true"></div>
     <p id="corregir-nota" class="nota" role="status" aria-live="polite"></p>
+    <figure class="corregir-vista">
+      <figcaption class="tenue pequeno" id="corregir-vista-pie">Así quedará el párrafo</figcaption>
+      <img id="corregir-vista-imagen" alt="Vista previa del párrafo con los cambios" hidden>
+    </figure>
     <div class="acciones">
       <button id="corregir-guardar" class="boton" type="button">Guardar</button>
       <button id="corregir-cancelar" class="boton secundario" type="button">Cancelar</button>

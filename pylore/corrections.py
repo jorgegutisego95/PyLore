@@ -16,6 +16,7 @@ import html
 import logging
 import re
 import statistics
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -31,6 +32,44 @@ LARGO_MAXIMO = 6000  # caracteres por párrafo
 
 class TextoNoCabe(ValueError):
     """El texto corregido no cabe en el hueco del párrafo ni reduciendo la letra."""
+
+
+class TamanoNoCabe(TextoNoCabe):
+    """El texto no cabe con el tamaño de letra que ha elegido la persona (ese no se reduce solo)."""
+
+
+FAMILIAS = ("Serif", "Sans")
+ALINEACIONES = ("left", "center", "justify", "right")
+
+
+@dataclass(frozen=True)
+class Formato:
+    """Lo que la persona cambia del párrafo además del texto. Lo que queda en `None` se conserva."""
+
+    familia: str | None = None
+    tamano: float | None = None
+    color: int | None = None  # 0xRRGGBB
+    alineacion: str | None = None
+
+    @classmethod
+    def de_datos(cls, datos: object) -> Formato:
+        """Formato a partir de lo que manda la interfaz; lo que no sea válido da `ValueError`."""
+        if datos is None:
+            return cls()
+        if not isinstance(datos, dict):
+            raise ValueError("Formato no válido.")
+        familia, alineacion = datos.get("familia") or None, datos.get("alineacion") or None
+        if familia is not None and familia not in FAMILIAS or alineacion is not None and alineacion not in ALINEACIONES:
+            raise ValueError("Formato no válido.")
+        tamano = datos.get("tamano")
+        if tamano is not None and not (isinstance(tamano, int | float) and 4 <= tamano <= 96):
+            raise ValueError("Formato no válido.")
+        color = datos.get("color")
+        if color is not None:
+            if not (isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color)):
+                raise ValueError("Formato no válido.")
+            color = int(color[1:], 16)
+        return cls(familia, float(tamano) if tamano is not None else None, color, alineacion)
 
 
 # ─── HTML permitido ───────────────────────────────────────────────────────────────────────────
@@ -108,6 +147,14 @@ def _caja(lineas: list[dict]) -> pymupdf.Rect:
     return caja
 
 
+def _estilo(lineas: list[dict], caja: pymupdf.Rect) -> tuple[float, int, str, str]:
+    """Tamaño, color, familia (Serif o Sans) y alineación con los que está escrito un párrafo."""
+    spans = [s for ln in lineas for s in ln["spans"] if s["chars"]]
+    tamano = statistics.median(s["size"] for s in spans)
+    familia = "Sans" if any("Sans" in s["font"] for s in spans) else "Serif"
+    return tamano, statistics.mode(s["color"] for s in spans), familia, _alineacion(lineas, caja, tamano)
+
+
 def parrafos(pdf: Path, numero: int) -> dict:
     """Tamaño de la página `numero` (base 1) y sus párrafos, con su recuadro (en puntos) y su texto
     en HTML."""
@@ -120,11 +167,14 @@ def parrafos(pdf: Path, numero: int) -> dict:
             if any(abs(ln["dir"][1]) > 0.01 for ln in lineas):
                 continue  # texto girado: no se edita
             caja = _caja(lineas)
-            spans = [s for ln in lineas for s in ln["spans"] if s["chars"]]
+            tamano, color, familia, alineacion = _estilo(lineas, caja)
             salida.append({
                 "caja": [round(v, 2) for v in caja],
                 "html": layout._html_parrafo(lineas, set()),
-                "tamano": round(statistics.median(s["size"] for s in spans), 2),
+                "tamano": round(tamano, 2),
+                "color": f"#{color & 0xFFFFFF:06x}",
+                "familia": familia,
+                "alineacion": alineacion,
             })
         return {"ancho": pagina.rect.width, "alto": pagina.rect.height, "parrafos": salida}
 
@@ -159,11 +209,20 @@ def lineas_en(pagina: pymupdf.Page, caja: pymupdf.Rect) -> list[dict]:
 
 
 def corregir_pagina(pagina: pymupdf.Page, caja: pymupdf.Rect, nuevo_html: str, componer=None,
-                    reduccion: float = REDUCCION_MAXIMA, varios: bool = False, carpeta: Path | None = None) -> float:
+                    reduccion: float = REDUCCION_MAXIMA, varios: bool = False, carpeta: Path | None = None,
+                    formato: Formato | None = None) -> float:
     """Sustituye en `pagina` el párrafo de `caja` por `nuevo_html` (ya saneado). Devuelve el tamaño de
     letra con el que ha cabido. `componer(tamano, color, css, alineacion)` da el HTML completo cuando no
     es un párrafo corriente (una lista, por ejemplo). Con `varios`, se sustituyen todas las líneas
-    dentro de `caja`, aunque sean de varios párrafos."""
+    dentro de `caja`, aunque sean de varios párrafos. `formato` cambia letra, tamaño, color o alineación."""
+    return _corregir(pagina, caja, nuevo_html, componer, reduccion, varios, carpeta, formato)[0]
+
+
+def _corregir(pagina: pymupdf.Page, caja: pymupdf.Rect, nuevo_html: str, componer=None,
+              reduccion: float = REDUCCION_MAXIMA, varios: bool = False, carpeta: Path | None = None,
+              formato: Formato | None = None) -> tuple[float, pymupdf.Rect]:
+    """Lo mismo que `corregir_pagina`, y además devuelve el recuadro donde ha quedado escrito el texto."""
+    formato = formato or Formato()
     borrar = componer is None and not nuevo_html.strip()  # un párrafo vaciado a mano: solo se borra
     if componer is None:
         def componer(t, color, css, alineacion):
@@ -171,11 +230,10 @@ def corregir_pagina(pagina: pymupdf.Page, caja: pymupdf.Rect, nuevo_html: str, c
     lineas = (lineas_en(pagina, caja) or None) if varios else _parrafo_en(pagina, caja)
     if lineas is None:
         raise ValueError("No se encuentra ese párrafo en la página (¿ha cambiado?).")
-    spans = [s for ln in lineas for s in ln["spans"] if s["chars"]]
     caja = _caja(lineas)
-    tamano = statistics.median(s["size"] for s in spans)
-    color = statistics.mode(s["color"] for s in spans)
-    familia = "Sans" if any("Sans" in s["font"] for s in spans) else "Serif"
+    tamano, color, familia, alineacion = _estilo(lineas, caja)
+    color = formato.color if formato.color is not None else color
+    familia = formato.familia or familia
     carpeta_noto, css = layout._fuentes_noto(familia)
     carpeta = carpeta or carpeta_noto  # otra carpeta si `componer` usa otras fuentes (engine/fonts.py)
     propias = {id(ln) for ln in lineas}
@@ -184,12 +242,17 @@ def corregir_pagina(pagina: pymupdf.Page, caja: pymupdf.Rect, nuevo_html: str, c
     otras += [d["rect"] for d in pagina.get_drawings() if d["rect"].width > 2 and d["rect"].height > 2 and not d["rect"].contains(caja)]
     abajo = layout._hueco_debajo(pagina, caja, otras)
     destino = pymupdf.Rect(caja.x0, caja.y0, caja.x1 + 0.5, max(caja.y1 + 1, abajo))
-    alineacion = _alineacion(lineas, caja, tamano)
-    t = tamano
-    while not layout.cabe(componer(t, color, css, alineacion), [destino], carpeta):
-        t -= 0.2
-        if t < tamano * reduccion:
-            raise TextoNoCabe("El texto no cabe en el hueco del párrafo ni reduciendo la letra: acórtalo un poco.")
+    alineacion = formato.alineacion or alineacion
+    if formato.tamano is not None:  # el tamaño que se pide no se reduce por detrás: si no cabe, se dice
+        t = formato.tamano
+        if not layout.cabe(componer(t, color, css, alineacion), [destino], carpeta):
+            raise TamanoNoCabe("El texto no cabe con ese tamaño de letra.")
+    else:
+        t = tamano
+        while not layout.cabe(componer(t, color, css, alineacion), [destino], carpeta):
+            t -= 0.2
+            if t < tamano * reduccion:
+                raise TextoNoCabe("El texto no cabe en el hueco del párrafo ni reduciendo la letra: acórtalo un poco.")
     for ln in lineas:
         r = pymupdf.Rect(ln["bbox"])
         margen = r.height * 0.25  # las líneas vecinas se solapan un poco: que no se borre ninguna
@@ -197,7 +260,7 @@ def corregir_pagina(pagina: pymupdf.Page, caja: pymupdf.Rect, nuevo_html: str, c
     pagina.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
     if not borrar:
         layout.dibujar_texto(pagina, componer(t, color, css, alineacion), [destino], carpeta)
-    return round(t, 2)
+    return round(t, 2), destino
 
 
 def _guardar_encima(doc: pymupdf.Document, ruta: Path) -> None:
@@ -209,16 +272,34 @@ def _guardar_encima(doc: pymupdf.Document, ruta: Path) -> None:
     system.reemplazar(temporal, ruta)
 
 
-def corregir(mono: Path, numero: int, caja: list[float], texto_html: str) -> dict:
-    """Corrige el párrafo de `caja` en la página `numero` del PDF traducido y lo guarda."""
+def _texto_valido(texto_html: str) -> str:
     nuevo = sanear(texto_html)
     if len(texto_plano(nuevo)) > LARGO_MAXIMO:
         raise ValueError("El texto es demasiado largo para un párrafo.")
+    return nuevo
+
+
+def vista_previa(mono: Path, numero: int, caja: list[float], texto_html: str, formato: Formato | None = None) -> tuple[bytes, float]:
+    """Cómo quedaría el párrafo con ese texto y formato: la imagen (PNG) del recuadro donde se escribe y
+    el tamaño de letra con el que cabe. Usa la misma composición que `corregir` y no guarda nada."""
+    nuevo = _texto_valido(texto_html)
+    with pymupdf.open(mono) as doc:
+        if not 1 <= numero <= doc.page_count:
+            raise ValueError("Esa página no existe.")
+        pagina = doc[numero - 1]
+        tamano, destino = _corregir(pagina, pymupdf.Rect(caja), nuevo, formato=formato)
+        zona = ((pymupdf.Rect(caja) | destino) + (-6, -6, 6, 6)) & pagina.rect
+        return pagina.get_pixmap(matrix=pymupdf.Matrix(2, 2), clip=zona, alpha=False).tobytes("png"), tamano
+
+
+def corregir(mono: Path, numero: int, caja: list[float], texto_html: str, formato: Formato | None = None) -> dict:
+    """Corrige el párrafo de `caja` en la página `numero` del PDF traducido y lo guarda."""
+    nuevo = _texto_valido(texto_html)
     doc = pymupdf.open(mono)
     try:
         if not 1 <= numero <= doc.page_count:
             raise ValueError("Esa página no existe.")
-        tamano = corregir_pagina(doc[numero - 1], pymupdf.Rect(caja), nuevo)
+        tamano = corregir_pagina(doc[numero - 1], pymupdf.Rect(caja), nuevo, formato=formato)
     except Exception:
         doc.close()
         raise

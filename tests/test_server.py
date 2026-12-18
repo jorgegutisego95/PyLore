@@ -659,3 +659,44 @@ def test_fuentes_del_trabajo_muestras_y_eleccion(cliente, fabrica_pdf, carpeta_a
     assert r.json()["valor"] == "archivo:Mía.otf" and (carpeta_app / "data" / "fonts" / "Mía.otf").is_file()
     assert c.post("/api/fuentes/archivo", headers=CABECERA, files={"archivo": ("x.ttf", b"no", "font/ttf")}).status_code == 400
     assert c.put("/api/fuentes/elegida", headers=CABECERA, json={"familia": "times", "valor": ""}).json()["elegidas"] == {}
+
+
+def test_ver_como_quedaria_un_parrafo_corregido_no_guarda_y_coincide_con_lo_guardado(cliente, fabrica_pdf):
+    from pathlib import Path
+
+    import pymupdf
+
+    c, gestor = cliente
+    pdf = fabrica_pdf("libro.pdf", ["Page one", "Page two"])
+    i = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(pdf)], "opciones": {"paginas": "2"}}).json()["anadidos"][0]
+    t = gestor.obtener(i)
+    t.mono = str(fabrica_pdf("libro.p2-es.pdf", ["Página uno", "Página dos con un error de traducción."]))
+    t.estado = t.estado.__class__.TERMINADO
+    caja = c.get(f"/api/trabajos/{i}/parrafos/2").json()["parrafos"][0]["caja"]
+    cuerpo = {"pagina": 2, "caja": caja, "html": "Página dos <b>bien</b>", "formato": {"familia": "Sans", "tamano": 13, "color": "#336699"}}
+    antes = Path(t.mono).read_bytes()
+    assert c.post(f"/api/trabajos/{i}/corregir/vista", json=cuerpo).status_code == 403  # sin la cabecera anti-CSRF
+    r = c.post(f"/api/trabajos/{i}/corregir/vista", headers=CABECERA, json=cuerpo)
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.headers["x-tamano"] == "13.0"
+    assert Path(t.mono).read_bytes() == antes
+    assert c.post(f"/api/trabajos/{i}/corregir", headers=CABECERA, json=cuerpo).status_code == 200
+    x0, y0 = caja[0] - 6, caja[1] - 6
+    previo = pymupdf.Pixmap(r.content)
+    with pymupdf.open(t.mono) as d:
+        guardado = d[1].get_pixmap(matrix=pymupdf.Matrix(2, 2), clip=pymupdf.Rect(x0, y0, x0 + previo.width / 2, y0 + previo.height / 2), alpha=False)
+    assert guardado.samples == previo.samples
+    # Formato no válido y tamaño que no cabe.
+    mal = {**cuerpo, "formato": {"familia": "Comic"}}
+    assert c.post(f"/api/trabajos/{i}/corregir/vista", headers=CABECERA, json=mal).status_code == 400
+    caja = c.get(f"/api/trabajos/{i}/parrafos/2").json()["parrafos"][0]["caja"]
+    grande = {"pagina": 2, "caja": caja, "html": "palabra " * 400, "formato": {"tamano": 90}}
+    assert c.post(f"/api/trabajos/{i}/corregir/vista", headers=CABECERA, json=grande).status_code == 422
+
+
+def test_cambiar_de_modelo_pide_la_cabecera_y_responde_409_si_no_se_puede(cliente, fabrica_pdf, tmp_path):
+    c, _gestor = cliente
+    fabrica_pdf("uno.pdf", ["x"])
+    ids = c.post("/api/traducir-rutas", headers=CABECERA, json={"rutas": [str(tmp_path)], "recursivo": True, "opciones": {}}).json()["anadidos"]
+    assert c.post(f"/api/trabajos/{ids[0]}/cambiar-modelo").status_code == 403
+    r = c.post(f"/api/trabajos/{ids[0]}/cambiar-modelo", headers=CABECERA)
+    assert r.status_code == 409 and "no está traduciendo" in r.json()["detail"]

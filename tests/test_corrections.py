@@ -188,3 +188,54 @@ def test_rehacer_bilingue_diseno_desconocido(tmp_path):
     assert not C.rehacer_bilingue(bil, original, mono, 2, [1, 2, 3])
     assert not C.rehacer_bilingue(bil, original, mono, 9, [1, 2, 3])
     assert bil.read_bytes() == antes
+
+
+# ─── Formato y vista previa ───────────────────────────────────────────────────────────────────
+def test_los_parrafos_dicen_con_que_letra_color_y_alineacion_estan_escritos(tmp_path):
+    primero = C.parrafos(_pdf(tmp_path), 1)["parrafos"][0]
+    assert primero["familia"] in C.FAMILIAS and primero["alineacion"] in C.ALINEACIONES
+    assert len(primero["color"]) == 7 and primero["color"].startswith("#")
+
+
+def test_el_formato_elegido_se_aplica_al_parrafo(tmp_path):
+    pdf = _pdf(tmp_path)
+    primero = C.parrafos(pdf, 1)["parrafos"][0]
+    formato = C.Formato.de_datos({"familia": "Sans", "tamano": 14, "color": "#aa0000", "alineacion": "center"})
+    r = C.corregir(pdf, 1, primero["caja"], "Título corregido", formato)
+    assert r["tamano"] == 14
+    with pymupdf.open(pdf) as d:
+        span = next(s for b in d[0].get_text("dict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"] if "Título" in s["text"])
+    assert round(span["size"]) == 14 and span["color"] == 0xAA0000 and "Sans" in span["font"]
+
+
+def test_un_tamano_que_no_cabe_se_dice_y_no_toca_el_pdf(tmp_path):
+    pdf = _pdf(tmp_path)
+    antes = pdf.read_bytes()
+    caja = C.parrafos(pdf, 1)["parrafos"][0]["caja"]
+    with pytest.raises(C.TamanoNoCabe):
+        C.corregir(pdf, 1, caja, "palabra " * 500, C.Formato(tamano=90))
+    assert pdf.read_bytes() == antes
+
+
+@pytest.mark.parametrize("datos", [{"familia": "Comic"}, {"tamano": 2}, {"tamano": "grande"}, {"color": "rojo"},
+                                    {"alineacion": "abajo"}, "texto"])
+def test_un_formato_no_valido_se_rechaza(datos):
+    with pytest.raises(ValueError):
+        C.Formato.de_datos(datos)
+
+
+def test_la_vista_previa_no_guarda_y_es_igual_a_lo_que_se_guarda(tmp_path):
+    pdf = _pdf(tmp_path)
+    caja = C.parrafos(pdf, 1)["parrafos"][0]["caja"]
+    formato = C.Formato(familia="Serif", tamano=12, color=0x112233)
+    antes = pdf.read_bytes()
+    png, tamano = C.vista_previa(pdf, 1, caja, "Texto <b>nuevo</b> de prueba", formato)
+    assert pdf.read_bytes() == antes and png.startswith(b"\x89PNG") and tamano == 12
+    C.corregir(pdf, 1, caja, "Texto <b>nuevo</b> de prueba", formato)
+    previo = pymupdf.Pixmap(png)
+    x0, y0 = caja[0] - 6, caja[1] - 6  # la imagen empieza en la esquina del párrafo, con 6 puntos de margen
+    with pymupdf.open(pdf) as d:
+        guardado = d[0].get_pixmap(matrix=pymupdf.Matrix(2, 2), clip=pymupdf.Rect(x0, y0, x0 + previo.width / 2, y0 + previo.height / 2),
+                                   alpha=False)
+    assert (guardado.width, guardado.height) == (previo.width, previo.height)
+    assert guardado.samples == previo.samples  # píxel a píxel

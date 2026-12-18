@@ -9,6 +9,7 @@ Seguridad básica para un servidor local:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -376,6 +377,13 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         padre = str(p.parent) if p.parent != p else ("" if sys.platform.startswith("win") else None)
         return {"ruta": str(p), "padre": padre, "entradas": entradas, "inicio": str(Path.home())}
 
+    @app.post("/api/trabajos/{id_trabajo}/cambiar-modelo")
+    def cambiar_modelo(id_trabajo: str):
+        try:
+            return {"aviso": gestor.cambiar_modelo(id_trabajo)}
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.post("/api/trabajos/{id_trabajo}/cancelar")
     def cancelar(id_trabajo: str):
         if not gestor.cancelar(id_trabajo):
@@ -678,9 +686,8 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
         except ValueError as exc:
             raise HTTPException(404, N_("Esa página no existe.")) from exc
 
-    @app.post("/api/trabajos/{id_trabajo}/corregir")
-    async def corregir_parrafo(id_trabajo: str, request: Request):
-        """Sustituye el texto de un párrafo de la traducción (y la página del bilingüe), sin gastar cuota."""
+    async def _peticion_correccion(request: Request):
+        """Página, recuadro, texto y formato de una petición de corregir o de ver cómo quedaría."""
         from .. import corrections
 
         datos = await request.json()
@@ -688,20 +695,49 @@ def crear_app(gestor: GestorTrabajos | None = None, puerto: int = 8765) -> FastA
             numero = int(datos.get("pagina"))
             caja = [float(v) for v in datos.get("caja")][:4]
             texto = str(datos.get("html") or "")
+            formato = corrections.Formato.de_datos(datos.get("formato"))
         except (TypeError, ValueError) as exc:
             raise HTTPException(400, N_("Petición no válida.")) from exc
         if len(caja) != 4:
             raise HTTPException(400, N_("Petición no válida."))
+        return numero, caja, texto, formato
+
+    def _error_de_correccion(exc: Exception, mono: Path) -> HTTPException:
+        from .. import corrections
+
+        if isinstance(exc, system.ArchivoBloqueado):
+            return HTTPException(423, tr("No se pudo guardar: «{archivo}» está abierto en otro programa (por ejemplo, Acrobat). "
+                                         "Ciérralo y vuelve a intentarlo.", archivo=mono.name))
+        if isinstance(exc, corrections.TamanoNoCabe):
+            return HTTPException(422, N_("El texto no cabe con ese tamaño de letra: prueba con uno más pequeño."))
+        if isinstance(exc, corrections.TextoNoCabe):
+            return HTTPException(422, N_("El texto no cabe en el hueco del párrafo ni reduciendo la letra: acórtalo un poco."))
+        return HTTPException(409, N_("No se encuentra ese párrafo en la página (¿ha cambiado?)."))
+
+    @app.post("/api/trabajos/{id_trabajo}/corregir/vista")
+    async def vista_correccion(id_trabajo: str, request: Request):
+        """Cómo quedaría el párrafo con ese texto y formato (imagen PNG), sin guardar nada."""
+        from .. import corrections
+
+        numero, caja, texto, formato = await _peticion_correccion(request)
+        mono, _t, _hechas = _documento_corregible(id_trabajo, numero)
+        try:
+            png, tamano = await asyncio.to_thread(corrections.vista_previa, mono, numero, caja, texto, formato)
+        except (ValueError, system.ArchivoBloqueado) as exc:
+            raise _error_de_correccion(exc, mono) from exc
+        return Response(png, media_type="image/png", headers={"X-Tamano": str(tamano), "Cache-Control": "no-store"})
+
+    @app.post("/api/trabajos/{id_trabajo}/corregir")
+    async def corregir_parrafo(id_trabajo: str, request: Request):
+        """Sustituye el texto de un párrafo de la traducción (y la página del bilingüe), sin gastar cuota."""
+        from .. import corrections
+
+        numero, caja, texto, formato = await _peticion_correccion(request)
         mono, t, hechas = _documento_corregible(id_trabajo, numero)
         try:
-            resultado = corrections.corregir(mono, numero, caja, texto)
-        except system.ArchivoBloqueado as exc:
-            raise HTTPException(423, tr("No se pudo guardar: «{archivo}» está abierto en otro programa (por ejemplo, Acrobat). "
-                                        "Ciérralo y vuelve a intentarlo.", archivo=mono.name)) from exc
-        except corrections.TextoNoCabe as exc:
-            raise HTTPException(422, N_("El texto no cabe en el hueco del párrafo ni reduciendo la letra: acórtalo un poco.")) from exc
-        except ValueError as exc:
-            raise HTTPException(409, N_("No se encuentra ese párrafo en la página (¿ha cambiado?).")) from exc
+            resultado = corrections.corregir(mono, numero, caja, texto, formato)
+        except (ValueError, system.ArchivoBloqueado) as exc:
+            raise _error_de_correccion(exc, mono) from exc
         bilingue = Path(t.get("bilingue") or "")
         resultado["bilingue"] = False
         if bilingue.is_file() and Path(t.get("pdf") or "").is_file():
