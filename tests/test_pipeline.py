@@ -132,3 +132,18 @@ def test_una_pagina_escaneada_sin_traducir_sale_en_la_verificacion(motor_sin_bab
     assert resultado.verificacion.estado == "avisos"
     assert [p.pagina for p in resultado.verificacion.sospechosas] == [1]
     assert "La página escaneada se quedó sin traducir." in resultado.verificacion.sospechosas[0].motivos
+
+
+def test_antes_de_traducir_se_dice_que_se_prepara_el_documento_y_cada_pagina_escaneada_se_cuenta(
+        motor_sin_babeldoc, tmp_path, monkeypatch):
+    """Tras el OCR la pantalla seguía con el mensaje del OCR mientras se buscaban tablas, figuras e iconos."""
+    monkeypatch.setattr(pipeline, "crear_cadena_clientes", lambda ajustes, preferido=None: [ClienteDeEscaneados(_todo)])
+    monkeypatch.setattr(pdftools, "_obtener_motor_ocr", _OcrFalso)
+    pdf = _escaneado(tmp_path / "scan.pdf")
+    opciones = pipeline.OpcionesTraduccion(lang_in="en", lang_out="es", salida="mono", forzar=True)
+    vistos: list[pipeline.Progreso] = []
+    motor_sin_babeldoc.traducir(pdf, opciones, config.Ajustes(), al_progresar=vistos.append, carpeta_trabajo=tmp_path / "t")
+    preparando = [(p.etapa_actual, p.etapa_total, p.mensaje) for p in vistos if p.etapa == "Preparando el documento"]
+    assert preparando == [(1, 4, "Buscando las letras capitales"), (2, 4, "Buscando las tablas"),
+                          (3, 4, "Buscando mapas, portadas e ilustraciones"), (4, 4, "Buscando los párrafos con iconos")]
+    assert (1, 1) in [(p.etapa_actual, p.etapa_total) for p in vistos if p.etapa == "Rehaciendo las páginas escaneadas"]

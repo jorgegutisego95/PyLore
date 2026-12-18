@@ -5,6 +5,20 @@ antes como 2.x se retiran de GitHub.
 
 ## [Sin publicar]
 
+### Añadido
+- **Más información mientras traduce:** antes de empezar los tramos la tarjeta dice «Preparando el documento»
+  y qué está buscando (letras capitales, tablas, mapas e ilustraciones, párrafos con iconos), en lugar de
+  quedarse con el mensaje del OCR; y las páginas escaneadas cuentan «Rehaciendo las páginas escaneadas: 3 de 12».
+  El aviso de cada etapa también sale traducido en la interfaz en inglés.
+
+### Corregido
+- **PDF escaneados, más rótulos traducidos:** los títulos de adorno que el OCR leía a trozos o con poca
+  confianza («DYSON SWARM») se vuelven a leer a solas y se traducen; una palabra que el OCR se salta entre dos
+  etiquetas apiladas («MOVE» / «ACTION» / «Page 11») se busca en el hueco y se traduce con ellas.
+- **PDF escaneados, composición:** el texto de una etiqueta ya no crece sobre la de al lado aunque sus cajas
+  reconocidas se pisen un poco («CENTRO» sobre «CENTROS»), y un nombre repetido que el OCR saca de un dibujo
+  («SOLAR SOLAR» en los lomos de unos sobres) no se vuelve a escribir encima.
+
 ## [0.7.0] — 2026-12-17
 
 ### Corregido

@@ -104,7 +104,9 @@ def test_de_principio_a_fin(tmp_path):
     traducciones = {paginas[0].clave(i): "Los principales adoradores de Mordiggian son hombres y mujeres." for i in range(len(paginas[0].parrafos))}
     mono = tmp_path / "mono.pdf"
     mono.write_bytes(original.read_bytes())
-    assert scanned.sustituir(mono, original, {1: 0}, paginas, traducciones) == 1
+    avisos: list[tuple[int, int]] = []
+    assert scanned.sustituir(mono, original, {1: 0}, paginas, traducciones, lambda i, n: avisos.append((i, n))) == 1
+    assert avisos == [(1, 1)]
     pagina = pymupdf.open(mono)[0]
     assert "Los principales adoradores" in pagina.get_text()
     # Sin recuadros blancos: donde estaba el texto ahora está el fondo de papel.
@@ -509,3 +511,63 @@ def test_una_lectura_clara_con_poco_nuevo(leido, trozos, esperado):
 
     with pymupdf.open() as doc:
         assert scanned.releer_rotulo(doc.new_page(), lambda _png, **_: Resultado(), (20, 20, 200, 60), trozos) == esperado
+
+
+def test_el_texto_de_una_etiqueta_no_invade_a_la_de_al_lado_aunque_sus_cajas_se_pisen():
+    icono = Parrafo((248, 708, 312, 750), "HUB", 42.0, [(248, 708, 312, 750)])
+    etiqueta = Parrafo((310, 714, 397, 747), "HUBS Pages 12 and 15", 11.0, [(310, 714, 397, 730), (320, 732, 390, 747)])
+    hueco = scanned.hueco_disponible(icono, [icono, etiqueta], pymupdf.Rect(0, 0, 822, 822))
+    assert hueco.x1 <= 312
+
+
+def test_una_palabra_repetida_en_un_dibujo_no_se_compone_encima():
+    with pymupdf.open() as doc:
+        pagina = doc.new_page(width=300, height=200)
+        pagina.insert_text((40, 60), "SOSO SOSOSOLAR", fontsize=14)
+        par = Parrafo((40, 48, 160, 64), "SOSO SOSOSOLAR", 14.0, [(40, 48, 160, 64)])
+        with scanned.rehacer_pagina(pagina, [par], ["SOLAR SOLAR"]) as nuevo:
+            assert not nuevo[0].get_text().strip()
+
+
+def test_un_renglon_leido_con_poca_confianza_se_vuelve_a_leer_a_solas():
+    class Resultado:
+        def __init__(self, texto, puntuacion):
+            self.boxes = [[(80, 80), (560, 80), (560, 140), (80, 140)]]
+            self.txts, self.scores = [texto], [puntuacion]
+
+    def motor(_png, use_det=True, **_):
+        return Resultado("DYSON SWARM", 0.97) if use_det is False else Resultado("DYVMSNOSXM", 0.85)
+
+    with pymupdf.open() as doc:
+        [linea] = scanned.leer(doc.new_page(width=400, height=200), motor)
+    assert linea.texto == "DYSON SWARM"
+
+
+class _LecturaDeHueco:
+    def __init__(self, texto, puntuacion):
+        self.boxes = [[(0, 0), (100, 0), (100, 20), (0, 20)]]
+        self.txts, self.scores = [texto], [puntuacion]
+
+
+@pytest.mark.parametrize(("leido", "puntuacion", "esperado"), [
+    ("ACTION", 0.99, ["MOVE", "ACTION", "Page 11"]),
+    ("ACTION", 0.7, ["MOVE", "Page 11"]),  # sin claridad no se añade nada
+    ("", 0.0, ["MOVE", "Page 11"]),  # un hueco sin letras
+    ("I|", 0.99, ["MOVE", "Page 11"]),  # ni letras sueltas
+])
+def test_la_palabra_que_el_ocr_se_salta_entre_dos_etiquetas_se_lee_en_el_hueco(leido, puntuacion, esperado):
+    lineas = [Linea((336.0, 287.0, 382.0, 302.0), "MOVE"), Linea((334.0, 320.0, 380.0, 335.0), "Page 11")]
+    with pymupdf.open() as doc:
+        pagina = doc.new_page(width=500, height=400)
+        hechas = scanned.completar_huecos(pagina, lambda _png, **_: _LecturaDeHueco(leido, puntuacion), lineas)
+    assert [ln.texto for ln in sorted(hechas, key=lambda ln: ln.caja[1])] == esperado
+
+
+def test_entre_un_parrafo_y_el_siguiente_no_se_busca_texto():
+    lineas = [Linea((40.0, 100.0, 300.0, 112.0), "A long first paragraph that goes on and on and on"),
+              Linea((40.0, 128.0, 300.0, 140.0), "Another long paragraph that goes on and on and on")]
+    with pymupdf.open() as doc:
+        hechas = scanned.completar_huecos(doc.new_page(width=500, height=400),
+                                          lambda _png, **_: _LecturaDeHueco("ACTION", 0.99), lineas)
+    assert hechas == lineas
+

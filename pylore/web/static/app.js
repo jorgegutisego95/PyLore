@@ -648,7 +648,7 @@ function actualizarTrabajo(n, t) {
   $(".barra-relleno", n).style.width = `${p}%`;
   $(".barra", n).setAttribute("aria-valuenow", Math.round(p));
   $(".trabajo-detalle", n).textContent = detalleTrabajo(t);
-  $(".trabajo-mensaje", n).textContent = t.mensaje || "";
+  $(".trabajo-mensaje", n).textContent = tx(t.mensaje || "");
 }
 
 // Las tarjetas se actualizan en su sitio: los botones solo se rehacen cuando cambia lo que ofrecen,

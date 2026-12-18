@@ -27,6 +27,7 @@ import logging
 import math
 import re
 import statistics
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -56,8 +57,10 @@ RENGLON_CORTO = 0.6  # de ancho: dos seguidos así dentro de un párrafo tienen 
 PARED = 0.85  # de una columna: con tanto de otro color ya no es una letra, es un borde
 ESCALAS_ROTULO = (1.0, 2.0)  # a las que se vuelve a leer un rótulo cortado
 CONFIANZA_ROTULO = 0.9
-CONFIANZA_DUDOSA = 0.8  # por debajo, el renglón se vuelve a leer a solas
+CONFIANZA_DUDOSA = 0.9  # por debajo, el renglón se vuelve a leer a solas (con las letras de adorno, 0,8 ya es un acierto raro)
 CONFIANZA_CLARA = 0.95
+HUECO_MINIMO, HUECO_MAXIMO = 0.8, 2.2  # entre dos etiquetas apiladas, en altos de línea: cabe otro renglón
+PARECIDO_RELECTURA = 0.25  # lo leído de nuevo debe parecerse a lo anterior; un rótulo de adorno sale casi ilegible
 TRAZO_MINIMO = 5.0  # en puntos: un dibujo que el texto no debe pisar al crecer
 ROTULO_DESDE = 1.6  # veces el alto típico: un rótulo así leído a medias no se toca
 NEGRITA_DESDE = 1.2  # grosor del trazo respecto al típico de la página
@@ -252,7 +255,7 @@ def releer_renglon(pagina: pymupdf.Page, motor, caja: tuple[float, float, float,
     for escala in (ESCALA, ESCALA * 1.5):
         leido, confianza = _leer_linea(pagina, motor, recorte, escala)
         if confianza >= CONFIANZA_CLARA and difflib.SequenceMatcher(
-                None, _letras(dudoso), _letras(leido), autojunk=False).ratio() >= 0.4:
+                None, _letras(dudoso), _letras(leido), autojunk=False).ratio() >= PARECIDO_RELECTURA:
             return leido
     return dudoso
 
@@ -351,6 +354,33 @@ def leer(pagina: pymupdf.Page, motor) -> list[Linea]:
             texto = releer_renglon(pagina, motor, linea, texto)
         lineas.append(Linea(linea, texto))
     return lineas
+
+
+def completar_huecos(pagina: pymupdf.Page, motor, lineas: list[Linea]) -> list[Linea]:
+    """Devuelve `lineas` con las palabras sueltas que el OCR se saltó entre dos etiquetas apiladas («MOVE»,
+    «ACTION», «Page 11»: la del medio, en otra letra, no la ve al leer la página entera). Donde cabría otro
+    renglón entre dos etiquetas cortas se lee ese hueco a solas, que es barato y no inventa nada: sin letras
+    claras no se añade."""
+    cortas = [ln for ln in lineas if len(ln.texto.split()) <= 3]
+    nuevas: list[Linea] = []
+    for arriba in cortas:
+        for abajo in cortas:
+            alto = min(arriba.caja[3] - arriba.caja[1], abajo.caja[3] - abajo.caja[1])
+            hueco = abajo.caja[1] - arriba.caja[3]
+            comun = min(arriba.caja[2], abajo.caja[2]) - max(arriba.caja[0], abajo.caja[0])
+            ancho = min(arriba.caja[2] - arriba.caja[0], abajo.caja[2] - abajo.caja[0])
+            if not (alto * HUECO_MINIMO <= hueco <= alto * HUECO_MAXIMO and comun > ancho * 0.5):
+                continue
+            x0, x1 = min(arriba.caja[0], abajo.caja[0]), max(arriba.caja[2], abajo.caja[2])
+            zona = (x0, arriba.caja[3], x1, abajo.caja[1])
+            if any(o.caja[0] < zona[2] and o.caja[2] > zona[0] and o.caja[1] < zona[3] and o.caja[3] > zona[1] for o in lineas):
+                continue  # ya hay algo leído en ese hueco
+            leido, confianza = _leer_linea(pagina, motor, pymupdf.Rect(zona) + (-2, 0, 2, 0), ESCALA)
+            if confianza >= CONFIANZA_CLARA and sum(c.isalpha() for c in leido) >= 3:
+                y0 = arriba.caja[3] + (hueco - alto) / 2
+                holgura = alto * 0.3  # el hueco se leyó sin saber dónde acaba la palabra: sus letras suelen pasarse un poco
+                nuevas.append(Linea((x0 - holgura, y0, x1 + holgura, y0 + alto), leido))
+    return [*lineas, *nuevas]
 
 
 _RE_FIN_DE_FRASE = re.compile(r"[^\W\d_]{2}[.!?]+(?=\s|$)")
@@ -606,6 +636,7 @@ def analizar(pdf: Path, paginas: list[int], motor, excluir: set[int] | None = No
                 log.info("Página %d: imagen sin texto corrido (portada, mapa o ilustración); no se traduce.", n)
                 continue
             imagen = _imagen(pagina)
+            lineas = completar_huecos(pagina, motor, lineas)
             releer = functools.partial(releer_rotulo, pagina, motor)
             lineas = _marcar_negritas(_sin_rotulos_cortados(imagen, [_medir(imagen, ln) for ln in lineas], releer))
             for ln in lineas:
@@ -785,10 +816,11 @@ def hueco_disponible(par: Parrafo, otros: list[Parrafo], pagina: pymupdf.Rect, l
         # Debajo, aunque las cajas reconocidas se toquen («continúa en la página siguiente»).
         if o.x0 < caja.x1 and o.x1 > caja.x0 and o.y0 >= max(caja.y1 - par.alto_linea * 0.6, caja.y0 + par.alto_linea * 0.6):
             abajo, fin = min(abajo, o.y0 - 0.5), min(fin, o.y0 - 0.5)
-        if o.y0 < fin and o.y1 > caja.y0:  # al lado
-            if o.x0 >= caja.x1:
+        if o.y0 < fin and o.y1 > caja.y0:  # al lado (también si las cajas reconocidas se pisan un poco)
+            medio = (caja.x0 + caja.x1) / 2
+            if o.x0 >= caja.x1 or o.x0 > medio:
                 derecha = min(derecha, o.x0 - 1)
-            elif o.x1 <= caja.x0:
+            elif o.x1 <= caja.x0 or o.x1 < medio:
                 izquierda = max(izquierda, o.x1 + 1)
     izquierda, derecha, abajo = min(izquierda, caja.x0), max(derecha, caja.x1), max(abajo, fin)
     if limpia is not None:  # sin salirse del bocadillo, la ficha o la columna donde estaba
@@ -847,13 +879,20 @@ def _html(texto: str, tamano: float, color: tuple[int, int, int], css: str, alin
             f"color: rgb({r},{g},{b});\">{html.escape(texto)}</p>")
 
 
+def _repite_una_palabra(texto: str) -> bool:
+    """«SOLAR SOLAR»: lo que sale cuando el OCR lee un mismo nombre repetido en un dibujo (los lomos de unos
+    sobres). No es texto que componer: el dibujo se ve mejor tal cual."""
+    palabras = texto.casefold().split()
+    return len(palabras) >= 2 and len(set(palabras)) == 1 and len(palabras[0]) >= 3
+
+
 def rehacer_pagina(pagina: pymupdf.Page, parrafos_: list[Parrafo], traducciones: list[str | None],
                    serif: bool = True) -> pymupdf.Document:
     """Documento de una página: la imagen limpia y los párrafos traducidos en su sitio. Un párrafo sin
     traducción se queda con su texto original (no se borra de la imagen)."""
     # Lo que vuelve igual (nombres propios, un rótulo mal leído) no se borra ni se recompone: el original se ve mejor.
     hechos = [(par, t) for par, t in zip(parrafos_, traducciones, strict=True)
-              if t and t.strip().casefold() != par.texto.strip().casefold()]
+              if t and t.strip().casefold() != par.texto.strip().casefold() and not _repite_una_palabra(t)]
     limpia = imagen_limpia(pagina, [par for par, _t in hechos])
     nuevo = pymupdf.open()
     destino = nuevo.new_page(width=pagina.rect.width, height=pagina.rect.height)
@@ -893,9 +932,9 @@ def rehacer_pagina(pagina: pymupdf.Page, parrafos_: list[Parrafo], traducciones:
 
 
 def sustituir(mono: Path, original: Path, indices: dict[int, int], paginas: list[PaginaEscaneada],
-              traducciones: dict[str, str]) -> int:
+              traducciones: dict[str, str], al_pagina: Callable[[int, int], None] | None = None) -> int:
     """Rehace en `mono` las páginas escaneadas traducidas. `indices`: página del original → índice en
-    `mono` (base 0). Devuelve cuántas páginas ha rehecho."""
+    `mono` (base 0). `al_pagina(i, n)` avisa antes de rehacer cada una. Devuelve cuántas ha rehecho."""
     hechas = 0
     with pymupdf.open(mono) as doc, pymupdf.open(original) as orig:
         for p in paginas:
@@ -905,6 +944,8 @@ def sustituir(mono: Path, original: Path, indices: dict[int, int], paginas: list
             textos = [traducciones.get(p.clave(k)) for k in range(len(p.parrafos))]
             if not any(textos):
                 continue
+            if al_pagina:
+                al_pagina(hechas + 1, len(paginas))
             with rehacer_pagina(orig[p.numero - 1], p.parrafos, textos, p.serif) as nueva:
                 doc.delete_page(i)
                 doc.insert_pdf(nueva, start_at=i)

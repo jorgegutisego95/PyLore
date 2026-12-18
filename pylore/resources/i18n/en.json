@@ -713,5 +713,11 @@
  "Traduciendo las páginas escaneadas del tramo ({n})": "Translating this section's scanned pages ({n})",
  "Traduciendo el índice del PDF": "Translating the PDF outline",
  "La página escaneada se quedó sin traducir.": "The scanned page was left untranslated.",
- "Quedan {n} párrafo(s) sin traducir en la página escaneada.": "{n} paragraph(s) on the scanned page are still untranslated."
+ "Quedan {n} párrafo(s) sin traducir en la página escaneada.": "{n} paragraph(s) on the scanned page are still untranslated.",
+ "Buscando las letras capitales": "Looking for drop caps",
+ "Buscando las tablas": "Looking for tables",
+ "Buscando los párrafos con iconos": "Looking for paragraphs with icons",
+ "Buscando mapas, portadas e ilustraciones": "Looking for maps, covers and illustrations",
+ "Preparando el documento": "Preparing the document",
+ "Rehaciendo las páginas escaneadas": "Rebuilding the scanned pages"
 }

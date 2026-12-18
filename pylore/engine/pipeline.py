@@ -150,6 +150,7 @@ class ResultadoTraduccion:
 
 
 MAXIMO_TERMINOS = 300
+PASOS_PREPARACION = 4  # capitales, tablas, figuras e iconos: lo que se averigua del documento antes de traducir
 
 
 def escaneadas_sin_traducir(escaneadas: list, cw: Path) -> dict[int, tuple[int, int]]:
@@ -374,12 +375,18 @@ class MotorBabelDOC:
                     scanned.guardar(escaneadas, info_escaneadas)
             resultado.ocr_aplicado = bool(escaneadas)
 
+            def preparando(numero: int, que: str) -> None:
+                """Lo que PyLore averigua del documento antes de traducir: sin aviso, la pantalla se quedaba
+                con el del OCR durante minutos."""
+                aviso(Progreso(N_("Preparando el documento"), 3, numero, PASOS_PREPARACION, mensaje=que))
+
             # --- Capitales decorativas: párrafo normal para BabelDOC; se restauran tras cada tramo ---
             lista_capitales: list[dropcaps.Capital] = []
             pdf_capitales, info_capitales = cw / "dropcaps.pdf", cw / "dropcaps.json"
             if info_capitales.exists() and pdftools.es_pdf_valido(pdf_capitales):
                 lista_capitales = dropcaps.cargar(info_capitales)
             elif not info_capitales.exists():
+                preparando(1, N_("Buscando las letras capitales"))
                 try:
                     lista_capitales = dropcaps.preparar(pdf_a_traducir, pdf_capitales, paginas, cw)
                 except Exception:  # noqa: BLE001 - sin este paso se traduce como antes
@@ -395,6 +402,7 @@ class MotorBabelDOC:
             if info_tablas.exists() and pdftools.es_pdf_valido(pdf_tablas):
                 lista_tablas = tables.cargar(info_tablas)
             elif not info_tablas.exists():
+                preparando(2, N_("Buscando las tablas"))
                 try:
                     lista_tablas = tables.preparar(pdf_a_traducir, pdf_tablas, paginas, carpeta_iconos=cw / "icons")
                 except Exception:  # noqa: BLE001 - sin este paso se traduce como antes
@@ -410,6 +418,7 @@ class MotorBabelDOC:
             if info_figuras.exists():
                 protegidas = figures.cargar(info_figuras)
             else:
+                preparando(3, N_("Buscando mapas, portadas e ilustraciones"))
                 try:
                     protegidas = figures.preparar(pdf_a_traducir, pdf_figuras, paginas, original=pdf)
                 except Exception:  # noqa: BLE001 - sin este paso se traduce todo, como antes
@@ -427,6 +436,7 @@ class MotorBabelDOC:
             if info_iconos.exists():
                 lista_iconos = iconos.cargar(info_iconos)
             else:
+                preparando(4, N_("Buscando los párrafos con iconos"))
                 try:
                     ocupadas = zonas_sin_rescate(protegidas, lista_tablas)
                     lista_iconos = iconos.preparar(pdf_a_traducir, pdf, pdf_iconos, paginas, cw / "icons", ocupadas)
@@ -499,11 +509,11 @@ class MotorBabelDOC:
                     raise Cancelado()
                 mono_k = ruta_tramo(k, "mono")
 
-                def paso(etapa: str, k=k, tramo=tramo) -> None:
+                def paso(etapa: str, actual: int = 0, total: int = 0, k=k, tramo=tramo) -> None:
                     """Lo que PyLore hace por su cuenta, fuera del motor: sin esto la pantalla se quedaba en el
                     último paso de BabelDOC durante minutos y parecía colgada."""
                     emitir(Progreso(
-                        etapa, ultimo.porcentaje, cambio_modelo=estado["cambio"], espera="", tramo=k + 1, tramos=len(tramos),
+                        etapa, ultimo.porcentaje, actual, total, cambio_modelo=estado["cambio"], espera="", tramo=k + 1, tramos=len(tramos),
                         paginas_hechas=sorted(traducidas), paginas_total=len(paginas), modelo=estado["modelo"],
                         metricas=traductor.metricas_completas(),
                     ))
@@ -579,7 +589,9 @@ class MotorBabelDOC:
                 if (n_escaneadas := sum(p.numero in tramo for p in escaneadas)):
                     paso(tr("Traduciendo las páginas escaneadas del tramo ({n})", n=n_escaneadas))
                 if escaneadas:
-                    self._traducir_escaneadas(mono_k, pdf, tramo, escaneadas, cw, traductor, opciones)
+                    self._traducir_escaneadas(
+                        mono_k, pdf, tramo, escaneadas, cw, traductor, opciones,
+                        al_pagina=lambda i, n: paso(N_("Rehaciendo las páginas escaneadas"), i, n))
                 with pymupdf.open(mono_k) as d:
                     n_mono = d.page_count
                 for i, p in enumerate(tramo[:n_mono]):
@@ -757,7 +769,7 @@ class MotorBabelDOC:
         hechas_ruta.write_text(json.dumps(sorted(hechas | {p.clave for p in pendientes})), encoding="utf-8")
 
     def _traducir_escaneadas(self, mono_k: Path, original: Path, tramo: list[int], escaneadas: list, cw: Path,
-                             traductor, opciones) -> None:
+                             traductor, opciones, al_pagina: Callable[[int, int], None] | None = None) -> None:
         """Traduce (una petición por tramo) las páginas escaneadas del tramo y las rehace con su fondo.
         Lo traducido se guarda: al reanudar no se vuelve a pedir."""
         del_tramo = [p for p in escaneadas if p.numero in tramo]
@@ -784,7 +796,7 @@ class MotorBabelDOC:
         if not pendientes:
             return
         try:
-            scanned.sustituir(mono_k, original, {n: i for i, n in enumerate(tramo)}, pendientes, traducciones)
+            scanned.sustituir(mono_k, original, {n: i for i, n in enumerate(tramo)}, pendientes, traducciones, al_pagina)
         except Exception:  # noqa: BLE001 - la página se queda como estaba (la imagen original)
             log.exception("No se pudieron rehacer las páginas escaneadas.")
             return
