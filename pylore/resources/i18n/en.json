@@ -747,5 +747,8 @@
  "No hay ningún modelo de respaldo configurado: añade uno en Ajustes antes de poder cambiar de modelo.": "No fallback model is set up: add one in Settings before you can switch models.",
  "Ya se está usando el modelo de respaldo.": "The fallback model is already in use.",
  "«{fallido}» no contestaba; has cambiado a «{siguiente}».": "«{fallido}» was not answering; you switched to «{siguiente}».",
- "⇄ Cambiar al modelo de respaldo": "⇄ Switch to the fallback model"
+ "⇄ Cambiar al modelo de respaldo": "⇄ Switch to the fallback model",
+ "Página {n}": "Page {n}",
+ "Retraducciones ({n})": "Retranslations ({n})",
+ "con {modelo}": "with {modelo}"
 }

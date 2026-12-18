@@ -6,6 +6,8 @@ antes como 2.x se retiran de GitHub.
 ## [Sin publicar]
 
 ### Añadido
+- **Las retraducciones cuelgan de su PDF en la cola:** cada página que retraduces aparece como un sub-item bajo
+  la tarjeta del PDF (con su estado, su progreso y «Cancelar» o «Quitar») en vez de una tarjeta suelta.
 - **Botón «Cambiar al modelo de respaldo»:** junto a «Cancelar» aparece cuando el modelo lleva más de un minuto
   sin contestar (saturado o con fallos) y pasa ya al modelo de respaldo de Ajustes. Si no hay ninguno
   configurado, avisa de que hay que añadirlo en Ajustes.

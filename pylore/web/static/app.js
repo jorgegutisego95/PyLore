@@ -570,7 +570,55 @@ function traducirTrabajo(t) {
   if (cuerpo) accion("POST", `/api/trabajos/${t.id}/confirmar`, cuerpo)();
 }
 
-function pintarTrabajo(t) {
+// Las retraducciones de una página cuelgan, como sub-items, de la tarjeta del PDF que corrigen.
+const esHija = (x, trabajos) => Boolean(x.sustituye) && trabajos.some((p) => p.id === x.sustituye.trabajo);
+const hijasDe = (t, trabajos) => trabajos.filter((x) => x.sustituye && x.sustituye.trabajo === t.id);
+
+function filaHija(h) {
+  const o = h.opciones || {};
+  const extras = [];
+  if (o.modelo_preferido && o.modelo_preferido.modelo) extras.push(tx("con {modelo}", { modelo: o.modelo_preferido.modelo }));
+  if (o.indicaciones) extras.push(`«${o.indicaciones.length > 40 ? `${o.indicaciones.slice(0, 40)}…` : o.indicaciones}»`);
+  const enMarcha = ["preparado", "en_cola", "traduciendo", "verificando", "esperando_cuota"].includes(h.estado);
+  return el("div", { class: "subitem", "data-id": h.id },
+    "↳ ",
+    el("span", { class: "subitem-nombre", translate: "no" }, [tx("Página {n}", { n: h.sustituye.pagina }), ...extras].join(" · ")),
+    el("span", { class: "insignia" }),
+    el("span", { class: "mini-barra" }, el("div")),
+    enMarcha
+      ? el("button", { class: "boton peligro", onclick: () => cancelar(h) }, "✖ Cancelar")
+      : el("button", { class: "boton enlace", onclick: accion("DELETE", `/api/trabajos/${h.id}`) }, "Quitar"),
+    el("p", { class: "subitem-mensaje" }));
+}
+
+function actualizarHija(f, h) {
+  const [clase, texto] = estadoVisible(h);
+  const ins = $(".insignia", f);
+  ins.textContent = texto; ins.className = `insignia ${clase}`;
+  const p = h.estado === "terminado" ? 100 : h.porcentaje;
+  $(".mini-barra div", f).style.width = `${p}%`;
+  $(".mini-barra", f).classList.toggle("oculto", !["traduciendo", "verificando"].includes(h.estado));
+  const m = $(".subitem-mensaje", f);
+  m.textContent = ["error", "cancelado"].includes(h.estado) ? tx(h.mensaje || "") : "";
+  m.classList.toggle("oculto", !m.textContent);
+}
+
+// Las filas solo se rehacen cuando cambia lo que ofrecen (estado, botones); el progreso se actualiza en su sitio.
+function pintarSubitems(n, hijas) {
+  const caja = $(".trabajo-subitems", n);
+  caja.classList.toggle("oculto", !hijas.length);
+  const firma = JSON.stringify(hijas.map((h) => [h.id, h.estado]));
+  if (caja.dataset.firma !== firma) {
+    caja.dataset.firma = firma;
+    caja.replaceChildren(el("div", { class: "tenue pequeno" }, tx("Retraducciones ({n})", { n: hijas.length })), ...hijas.map(filaHija));
+  }
+  for (const h of hijas) {
+    const f = caja.querySelector(`[data-id="${h.id}"]`);
+    if (f) actualizarHija(f, h);
+  }
+}
+
+function pintarTrabajo(t, hijas = []) {
   const n = $("#plantilla-trabajo").content.firstElementChild.cloneNode(true);
   $(".trabajo-nombre", n).textContent = t.nombre;
   $(".trabajo-nombre", n).title = t.pdf;
@@ -638,6 +686,7 @@ function pintarTrabajo(t) {
     if (t.verificacion) acc.append(botonVerificacion());
     if (FINALES.includes(t.estado)) acc.append(botonQuitar());
   }
+  pintarSubitems(n, hijas);
   if (t.verificacion && abierta) { const v = $(".verificacion", n); v.classList.remove("oculto"); v.append(pintarVerificacion(t.verificacion, t.id)); }
   return n;
 }
@@ -677,16 +726,20 @@ function pintarCola(inst, forzar = false) {
     return;
   }
   const vistos = new Set();
-  const orden = inst.trabajos.map((t) => {
+  const orden = inst.trabajos.filter((t) => !esHija(t, inst.trabajos)).map((t) => {
     vistos.add(t.id);
+    const hijas = hijasDe(t, inst.trabajos);
     const firma = firmaTrabajo(t);
     let reg = nodosTrabajo.get(t.id);
     if (!reg || reg.firma !== firma || forzar) {
-      const nuevo = pintarTrabajo(t);
+      const nuevo = pintarTrabajo(t, hijas);
       if (reg) reg.nodo.replaceWith(nuevo);
       reg = { nodo: nuevo, firma };
       nodosTrabajo.set(t.id, reg);
-    } else actualizarTrabajo(reg.nodo, t);
+    } else {
+      actualizarTrabajo(reg.nodo, t);
+      pintarSubitems(reg.nodo, hijas);
+    }
     return reg.nodo;
   });
   for (const [id, reg] of nodosTrabajo) if (!vistos.has(id)) { reg.nodo.remove(); nodosTrabajo.delete(id); }
